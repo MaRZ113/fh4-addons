@@ -1,9 +1,11 @@
 """Tests for the FM7-to-FH4 wire conversions and package preflight."""
 
+from contextlib import closing
 from pathlib import Path
 from struct import pack, pack_into, unpack_from
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+import sqlite3
 import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
@@ -16,6 +18,21 @@ from .vehicle_ir import sha256, write_json
 
 
 class AssetTests(unittest.TestCase):
+    def test_native_swap_requires_identity_and_an_existing_stock_curve(self):
+        from .fm7_catalogue import ENGINE_IDENTITY, native_swap_engine
+
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.executescript("CREATE TABLE List_UpgradeEngineCamshaft (EngineID, TorqueCurveFullThrottleID, IsStock);"
+                             "CREATE TABLE List_TorqueCurve (TorqueCurveID, NumTorqueValues);")
+            source = dict.fromkeys(ENGINE_IDENTITY, 1)
+            source.update(MediaName="POR_Test", EngineID=3, MomentInertia=2)
+            native = dict(source, MediaName="por_test", MomentInertia=4)
+            self.assertFalse(native_swap_engine(source, native, db))
+            db.execute("INSERT INTO List_UpgradeEngineCamshaft VALUES (3, 7, 1)")
+            db.execute("INSERT INTO List_TorqueCurve VALUES (7, 101)")
+            self.assertTrue(native_swap_engine(source, native, db))
+            self.assertFalse(native_swap_engine(source, dict(native, CylinderID=2), db))
+
     def test_scene_upgrade_parent_uses_body_id_space(self):
         upgrade = {"id": 101, "parent": 100, "id_offset": 4, "parent_offset": 8}
         scene = {"media_name": "Test", "ordinal": 1, "ordinal_offset": 0,
@@ -242,6 +259,16 @@ class AssetTests(unittest.TestCase):
         self.assertEqual(multi_proof["unmapped_auxiliary_point_counts"], [4])
         with self.assertRaisesRegex(ValueError, "additional full-size"):
             fm7_assets.collision(multi[:-12-len(local)] + cloud + bytes(12))
+        rear = auxiliary.copy()
+        rear[:, 2] *= -1
+        rear_bytes = np.column_stack([rear, np.zeros(len(rear), dtype="<f4")]).astype("<f4").tobytes()
+        source_three = multi[:136] + pack("<I", 3) + multi[140:-12] + shape_header + rear_bytes + bytes(12)
+        open_wheel, details = fm7_assets.collision(source_three, True)
+        self.assertEqual(unpack_from("<I", open_wheel, 8), (29,))
+        self.assertEqual(unpack_from("<I", open_wheel, 136), (5,))
+        self.assertEqual(details["preserved_axle_point_counts"], [4, 4])
+        self.assertEqual(open_wheel[196 + (size + 8):196 + (size + 8) + len(local)][:12], local[:12])
+        self.assertEqual(open_wheel[-20:], pack("<5I", 0, 0, 0, 1, 0xffffffff))
 
     def test_named_lights_get_target_indices_and_preserve_transforms(self):
         debug = b"LDIB" + pack("<4sIII", b"NAME", 24, 1, 0) + b"Halogen\0"

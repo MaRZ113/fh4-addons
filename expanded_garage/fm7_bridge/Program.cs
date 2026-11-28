@@ -38,6 +38,13 @@ internal static class Program
         var options = Create("ForzaTechStudio.Services.ConversionOptions");
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
         var extension = Path.GetExtension(source).ToLowerInvariant();
+        if (extension == ".swatchbin")
+        {
+            var converter = Create("ForzaTechStudio.Services.SwatchbinConversionService");
+            converter.GetType().GetMethod("ConvertDurangoToPc", new[] {typeof(string), typeof(string)})!
+                .Invoke(converter, new object[] {source, destination});
+            return;
+        }
         if (extension == ".carbin")
         {
             Check(Invoke(sceneConverter, "ConvertCarbin", source, destination, target, options)!, true);
@@ -68,6 +75,7 @@ internal static class Program
         try
         {
             var directory = Path.GetFullPath(args[0]);
+            Environment.SetEnvironmentVariable("PATH", directory + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
             AssemblyLoadContext.Default.Resolving += (context, name) =>
             {
                 foreach (var folder in new[] { directory, Path.Combine(directory, "libs") })

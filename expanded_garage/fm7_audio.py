@@ -82,7 +82,7 @@ def engine_samples(names):
     return result if {"eng", "exh", "int"} <= result.keys() else {}
 
 
-def compile_bank(bank_path, media, event, mapping, db):
+def compile_bank(bank_path, media, event, mix):
     """Use native FH4 event/mixer metadata and source RPM samples. Return None for unknown banks."""
     if not bank_path.is_file() or os.environ.get("EXPANDED_GARAGE_SOUND") == "off":
         return None
@@ -93,15 +93,7 @@ def compile_bank(bank_path, media, event, mapping, db):
     tracks = engine_samples(names)
     if not tracks:
         return None
-    mapping_text = mapping.decode("utf-8-sig")
-    native = next(((bank, assets) for _, name, bank, assets, _ in fh4_audio.ENTRY.findall(mapping_text)
-                   if name.casefold() == event.casefold()), None)
-    if native is None:
-        _, native_bank, native_assets = fh4_audio.donor(
-            mapping_text, db, media.engine["CylinderID"], media.engine["AspirationID_Stock"],
-            media.car["SimPeakPower"], excluded=fh4_audio.open_cars())
-    else:
-        native_bank, native_assets = native
+    native_bank, native_assets = mix
     # FM7 PC engine tracks in this bank family are FADPCM at 48 kHz. Get explicit
     # WAV rates from the decoder so the pack is also correct for other source rates.
     samples = fh4_audio.decode_bank_waves(bank, sorted({i for rows in tracks.values() for _, i in rows}), decoder)

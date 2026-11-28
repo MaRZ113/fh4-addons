@@ -209,6 +209,7 @@ def main(argv=None):
     fm7_import.add_argument("--fh4-root", required=True, type=Path)
     fm7_import.add_argument("--out", required=True, type=Path)
     fm7_import.add_argument("--car", action="append", help="FM7 media name; repeat for multiple cars")
+    fm7_import.add_argument("--open-wheel-v29", action="store_true", help="Use experimental v29 for separate axle hulls")
     fm7_import.add_argument("--crypto", type=Path, default=ROOT / ".scratch/phase1/ForzaCryptoTool.exe")
     fm7_import.add_argument("--studio", type=Path, default=ROOT / "tools/ForzaTech.Studio")
     fm7_import.add_argument("--source-tools", type=Path, default=DEFAULT_DSF)

@@ -4,6 +4,8 @@ The FM7 importer uses the PC asset tree from FM7 and the native archive and Game
 
 The [independent five-car pilot and FM6 format comparison](FM7_INDEPENDENT_PILOT_AND_FM6.md) covers the second FM7 cohort and the source adapter boundaries for FM6.
 
+[Fleet 11](FM7_FLEET11.md) records the ten-car regression, native engine swaps, sound event selection and separately reversible open-wheel collision trial.
+
 ## Reproduce the pilot
 
 Run from the workspace with Python 3.12 or later, NumPy, Pillow, the .NET 8 SDK, and a .NET runtime compatible with the local ForzaTech Studio distribution. The bridge uses the installed ForzaTech Studio DLLs and the local compiler. It does not restore NuGet packages or open the Studio GUI.

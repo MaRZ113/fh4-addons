@@ -625,7 +625,7 @@ def collision(data, open_wheel=False):
         result["unmapped_auxiliary_point_counts"] = [len(cloud) for cloud in clouds[1:]]
         if open_wheel:
             spans = [(float(c[:, 2].min()), float(c[:, 2].max())) for c in clouds[1:]]
-            if shapes != 3 or not min(end for _, end in spans) < 0 < max(start for start, _ in spans):
+            if shapes != 3 or not any(end < 0 for _, end in spans) or not any(start > 0 for start, _ in spans):
                 raise ValueError("Expected separate rear and front axle volumes for open-wheel v29")
             payload, extents = open_wheel_collision(payload, clouds)
             result.pop("unmapped_auxiliary_point_counts")

@@ -61,9 +61,11 @@ def wrap(crypto, original, plain, destination, work, signature):
 
 
 class Source:
+    """FM7 PC source profile. Keep source-specific formats at these entry points."""
     def __init__(self, stack, root, reader):
         self.root, self.stack, self.reader = root, stack, reader
         self.base, self.pc = (root / "media" / part for part in ("base", "pcfamily"))
+        self.database = self.base / "db/gamedb.slt"
         self.locale = assets.Archive(stack, self.base / "stringtables/en.zip", reader)
         self.strings = {}
         self.thumbnails = [assets.Archive(stack, path, reader)
@@ -102,6 +104,18 @@ class Source:
 
     def car(self, name):
         return assets.Archive(self.stack, self.pc / "cars" / (name.casefold() + ".zip"), self.reader)
+
+    def car_members(self, archive):
+        return {name: archive.read(name) for name in archive.names
+                if not name.endswith((".carbin_debug", ".bin_debug", ".html"))}
+
+    def engine_paths(self, event):
+        stem = event.casefold()
+        return self.base / f"audio/cars/{stem}.xml", self.pc / f"audio/fmod/{stem}.bank"
+
+    collision = staticmethod(assets.collision)
+    compile_audio = staticmethod(fm7_audio.compile_bank)
+    import_catalogue = staticmethod(catalogue.import_rows)
 
     def thumbnail(self, ordinal):
         member = f"thumbnail_{ordinal}_big.swatchbin"
@@ -237,9 +251,8 @@ def scene_with_catalogue(raw, records, members):
     return bytes(output), model_paths, missing_ao
 
 
-def convert_car(archive, source, target, work, records, bridge, studio, scratch):
-    members = {name: archive.read(name) for name in archive.names
-               if not name.endswith((".carbin_debug", ".bin_debug", ".html"))}
+def convert_car(archive, source, target, work, records, bridge, studio, scratch, *, open_wheel=False):
+    members = source.car_members(archive)
     _, converted = prepare_models(members, bridge, studio, scratch, work / "conversion.log")
     name = records.name.casefold()
     scenes = [n for n in members if n.endswith(".carbin")]
@@ -308,7 +321,7 @@ def convert_car(archive, source, target, work, records, bridge, studio, scratch)
             members[member] = materials.patch_bundle(members[member])
         elif member == name + ".avpins":
             members[member], vista = assets.vista_pins(members[member], target)
-    members["physicsdefinition.bin"], collision = assets.collision(members["physicsdefinition.bin"])
+    members["physicsdefinition.bin"], collision = source.collision(members["physicsdefinition.bin"], open_wheel)
     split_head, turn_flares = set(), set()
     lamp_functions = fm7_optics.convert_materials(
         members, assets.source_lights(members["lights.bin"]), split_head, turn_flares)
@@ -366,8 +379,7 @@ def add_event(existing, records, ordinal, name):
 def source_sound(source, record, stock, mapping):
     event = source.engine_events.get(record.name.casefold(), record.name)
     name = event.casefold()
-    config = source.base / f"audio/cars/{name}.xml"
-    bank = source.pc / f"audio/fmod/{name}.bank"
+    config, bank = source.engine_paths(event)
     native = stock / f"media/audio/fmodopus/x64/PG_{event}.bank"
     mapped = next((n for n in ET.fromstring(mapping)
                    if n.get("engineName", "").casefold() == name and n.find("GranularEngine") is None), None)
@@ -377,28 +389,42 @@ def source_sound(source, record, stock, mapping):
             "native_fh4_event_bank": file_sha(native) if native.is_file() and mapped is not None else None}
 
 
-def engine_event(mapping, db, record):
+def engine_event(mapping, db, record, stock, *, granular_only=False):
     """Rank native events by original engine architecture and actual peak power."""
-    events = {n.get("mediaName", "").casefold(): n.get("engineName") for n in ET.fromstring(mapping)}
-    rows = db.execute("SELECT c.MediaName, c.MakeID, c.SimPeakPower, e.ConfigID, e.CylinderID, "
-                      "e.AspirationID_Stock FROM Data_Car c JOIN List_UpgradeEngine u "
+    events = {n.get("mediaName", "").casefold(): n for n in ET.fromstring(mapping)}
+    rows = db.execute("SELECT c.MediaName, c.MakeID, c.SimPeakPower, c.CarTypeID, c.EnginePlacementID, "
+                      "e.ConfigID, e.CylinderID, e.AspirationID_Stock, e.Rotary, e.Diesel "
+                      "FROM Data_Car c JOIN List_UpgradeEngine u "
                       "ON c.Id=u.Ordinal AND u.IsStock=1 JOIN Data_Engine e ON u.EngineID=e.EngineID "
                       "WHERE c.Id<12000 AND c.IsDrivable=1 AND c.SimPeakPower>0")
     candidates = []
     for row in rows:
         name = row["MediaName"].casefold()
-        event = events.get(name)
-        if event and event.casefold() != "nul_car_00":
-            score = (row["CylinderID"] != record.engine["CylinderID"],
-                     row["ConfigID"] != record.engine["ConfigID"],
+        entry = events.get(name)
+        if entry is None:
+            continue
+        event, granular = entry.get("engineName", ""), entry.find("GranularEngine")
+        if event and event.casefold() != "nul_car_00" and (not granular_only or granular is not None):
+            bank_root = stock / "media/audio/fmodopus/x64"
+            if not (bank_root / f"PG_{event}.bank").is_file():
+                continue
+            score = (any(row[k] != record.engine[k] for k in ("Rotary", "Diesel")),
+                     row["CylinderID"] != record.engine["CylinderID"],
                      row["AspirationID_Stock"] != record.engine["AspirationID_Stock"],
-                     row["MakeID"] != record.car["MakeID"],
-                     abs(row["SimPeakPower"] - record.car["SimPeakPower"]), name)
-            candidates.append((score, event, row["MediaName"]))
+                     row["ConfigID"] != record.engine["ConfigID"],
+                     row["CarTypeID"] != record.car["CarTypeID"],
+                     row["EnginePlacementID"] != record.car["EnginePlacementID"],
+                     abs(row["SimPeakPower"] - record.car["SimPeakPower"]),
+                     row["MakeID"] != record.car["MakeID"], name)
+            mix = None if granular is None else (granular.get("granularBank"), granular.get("granularAssets"))
+            if mix and (not all(mix) or not (bank_root / f"{mix[0]}.bank").is_file()):
+                mix = None
+            if not granular_only or mix:
+                candidates.append((score, event, row["MediaName"], mix))
     if not candidates:
         raise ValueError("No eligible native FH4 engine events")
-    _, event, name = min(candidates)
-    return event, name
+    _, event, name, mix = min(candidates)
+    return event, name, mix
 
 
 def write_thumbnails(files, source, stock, record):
@@ -499,7 +525,7 @@ def verify_package(package, stock=None):
     return report
 
 
-def build(source_root, stock, names, out, crypto, studio, checkout):
+def build(source_root, stock, names, out, crypto, studio, checkout, *, open_wheel=False, source_profile=Source):
     """Collect all inputs read-only and emit a single relocatable five-car overlay."""
     if out.exists():
         raise ValueError(f"Output directory already exists: {out}")
@@ -515,14 +541,14 @@ def build(source_root, stock, names, out, crypto, studio, checkout):
         scratch = Path(temp) / "asset-work"
         work, files = result / "work", result / "files"
         work.mkdir(parents=True)
-        source = Source(stack, source_root, reader)
+        source = source_profile(stack, source_root, reader)
         libraries = assets.Libraries(stack, stock, reader, fm7=False)
         bridge = assets.compile_bridge(work)
         comparison = paired_control(source, stock, bridge, studio, work / "paired-control", scratch / "control")
         print(f"Paired control {CONTROL}: {comparison['converted_meshes_verified']} meshes verified", flush=True)
         baseline = plaintext(crypto, stock / DB_PATH, work / "fh4-base.sqlite", b"SQLite format 3\0")
         mount = plaintext(crypto, stock / MANIFEST_PATH, work / "fh4-base.xml", b"<?xml").read_bytes().rstrip(b"\0")
-        source_db = plaintext(crypto, source.base / "db/gamedb.slt", work / "fm7.sqlite", b"SQLite format 3\0")
+        source_db = plaintext(crypto, source.database, work / "fm7.sqlite", b"SQLite format 3\0")
         compiled = work / "fh4.sqlite"
         audio_input = (stock / fh4_audio.MAPPING).read_bytes()
         events_input = (stock / EVENTS).read_bytes()
@@ -535,11 +561,12 @@ def build(source_root, stock, names, out, crypto, studio, checkout):
             locale = NativeLocalization(t, stock / EN_PATH)
             for name in names:
                 with t:
-                    record = catalogue.import_rows(s, t, name, locale, source.text)
+                    record = source.import_catalogue(s, t, name, locale, source.text)
                 imported.append(record)
                 archive = source.car(record.name)
                 data, directory, report = convert_car(archive, source, libraries, work / record.name,
-                                                      record, bridge, studio, scratch / record.name)
+                                                      record, bridge, studio, scratch / record.name,
+                                                      open_wheel=open_wheel)
                 output_file(files, f"media/cars/{record.name}.zip", data)
                 mount = fh4_archive.add_mount(mount, record.name, directory)
                 art.extend(write_thumbnails(files, source, stock, record))
@@ -547,10 +574,13 @@ def build(source_root, stock, names, out, crypto, studio, checkout):
                 if sound["native_fh4_event_bank"]:
                     donor, sound_car = sound["fm7_engine_event"], sound["fm7_engine_event"]
                 else:
-                    donor, sound_car = engine_event(audio_input, baseline_db, record)
-                adapted = (None if sound["native_fh4_event_bank"] else fm7_audio.compile_bank(
-                    source.pc / f"audio/fmod/{sound['fm7_engine_event'].casefold()}.bank",
-                    record, donor, audio_input, baseline_db))
+                    donor, sound_car, mix = engine_event(audio_input, baseline_db, record, stock)
+                    mix_car = sound_car
+                    if mix is None:
+                        _, mix_car, mix = engine_event(audio_input, baseline_db, record, stock, granular_only=True)
+                adapted = (None if sound["native_fh4_event_bank"] else source.compile_audio(
+                    source.engine_paths(sound["fm7_engine_event"])[1],
+                    record, donor, mix))
                 if adapted is None:
                     audio_items.append(f'    <Engine mediaName="{record.name}" engineName="{donor}" />\r\n')
                 else:
@@ -559,6 +589,7 @@ def build(source_root, stock, names, out, crypto, studio, checkout):
                     for path, data in packs.items():
                         output_file(files, path, data)
                     sound.update(audio_report)
+                    sound["fh4_granular_reference"] = mix_car
                 event = add_event(events_xml, record, record.ordinal, record.name)
                 if event is not None:
                     event_items.append(b"    " + ET.tostring(event, encoding="ascii", xml_declaration=False) + b"\r\n")
@@ -606,7 +637,7 @@ def build(source_root, stock, names, out, crypto, studio, checkout):
 def command(args):
     report = build(args.fm7_root.resolve(), args.fh4_root.resolve(),
                    args.car or PILOTS, args.out.resolve(), args.crypto.resolve(),
-                   args.studio.resolve(), args.source_tools.resolve())
+                   args.studio.resolve(), args.source_tools.resolve(), open_wheel=args.open_wheel_v29)
     print(f"{len(report['cars'])} FM7 cars staged at {args.out.resolve()}", flush=True)
 
 
