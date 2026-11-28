@@ -68,6 +68,16 @@ The owner's winter captures show excessive deposition on the right doors of the 
 
 The installed `fm7-pilot-05` update includes five car ZIPs and the mount manifest over pilot 04. Installed hashes and rollback preimages were checked. The bank and catalogue files are inherited from pilot 04. Offline validation covers all five rebuilt archives and the authored indicator states. The regression suite passed 102 tests with the long legacy FM4 rig compilation test excluded. The winter appearance and the green-to-red transition still require a run in FH4.
 
+## Pilot 06 follow-up
+
+The owner confirmed the 904's tachometer lamps and snow accumulation from pilot 05 in FH4. The nighttime comparison brought out the absent 904 headlamp beam, illuminated upper sections of the split lenses, and repeaters illuminated with the running lights.
+
+- **Road projection.** The 904 source has a front projector on each side with flags `0x20046` and no companion low-beam record. The stock FH4 Porsche 906 and 917 use independent `0x10047` and `0x20047` records with FH4 projection parameters. The converter uses the native paired templates per physical side, adds a missing mode and retains the source tint and attachment transforms, including damage transforms. Both FH4 projection swatches resolve in the target library.
+- **Split lenses.** The FM7 models already define separate halves. The converter identifies aligned adjacent lens sections using their indexed geometry and authored light functions. The lower front sections follow the low beam, the lower red rear sections retain tail or combined tail/brake control, and the upper sections follow the turn function. The 904's main front reflector and bulb are at a separate location behind the lower lamps. They now receive the FH4 headlamp function and native exposure override. Source RGB parameters, UVs, mask textures, and geometry are retained.
+- **Repeaters.** The shared pass moves headlamp-bound body and mirror repeater materials to FH4's turn channel. The 904, Legacy, Odyssey and 962C have matching inputs. The IDx has no matching headlamp-bound repeater in this set. Auxiliary amber flare emitters that used the running-light state on the split front lamps and Odyssey fender repeaters were removed. Bulb and lens emission remain in the original meshes.
+
+The rebuilt fleet was compared against pilot 05 at archive and material level. The 904, IDx and 962C received two projection modes per side. The Legacy and Odyssey retained their existing combined projection records. The overlay was installed with five car archives and the manifest over pilot 05. Installed and rollback hashes were verified. The regression run passed 104 tests with the long legacy FM4 rig compilation test excluded. In-game verification of the projected beam, front and rear sections, and repeaters on pilot 06 is pending.
+
 ## Pilot results
 
 | FM7 source | FH4 ID | Modelbins | Mesh records | Vertex stream pairs | Granny containers |

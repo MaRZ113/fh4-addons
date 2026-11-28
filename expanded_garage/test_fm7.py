@@ -8,12 +8,52 @@ from xml.etree import ElementTree as ET
 
 import numpy as np
 
-from . import fh4_model, fh4_mtpr, fm7, fm7_assets, fm7_audio
+from . import fh4_model, fh4_mtpr, fm7, fm7_assets, fm7_audio, fm7_optics
 from .fh4_vehicle_systems import read_collision
 from .vehicle_ir import sha256, write_json
 
 
 class AssetTests(unittest.TestCase):
+    def test_split_lens_requires_adjacent_sections_of_a_common_width(self):
+        lower = (np.array([.50, .20, 2.00]), np.array([.56, .23, 2.02]))
+        upper = (np.array([.50, .23, 2.00]), np.array([.56, .26, 2.02]))
+        records = {1: ({fm7_optics.FUNCTIONS[0]: 13}, *lower),
+                   2: ({fm7_optics.FUNCTIONS[0]: 71}, *upper)}
+        gap, _ = fm7_optics.split_boundary(records, "head")
+        self.assertAlmostEqual(gap, .23)
+        self.assertIsNone(fm7_optics.split_boundary(records, "tail"))
+        records[2] = (records[2][0], upper[0] + [.1, 0, 0], upper[1] + [.1, 0, 0])
+        self.assertIsNone(fm7_optics.split_boundary(records, "head"))
+
+    def test_headlight_projection_has_native_low_and_high_modes(self):
+        from .research.extract_light_rig import read_lights
+
+        car = "game:/media/cars/test/"
+        path = "scene/exterior/headlightl_a.modelbin"
+        pose = pack("<16f", *fh4_model.IDENTITY)
+        src = (pack("<III", 0xDEADBEEF, 2, 1) + fh4_model.string(car + path)
+               + pack("<HIIII", 9, 1, 0xffffffff, 0x20046, 0) + pose
+               + fh4_model.string("projection_halogen_left") + pack("<I", 0))
+        tint = pack("<3f", 1, .7, .4)
+        fields = [(0, b"\x01"), (11, b"/source.swatch\0"), (2, tint)]
+
+        class Target:
+            headlight_projectors = {
+                ("l", mode): (mode << 16 | 0x47, [(0, b"\x01"), (11, b"/native.swatchpre\0"),
+                                                   (3, pack("<f", 18 if mode == 1 else 120))])
+                for mode in (1, 2)}
+
+        rig, lights, details = fm7_assets.convert_lights(
+            src, {"projection_halogen_left": fields}, {path: b""}, car, Target())
+        attachments, emitters = read_lights(rig)
+        self.assertEqual(attachments, [(car + path, 9)])
+        self.assertEqual({x["flags"] for x in emitters}, {0x10047, 0x20047})
+        self.assertTrue(all(x["attachment"] == 0 for x in emitters))
+        self.assertEqual(details["added_projection_modes"], 1)
+        self.assertEqual(details["native_front_projectors"], 1)
+        table = fm7_assets.read_light_preset_blocks(lights)
+        self.assertTrue(all(dict(block)[11] == b"/native.swatchpre\0" for block in table))
+
     def test_mesh_stream_view_follows_indexed_vertices(self):
         ident = ("Id  ", 0, pack("<I", 0))
         table = (pack("<HI", 1, 8) + b"POSITION" + pack("<H4h3iII", 1, 0, 0, 0, 0, 13, -1, 0, 49, 0))

@@ -15,6 +15,8 @@ import zlib
 
 import numpy as np
 
+from . import fm7_optics
+
 from . import fh4, fh4_archive, fh4_audio, fh4_dirt, fh4_thumbnail, fm7_assets as assets, fm7_audio, fm7_catalogue as catalogue
 from .fh4_db import snapshot
 from .fh4_installer import DB_PATH, MANIFEST_PATH
@@ -290,8 +292,11 @@ def convert_car(archive, source, target, work, records, bridge, studio, scratch)
         elif member == name + ".avpins":
             members[member], vista = assets.vista_pins(members[member], target)
     members["physicsdefinition.bin"], collision = assets.collision(members["physicsdefinition.bin"])
+    split_head = set()
+    lamp_functions = fm7_optics.convert_materials(members, split_head)
     members["lights.bin"], members["lightpresets.bin"], lights = assets.convert_lights(
-        members["lights.bin"], source.presets, members, materials.prefix, target)
+        members["lights.bin"], source.presets, members, materials.prefix, target, split_head=split_head)
+    lights["material_functions"] = lamp_functions
     if missing_ao:
         for member in missing_ao:
             if not member.startswith("textures/ao/"):

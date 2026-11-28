@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from contextlib import ExitStack
 from hashlib import sha256
+from functools import cached_property
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 import json
@@ -157,6 +158,31 @@ class Libraries:
                         flags |= draw_input_flags(self.read(shader))
             self._shader_inputs[material] = flags
         return self._shader_inputs[material]
+
+    @cached_property
+    def headlight_projectors(self):
+        """FH4 projection pairs from a native enclosed-lamp race car."""
+        from .research.extract_light_rig import read_lights
+
+        with ZipFile(self.cars / "POR_906_66.zip") as archive:
+            paths = {name.casefold(): name for name in archive.namelist()}
+            attachments, lights = read_lights(archive.read(paths["lights.bin"]))
+            presets = read_light_preset_blocks(archive.read(paths["lightpresets.bin"]))
+        pairs = {}
+        for light in lights:
+            leaf = PurePosixPath(key(attachments[light["attachment"]][0])).stem
+            mode = light["flags"] >> 16
+            if leaf in ("headlightl_a", "headlightr_a") and mode in (1, 2):
+                fields = presets[light["id"]]
+                params = dict(fields)
+                if params.get(0) != b"\x01" or not params.get(11, b"").rstrip(b"\0"):
+                    continue
+                pair = pairs.setdefault((leaf[9], mode), (light["flags"], fields))
+                if pair != (light["flags"], fields):
+                    raise ValueError("Ambiguous FH4 reference headlight projection")
+        if len(pairs) != 4:
+            raise ValueError("Missing native FH4 headlight projection pair")
+        return pairs
 
     def vista_icons(self):
         if self._pins is None:
@@ -635,33 +661,107 @@ def light_presets(raw, debug):
     return out
 
 
-def convert_lights(data, presets, members, prefix, target):
-    """Resolve FM7's names to compact FH4 numeric preset indices and keep placement/flags."""
+def read_light_preset_blocks(raw):
+    magic, length, version, count = struct.unpack_from("<4sIII", raw)
+    if (magic, length, version) != (b"LDFB", len(raw), 1):
+        raise ValueError("Expected an FH4 light preset table")
+    results = []
+    offset = 16
+    for _ in range(count):
+        length, count_fields = struct.unpack_from("<II", raw, offset)
+        start, end = offset + 8, offset + length
+        fields = []
+        for _ in range(count_fields):
+            tag, size = struct.unpack_from("<BB", raw, start)
+            start += 2
+            fields.append((tag, raw[start:start + size]))
+            start += size
+        if not start <= end <= len(raw) or any(raw[start:end]):
+            raise ValueError("Wrong FH4 light preset extent")
+        results.append(fields)
+        offset = end
+    if offset != len(raw):
+        raise ValueError("Unexpected FH4 light preset tail")
+    return results
+
+
+def source_lights(data):
+    """Read FM7's named emitters and their attachment and LOD tables."""
     reader, _ = fh4.previous_readers()
     b = reader(data)
     if (b.number("I"), b.number("I")) != (0xDEADBEEF, 2):
         raise ValueError("Expected FM7 Lights.bin v2")
     count = b.count()
     attachments = [(b.string(), b.number("H")) for _ in range(count)]
-    out = bytearray(struct.pack("<III", 0xDEADBEEF, 1, count))
+    emitters = []
+    for _ in range(b.count()):
+        _, flags, attachment = (b.number("I") for _ in range(3))
+        position = b.take(64)
+        name = b.string().casefold()
+        if attachment >= len(attachments):
+            raise ValueError(f"Unresolved light attachment: {name}")
+        emitters.append((flags, attachment, position, name))
+    overrides = [b.take(72) for _ in range(b.count())]
+    if b.pos != len(data):
+        raise ValueError("Unexpected FM7 lights tail")
+    return attachments, emitters, overrides
+
+
+def convert_lights(data, presets, members, prefix, target, *, split_head=(), turn_flares=()):
+    """Resolve FM7's names to compact FH4 numeric preset indices and keep placement/flags."""
+    attachments, emitters, overrides = source_lights(data)
+    out = bytearray(struct.pack("<III", 0xDEADBEEF, 1, len(attachments)))
     for path, bone in attachments:
         normalized = key(path)
         if not normalized.startswith(prefix) or normalized[len(prefix):] not in members:
             raise ValueError(f"Missing attachment model {path}")
         out += fh4_model.string(path) + struct.pack("<H", bone)
-    count = b.count()
+    count = len(emitters)
+    count_offset = len(out)
     out += struct.pack("<I", count)
     used, blocks, projections = {}, [], {}
-    for _ in range(count):
-        _, flags, attachment = (b.number("I") for _ in range(3))
-        position = b.take(64)
-        name = b.string().casefold()
-        if attachment >= len(attachments) or name not in presets:
-            raise ValueError(f"Unresolved light preset or attachment: {name}")
+    added, heads, projector_count = [], {}, 0
+    removed_flares = 0
+
+    def register(name, fields):
         if name not in used:
+            body = b"".join(struct.pack("<BB", tag, len(value)) + value for tag, value in fields)
+            body += bytes(-len(body) % 4)
             used[name] = len(blocks)
+            blocks.append(struct.pack("<II", 8 + len(body), len(fields)) + body)
+        return used[name]
+
+    for index, (flags, attachment, position, name) in enumerate(emitters):
+        if name not in presets:
+            raise ValueError(f"Unresolved light preset: {name}")
+        leaf = PurePosixPath(key(attachments[attachment][0])).stem
+        if not overrides and (index in turn_flares or (
+                name in ("amber_halogen", "led_amber") and flags in (0x47, 0x48)
+                and (leaf in split_head or flags == 0x48 and leaf.startswith("fenderssidemarker")))):
+            # The turn channel controls the lens and its bulb. These FM7
+            # auxiliary glow presets fire with the FH4 running-light state.
+            removed_flares += 1
+            continue
+        head = re.fullmatch(r"(?:headlight|glass)([lr])(?:hl)?_(.+)", leaf)
+        mode = flags >> 16
+        source_fields = presets[name]
+        is_front_projection = (head and mode in (1, 2) and dict(source_fields).get(0) == b"\x01"
+                               and dict(source_fields).get(11, b"").rstrip(b"\0"))
+        if is_front_projection:
+            side = head[1]
+            flag, fields = target.headlight_projectors[side, mode]
+            color = dict(source_fields).get(2)
+            fields = [(tag, color if tag == 2 and color else value) for tag, value in fields]
+            original = dict(source_fields)[11].rstrip(b"\0").decode("ascii")
+            projections[original] = dict(fields)[11].rstrip(b"\0").decode("ascii")
+            preset = register((name, side, mode), fields)
+            out += struct.pack("<III", preset, flag, attachment) + position
+            heads.setdefault(attachment, {})[mode] = (name, side, color, position)
+            projector_count += 1
+            continue
+        if name not in used:
             fields = []
-            for tag, value in presets[name]:
+            for tag, value in source_fields:
                 if tag == 11 and len(value) > 1:
                     original = value.rstrip(b"\0").decode("ascii")
                     stem = key(original).rsplit(".", 1)[0]
@@ -676,18 +776,28 @@ def convert_lights(data, presets, members, prefix, target):
                         value = ("/" + chosen.removeprefix("game:/media/").removesuffix(".swatchbin")
                                  + ".swatchpre").encode("ascii") + b"\0"
                         projections[original] = chosen
-                fields.append(struct.pack("<BB", tag, len(value)) + value)
-            body = b"".join(fields)
-            body += bytes(-len(body) % 4)
-            blocks.append(struct.pack("<II", 8 + len(body), len(fields)) + body)
+                fields.append((tag, value))
+            register(name, fields)
         out += struct.pack("<III", used[name], flags, attachment) + position
-    overrides = b.count()
-    out += struct.pack("<I", overrides) + b.take(overrides * 72)
-    if b.pos != len(data):
-        raise ValueError("Unexpected FM7 lights tail")
+    for attachment, modes in heads.items():
+        if len(modes) == 2:
+            continue
+        existing, = modes
+        name, side, color, position = modes[existing]
+        mode = 3 - existing
+        flag, fields = target.headlight_projectors[side, mode]
+        fields = [(tag, color if tag == 2 and color else value) for tag, value in fields]
+        added.append(struct.pack("<III", register((name, side, mode), fields), flag, attachment) + position)
+    out += b"".join(added)
+    struct.pack_into("<I", out, count_offset, count + len(added) - removed_flares)
+    out += struct.pack("<I", len(overrides)) + b"".join(overrides)
     library = struct.pack("<4sIII", b"LDFB", 16 + sum(map(len, blocks)), 1, len(blocks)) + b"".join(blocks)
-    return bytes(out), library, {"emitters": count, "presets": list(used), "projection_textures": projections,
-                                  "lod_overrides": overrides}
+    return bytes(out), library, {"emitters": count + len(added) - removed_flares,
+                                  "presets": list(dict.fromkeys(n[0] if isinstance(n, tuple) else n for n in used)),
+                                  "native_front_projectors": projector_count, "added_projection_modes": len(added),
+                                  "running_light_flares_removed": removed_flares,
+                                  "projection_textures": projections,
+                                  "lod_overrides": len(overrides)}
 def draw_indices(data, geometry, offset, index_buffer):
     """Absolute vertex indices for a Mesh record after its material prefix."""
     wide, topology = struct.unpack_from("<BH", data, offset + 12)

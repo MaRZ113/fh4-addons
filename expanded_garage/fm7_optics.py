@@ -1,0 +1,151 @@
+"""Map FM7 lamp materials to the FH4 light functions for their physical sections."""
+
+from collections import Counter, defaultdict
+from pathlib import PurePosixPath
+import re
+import struct
+
+import numpy as np
+
+from . import fh4, fh4_model, fh4_mtpr, fm7_assets
+
+FUNCTIONS = (0x493073a0, 0x19416cfe)
+EXPOSURE = 0x1364de85
+# FH4 906 lamp exposure override, including its typed parameter GUID.
+EXPOSURE_RECORD = bytes.fromhex("030085de64130282f8e405e880ca43864207c7074e07f3")
+BODY_REPEATER = re.compile(r"(?:glass_?)?(?:body|fenders?|wingmirror)[a-z_]*sidemarkers?|wingmirror[lr]_|.*turnsignal")
+LAMP = re.compile(r"(glass([lr])([ht])l|(head|tail)light([lr])(?:bulbs)?)_([a-z0-9]+)(?:__slod)?$")
+
+
+def leaf(path):
+    return PurePosixPath(fm7_assets.key(path)).stem
+
+
+def material_sections(raw):
+    """Discover lamp channels and their car-space extents from actual indexed draws."""
+    sections = {}
+    chunks = list(fm7_assets.chunks(raw))
+    for chunk in chunks:
+        if chunk.name != "MatI" or not chunk.data.startswith(b"burG"):
+            continue
+        params = next((c for c in fm7_assets.chunks(chunk.data) if c.name == "MTPR"), None)
+        if params is None:
+            continue
+        values = fh4_mtpr.values(params.data, params.version)
+        functions = {key: values[key] for key in FUNCTIONS if key in values}
+        if functions:
+            ident = next(struct.unpack("<I", value)[0] for name, _, value in chunk.meta if name == "Id  ")
+            sections[ident] = functions, []
+    if not sections:
+        return {}
+    _, geom = fh4.previous_readers()
+    bones = fm7_assets.skeleton_world(raw)
+    meshes = (c for c in chunks if c.name == "Mesh")
+    for mesh, (views, bindings) in zip(meshes, fm7_assets.buffer_views(raw, geom, 8), strict=True):
+        ident, bone, lod = struct.unpack_from("<h4xhH", mesh.data, 2)
+        if ident not in sections or not (lod & 2) or not 0 <= bone < len(bones):
+            continue
+        pos = next((views[b] for b in bindings if ("POSITION", 0) in views[b][0] and b[-1]), None)
+        if pos is None or pos[0]["POSITION", 0][0] != 13:
+            continue
+        at = pos[0]["POSITION", 0][1]
+        xyz = pos[1][:, at:at+6].copy().view("<i2") / 32767.
+        scale = struct.unpack_from("<3f", mesh.data, len(mesh.data) - 32)
+        center = struct.unpack_from("<3f", mesh.data, len(mesh.data) - 16)
+        matrix = bones[bone][1]
+        xyz = (xyz * scale + center) @ matrix[:3, :3] + matrix[3, :3]
+        sections[ident][1].append((xyz.min(axis=0), xyz.max(axis=0)))
+    return {i: (functions, np.min([b[0] for b in boxes], axis=0), np.max([b[1] for b in boxes], axis=0))
+            for i, (functions, boxes) in sections.items() if boxes}
+
+
+def patch_sections(raw, changes):
+    chunks = []
+    for chunk in fm7_assets.chunks(raw):
+        ident = next((struct.unpack("<I", value)[0] for name, _, value in chunk.meta if name == "Id  "), None)
+        if chunk.name != "MatI" or ident not in changes:
+            chunks.append(chunk)
+            continue
+        values, exposure = changes[ident]
+        inner = []
+        for item in fm7_assets.chunks(chunk.data):
+            if item.name == "MTPR":
+                data = fh4_mtpr.patch(item.data, values, item.version)
+                if exposure is not None:
+                    records, tail = fh4_mtpr.parse(data, item.version)
+                    if any(r[0] == EXPOSURE for r in records):
+                        data = fh4_mtpr.patch(data, {EXPOSURE: exposure}, item.version)
+                    else:
+                        records.append((EXPOSURE, fh4_mtpr.FLOAT, len(EXPOSURE_RECORD),
+                                        EXPOSURE_RECORD + struct.pack("<f", exposure)))
+                        data = fh4_mtpr.build(records, tail, item.version)
+                item = fh4_model.Chunk(item.name, item.version, data, item.meta)
+            inner.append(item)
+        chunks.append(fh4_model.Chunk(chunk.name, chunk.version, fh4_model.bundle(inner), chunk.meta))
+    return fh4_model.bundle(chunks)
+
+
+def split_boundary(sections, role):
+    """Identify vertically adjacent, same-width turn and position lens halves."""
+    lower_functions = {13} if role == "head" else {69}
+    lower = [(a, b) for f, a, b in sections.values() if lower_functions.intersection(f.values())]
+    upper = [(a, b) for f, a, b in sections.values() if 71 in f.values()]
+    for a, b in lower:
+        for c, d in upper:
+            if abs(b[1] - c[1]) < .008 and min(b[0], d[0]) - max(a[0], c[0]) > .025:
+                if .012 < b[1] - a[1] < .075 and .012 < d[1] - c[1] < .075:
+                    return (b[1] + c[1]) / 2, (a + b + c + d) / 4
+    return None
+
+
+def convert_materials(members, split_head=None):
+    """Keep original glass and mask geometry while translating proven light roles."""
+    sets = defaultdict(dict)
+    repeaters = []
+    for path, data in members.items():
+        if "/exterior/" not in path or not path.endswith(".modelbin"):
+            continue
+        name = leaf(path)
+        lamp = LAMP.fullmatch(name)
+        if lamp:
+            role = lamp[4] or {"h": "head", "t": "tail"}[lamp[3]]
+            sets[(role, lamp[2] or lamp[5], lamp[6])][path] = material_sections(data)
+        if BODY_REPEATER.match(name):
+            repeaters.append(path)
+    report = Counter()
+    for path in repeaters:
+        changes = {}
+        for ident, (params, _, _) in material_sections(members[path]).items():
+            changed = {k: 70 for k, v in params.items() if v == 71 or (v == 72 and "fenderssidemarker" in leaf(path))}
+            if changed:
+                changes[ident] = changed, None
+        if changes:
+            members[path] = patch_sections(members[path], changes)
+            report["repeaters"] += len(changes)
+    for (role, _, _), group in sets.items():
+        boundary = next((found for path, sections in group.items() if leaf(path).startswith("glass")
+                         if (found := split_boundary(sections, role)) is not None), None)
+        if boundary is None:
+            continue
+        if role == "head" and split_head is not None:
+            split_head.update(leaf(path) for path in group if leaf(path).startswith("headlight"))
+        limit, lens = boundary
+        for path, sections in group.items():
+            changes = {}
+            for ident, (params, lo, hi) in sections.items():
+                middle = (lo + hi) / 2
+                close = abs(middle[0] - lens[0]) < .1 and abs(middle[2] - lens[2]) < .085
+                if close and (hi[1] <= limit + .005 or lo[1] >= limit - .005):
+                    if middle[1] > limit:
+                        function = 70
+                    else:
+                        function = 13 if role == "head" else (69 if 69 in params.values() else 32)
+                    changes[ident] = dict.fromkeys(params, function), 4.0 if role == "tail" else 16.0
+                    report[f"split_{role}_{'upper' if function == 70 else 'lower'}"] += 1
+                elif (role == "head" and middle[1] > lens[1] + .08 and middle[2] < lens[2] - .12
+                      and 70 in params.values()):
+                    changes[ident] = dict.fromkeys(params, 13), 64.0
+                    report["main_headlamp"] += 1
+            if changes:
+                members[path] = patch_sections(members[path], changes)
+    return dict(report)
