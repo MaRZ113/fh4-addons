@@ -969,13 +969,18 @@ def restore_plate_lights(members, plate, media, cars):
     """Copy the donor plate's own FH4 emitters to its translated lamp model."""
     from .research.extract_light_rig import read_lights
 
+    leaf, = [key(n) for n in plate["models"] if "platelight" in key(n)]
     with ZipFile(cars / (plate["donor"] + ".zip")) as donor:
         names = {key(n): n for n in donor.namelist()}
-        models, lights = read_lights(donor.read(names["lights.bin"]))
+        models, lights = read_lights(donor.read(names["lights.bin"]), allow_overrides=True)
         presets = read_light_preset_blocks(donor.read(names["lightpresets.bin"]))
-    leaf, = [key(n) for n in plate["models"] if "platelight" in key(n)]
     lamps = [light for light in lights if key(models[light["attachment"]][0]).endswith("/" + leaf)]
-    if not lamps or any(models[light["attachment"]][1] != 0 for light in lamps):
+    bones = {models[light["attachment"]][1] for light in lamps}
+    if len(bones) != 1:
+        raise ValueError("No native root-bound plate emitters")
+    bone, = bones
+    skeleton = skeleton_world(members[leaf])
+    if not 0 <= bone < len(skeleton) or skeleton[bone][0] not in ("root", "<root>"):
         raise ValueError("No native root-bound plate emitters")
     path = f"game:/media/cars/{media.casefold()}/{leaf}".replace("/", "\\")
     data, library = members["lights.bin"], members["lightpresets.bin"]
@@ -1005,7 +1010,7 @@ def restore_plate_lights(members, plate, media, cars):
         extra_lights += struct.pack("<3I16f", copied[ident], lamp["flags"], count,
                                     *pos, *lamp["rot"], *dpos, *lamp["drot"])
     members["lights.bin"] = (data[:8] + struct.pack("<I", count+1) + data[12:at] + fh4_model.string(path)
-                             + bytes(2) + struct.pack("<I", emitters+len(lamps)) + data[at+4:end]
+                             + struct.pack("<HI", bone, emitters+len(lamps)) + data[at+4:end]
                              + extra_lights + data[end:])
     members["lightpresets.bin"] = (struct.pack("<4s3I", b"LDFB", len(library)+len(extra_presets), 1,
                                                source_count+len(copied)) + library[16:] + extra_presets)

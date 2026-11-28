@@ -33,7 +33,7 @@ def role(stem):
     return next((name for name, pattern in ROLES if re.search(pattern, stem)), None)
 
 
-def read_lights(data):
+def read_lights(data, *, allow_overrides=False):
     offset = 0
 
     def take(fmt):
@@ -61,7 +61,7 @@ def read_lights(data):
         lights.append(dict(id=ident, flags=flags, attachment=attachment, pos=take("<4f"), rot=take("<4f"),
                            dpos=take("<4f"), drot=take("<4f")))
     overrides, = take("<I")
-    if overrides or offset != len(data):
+    if (overrides and not allow_overrides) or offset + 72 * overrides != len(data):
         raise ValueError("Lights.bin LOD overrides are not supported")
     return models, lights
 
