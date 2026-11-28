@@ -96,9 +96,12 @@ def thumbnail_swatch(source, size):
     return fh4_model.bundle([fh4_model.Chunk("TXCB",(0,0),payload,(fh4_model.metadata("TXCH",header),))])
 
 
-def native_swatch(image, size):
+def native_swatch(image, size, *, straight_alpha=False):
     """An already framed Horizon thumbnail (FH3 RC<id>.zip) resized to `size` as an FH4 BC7 UI swatch."""
     target = image.convert("RGBA").resize(size, Image.Resampling.LANCZOS)
+    if straight_alpha:
+        r, g, b, alpha = target.split()
+        target = Image.merge("RGBA", (*(ImageChops.multiply(channel, alpha) for channel in (r, g, b)), alpha))
     payload = bc7_pixels(target)
     header = TXCH.pack(56,80,UI_TEXTURE,*size,1,1,1,2,0,0,0,0,64,68,9,76,0xffffffff,
                        len(payload),0,0xffffffff)
@@ -118,11 +121,11 @@ def decode_swatch(data):
         return decoded.convert("RGBA").copy()
 
 
-def horizon_archives(car_id, big):
+def horizon_archives(car_id, big, *, decode=decode_swatch):
     """{(path, hires): {member: swatch}} for a car whose Horizon thumbnail (`big` swatch bytes) is reused:
     both archives carry Big and Small, the HiRes one at twice the size, as the native RC<n>/RC<n>HiRes pairs
     (an FH3 RC2044HiRes.zip with only the Big member left the FH4 autoshow tile empty)."""
-    image = decode_swatch(big)
+    image = decode(big)
     out = {}
     for hires,path in enumerate(thumbnail_archives(car_id)):
         factor = 2 if hires else 1

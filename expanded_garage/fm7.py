@@ -62,6 +62,15 @@ def wrap(crypto, original, plain, destination, work, signature):
 
 class Source:
     """FM7 PC source profile. Keep source-specific formats at these entry points."""
+    game = "fm7"
+    granny_magics = (MAGIC,)
+    prefer_recordings = False
+
+    def configure(self, bridge, studio, scratch):
+        pass
+
+    def normalize_lights(self, data):
+        return data, []
     def __init__(self, stack, root, reader):
         self.root, self.stack, self.reader = root, stack, reader
         self.base, self.pc = (root / "media" / part for part in ("base", "pcfamily"))
@@ -105,6 +114,9 @@ class Source:
     def car(self, name):
         return assets.Archive(self.stack, self.pc / "cars" / (name.casefold() + ".zip"), self.reader)
 
+    def prepare_dependencies(self, archive, members):
+        return {}
+
     def car_members(self, archive):
         return {name: archive.read(name) for name in archive.names
                 if not name.endswith((".carbin_debug", ".bin_debug", ".html"))}
@@ -112,6 +124,9 @@ class Source:
     def engine_paths(self, event):
         stem = event.casefold()
         return self.base / f"audio/cars/{stem}.xml", self.pc / f"audio/fmod/{stem}.bank"
+
+    def decode_art(self, raw):
+        return fh4_thumbnail.decode_swatch(raw)
 
     collision = staticmethod(assets.collision)
     compile_audio = staticmethod(fm7_audio.compile_bank)
@@ -135,8 +150,9 @@ class Source:
         member = f"manu_logo_{code.casefold()}.swatchbin"
         if member not in archive.names:
             raise ValueError(f"FM7 manufacturer logo unavailable: {code}/{filename}")
-        image = fh4_thumbnail.decode_swatch(archive.read(member))
-        return fh4_thumbnail.native_swatch(image, image.size)
+        raw = archive.read(member)
+        image = fh4_thumbnail.decode_swatch(raw)
+        return fh4_thumbnail.native_swatch(image, image.size, straight_alpha=not bool(raw[52 + 39] & 2))
 
 
 def prepare_models(members, bridge, studio, work, log_path):
@@ -196,7 +212,7 @@ def paired_control(source, host, bridge, studio, work, scratch):
     target_scene = reader(fh4_zip.read(name + ".carbin")).scene()
     if scene["ordinal"] != target_scene["ordinal"] or scene["media_name"] != target_scene["media_name"]:
         raise ValueError("Paired Civic identity does not match")
-    report = {"name": CONTROL, "fm7": old, "fh4": native, "byte_identical_common_members": dict(identical),
+    report = {"name": CONTROL, source.game: old, "fh4": native, "byte_identical_common_members": dict(identical),
               "converted_meshes_verified": checked, "converted_vertex_streams_verified": vertex["stream_pairs"],
               "fh4_vertex_inputs": dict(additions),
               "converted_scene_groups": len(scene["groups"]),
@@ -253,6 +269,7 @@ def scene_with_catalogue(raw, records, members):
 
 def convert_car(archive, source, target, work, records, bridge, studio, scratch, *, open_wheel=False):
     members = source.car_members(archive)
+    dependency_adaptations = source.prepare_dependencies(archive, members)
     _, converted = prepare_models(members, bridge, studio, scratch, work / "conversion.log")
     name = records.name.casefold()
     scenes = [n for n in members if n.endswith(".carbin")]
@@ -322,6 +339,7 @@ def convert_car(archive, source, target, work, records, bridge, studio, scratch,
         elif member == name + ".avpins":
             members[member], vista = assets.vista_pins(members[member], target)
     members["physicsdefinition.bin"], collision = source.collision(members["physicsdefinition.bin"], open_wheel)
+    members["lights.bin"], disabled_lights = source.normalize_lights(members["lights.bin"])
     split_head, turn_flares = set(), set()
     lamp_functions = fm7_optics.convert_materials(
         members, assets.source_lights(members["lights.bin"]), split_head, turn_flares)
@@ -329,6 +347,8 @@ def convert_car(archive, source, target, work, records, bridge, studio, scratch,
         members["lights.bin"], source.presets, members, materials.prefix, target,
         split_head=split_head, turn_flares=turn_flares)
     lights["material_functions"] = lamp_functions
+    if disabled_lights:
+        lights["disabled_source_emitters"] = disabled_lights
     if missing_ao:
         for member in missing_ao:
             if not member.startswith("textures/ao/"):
@@ -349,7 +369,7 @@ def convert_car(archive, source, target, work, records, bridge, studio, scratch,
         raise ValueError(f"FM7 animation graph or rig missing: {records.name}")
     for filename in animations:
         data = members[filename]
-        if (data[:16] != MAGIC or len(data) < HEADER_SIZE
+        if (data[:16] not in source.granny_magics or len(data) < HEADER_SIZE
                 or struct.unpack_from("<3I", data, 32) != (7, len(data), zlib.crc32(data[HEADER_SIZE:]))):
             raise ValueError(f"Invalid Granny v7 container {records.name}/{filename}")
     payload, directory = fh4_archive.pack(members)
@@ -365,7 +385,7 @@ def convert_car(archive, source, target, work, records, bridge, studio, scratch,
                                 "animations_preserved": animations, "lights": lights, "collision": collision,
                                 "neutral_missing_ao": sorted(missing_ao), "copied_shared_textures": materials.copied,
                                 "missing_texture_fallbacks": materials.fallbacks,
-                                "unresolved_dependencies": unresolved}
+                                "unresolved_dependencies": unresolved, **dependency_adaptations}
 
 def add_event(existing, records, ordinal, name):
     original = next((n for n in existing if n.get("ordinal") == str(records.donor["Id"])), None)
@@ -435,7 +455,7 @@ def write_thumbnails(files, source, stock, record):
                   f"l_manu_logo_{record.make}.swatchbin".casefold()}
         logos = {n: native.read(n) for n in native.namelist() if n.casefold() in wanted}
     result = []
-    for (relative, hires), contents in fh4_thumbnail.horizon_archives(record.ordinal, big).items():
+    for (relative, hires), contents in fh4_thumbnail.horizon_archives(record.ordinal, big, decode=source.decode_art).items():
         if "added_manufacturer" in record.adaptations:
             for large, prefix in ((False, ""), (True, "L_")):
                 logos[f"{prefix}Manu_Logo_{record.make}.swatchbin"] = source.manufacturer_logo(
@@ -544,11 +564,12 @@ def build(source_root, stock, names, out, crypto, studio, checkout, *, open_whee
         source = source_profile(stack, source_root, reader)
         libraries = assets.Libraries(stack, stock, reader, fm7=False)
         bridge = assets.compile_bridge(work)
+        source.configure(bridge, studio, scratch)
         comparison = paired_control(source, stock, bridge, studio, work / "paired-control", scratch / "control")
         print(f"Paired control {CONTROL}: {comparison['converted_meshes_verified']} meshes verified", flush=True)
         baseline = plaintext(crypto, stock / DB_PATH, work / "fh4-base.sqlite", b"SQLite format 3\0")
         mount = plaintext(crypto, stock / MANIFEST_PATH, work / "fh4-base.xml", b"<?xml").read_bytes().rstrip(b"\0")
-        source_db = plaintext(crypto, source.database, work / "fm7.sqlite", b"SQLite format 3\0")
+        source_db = plaintext(crypto, source.database, work / f"{source.game}.sqlite", b"SQLite format 3\0")
         compiled = work / "fh4.sqlite"
         audio_input = (stock / fh4_audio.MAPPING).read_bytes()
         events_input = (stock / EVENTS).read_bytes()
@@ -571,17 +592,24 @@ def build(source_root, stock, names, out, crypto, studio, checkout, *, open_whee
                 mount = fh4_archive.add_mount(mount, record.name, directory)
                 art.extend(write_thumbnails(files, source, stock, record))
                 sound = source_sound(source, record, stock, audio_input)
-                if sound["native_fh4_event_bank"]:
+                electric = record.engine is None
+                exact = sound["native_fh4_event_bank"] and not source.prefer_recordings
+                if electric:
+                    donor = sound_car = fh4_audio.EV_SOUND
+                elif exact:
                     donor, sound_car = sound["fm7_engine_event"], sound["fm7_engine_event"]
                 else:
                     donor, sound_car, mix = engine_event(audio_input, baseline_db, record, stock)
                     mix_car = sound_car
                     if mix is None:
                         _, mix_car, mix = engine_event(audio_input, baseline_db, record, stock, granular_only=True)
-                adapted = (None if sound["native_fh4_event_bank"] else source.compile_audio(
+                adapted = (None if electric or exact else source.compile_audio(
                     source.engine_paths(sound["fm7_engine_event"])[1],
                     record, donor, mix))
                 if adapted is None:
+                    if source.game != "fm7":
+                        sound["adaptation"] = ("native EV event; original XMA2 EV loops lack a validated event mapping"
+                                               if electric else "native FH4 event; no complete source RPM set")
                     audio_items.append(f'    <Engine mediaName="{record.name}" engineName="{donor}" />\r\n')
                 else:
                     entry, packs, audio_report = adapted
@@ -624,7 +652,7 @@ def build(source_root, stock, names, out, crypto, studio, checkout, *, open_whee
             receipt_files.append({"path": relative, "sha256": file_sha(path), "preimage": observed})
         report = {"state": "offline-staged", "gameplay_tested": False,
                   "unresolved_dependencies": sum(len(r["unresolved_dependencies"]) for r in reports.values()),
-                  "fm7_database_sha256": file_sha(source_db),
+                  f"{source.game}_database_sha256": file_sha(source_db),
                   "forzatech_studio_sha256": file_sha(studio / "ForzaTech Studio.dll"),
                   "paired_control": comparison, "cars": reports, "files": receipt_files}
         write_json(result / "receipt.json", report)

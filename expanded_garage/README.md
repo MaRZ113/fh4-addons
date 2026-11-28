@@ -48,6 +48,8 @@ To run all three with the same options, use [Build-ControlCars.ps1](Build-Contro
 
 ## Installation and rollback
 
+For FM6 Xbox sources, use `import-fm6` and `verify-fm6` with a mounted FM6 media tree. The [FM6 source profile](docs/FM6_SOURCE_PROFILE.md) gives the current input contract, comparison results and pilot limitations.
+
 File deployment is gated on target GameDB insertion, the mandatory native asset graph and wrapped DB and manifest round-trips. The current previews carry `installable: false`. See [the preflight, rollback, and runtime acceptance commands](docs/v1.2/INSTALL_AND_ROLLBACK.md).
 
 The deployment contract requires a closed, isolated host and one hash-pinned transaction containing the approved car ZIP, wrapped GameDB, wrapped ZIP manifest and additional owned resources. Archive the exact preimage and the offline test profile before deployment. On rollback restore the preimage of the GameDB, manifest, and any replaced shared entries, then remove only transaction-owned new files after checking their hashes. Preserve the identity ledger and restore a preinstallation profile where the vehicle was owned. The existing Phase 4 switcher demonstrates these operations for its own fixed fixtures. Its format and hashes are specific to those fixtures.

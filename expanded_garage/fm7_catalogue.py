@@ -127,7 +127,7 @@ class Catalogue:
         return {r["Id"]: self.remap.get((table, r["Id"]), r["Id"]) for r in self.rows[table]}
 
 
-def import_rows(source, target, name, locale, source_text):
+def import_rows(source, target, name, locale, source_text, *, normalize_defaults=target_fields):
     original = source.execute("SELECT * FROM Data_Car WHERE MediaName=? COLLATE NOCASE", (name,)).fetchone()
     if original is None:
         raise ValueError(f"No FM7 catalogue row for {name}")
@@ -157,6 +157,9 @@ def import_rows(source, target, name, locale, source_text):
         source_country = lookup(source, "List_Country", "CountryID", make["CountryID"])
         countries = target.execute("SELECT CountryID FROM List_Country WHERE Country=?",
                                    (source_country["Country"],)).fetchall()
+        if not countries and source_country["IconPath"]:
+            countries = target.execute("SELECT CountryID FROM List_Country WHERE IconPath=? COLLATE NOCASE",
+                                       (source_country["IconPath"],)).fetchall()
         if len(countries) != 1 or not code.isascii() or not code.isalnum():
             raise ValueError(f"Unresolved FM7 manufacturer identity or country: {code}")
         make_id = make["ID"]
@@ -172,24 +175,31 @@ def import_rows(source, target, name, locale, source_text):
                     "IconPathLarge": mount + f"L_Manu_Logo_{code}.swatchbin"}
         records["List_CarMake"] = [new_make]
         native_make = new_make
-    engine, = records["Data_Engine"]
+    engines = records.get("Data_Engine", ())
+    if engines:
+        engine, = engines
+    elif len(records.get("Data_Motor", ())) == 1:
+        engine = None
+    else:
+        raise ValueError(f"Missing stock engine or motor for {name}")
     omitted, native_swaps = Counter(), []
     for table, pk in (("List_UpgradeEngine", "EngineID"), ("List_UpgradeDrivetrain", "DrivetrainID")):
         parent = REFERENCES[pk]
         kept = []
-        for record in records[table]:
+        for record in records.get(table, ()):
             i = record[pk]
             first, other = lookup(source, parent, pk, i), lookup(target, parent, pk, i)
             if record["IsStock"]:
                 kept.append(record)
-            elif pk == "EngineID" and i != engine["EngineID"] and native_swap_engine(first, other, target):
+            elif pk == "EngineID" and engine and i != engine["EngineID"] and native_swap_engine(first, other, target):
                 kept.append(record)
                 native_swaps.append({"upgrade":record["Id"], "engine":i, "media":other["MediaName"]})
             elif pk == "DrivetrainID" and first is not None and other is not None and dict(first) == dict(other):
                 kept.append(record)
             else:
                 omitted[table] += 1
-        records[table] = kept
+        if table in records:
+            records[table] = kept
     car, = records["Data_Car"]
     car.update(MakeID=native_make["ID"], MakeName=native_make["DisplayName"], MakeIcon=native_make["IconPath"],
                ContentId=0, IsPurchased=1, IsInstalled=1, IsDrivable=1,
@@ -266,7 +276,7 @@ def import_rows(source, target, name, locale, source_text):
                 if table == "List_SpringDamperPhysics":
                     defaults_context = {**entry, "SuspensionPhysicsTypeID":
                                         adaptations["suspension_types"][entry["SuspensionPhysicsTypeID"]]}
-                values = target_fields(target, table, missing, defaults_context, donor)
+                values = normalize_defaults(target, table, missing, defaults_context, donor)
                 original_keys.update({k.casefold(): v for k, v in values.items()})
                 adaptations["fh4_added_fields"].setdefault(table, []).append(values)
             row = {c: original_keys[c.casefold()] for c in cols}

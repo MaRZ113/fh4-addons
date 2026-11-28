@@ -34,7 +34,7 @@ def balance_loop_levels(points):
     return [(speed, signal * (PACK_PEAK / peak)) for speed, signal in zip(rpm, balanced, strict=True)]
 
 
-def stream_names(bank):
+def stream_names(bank, *, codec_id=16):
     """Read the embedded FMOD sample bank and its ordered sample-name table."""
     if bank[:4] != b"RIFF" or bank[8:12] != b"FEV ":
         raise ValueError("Expected an FMOD Studio event bank")
@@ -44,7 +44,7 @@ def stream_names(bank):
     version, count, headers, strings, samples, codec = struct.unpack_from("<6I", bank, start + 4)
     base = start + 60 + headers
     end = base + strings + samples
-    if version != 1 or codec != 16 or not 0 < count <= strings // 4 or end > len(bank):
+    if version != 1 or codec != codec_id or not 0 < count <= strings // 4 or end > len(bank):
         raise ValueError("Unsupported FM7 FSB5 header")
     names = []
     for relative in struct.unpack_from(f"<{count}I", bank, base):
@@ -55,7 +55,7 @@ def stream_names(bank):
     return bank[start:end], names
 
 
-def engine_samples(names):
+def engine_samples(names, *, max_rpm=10500):
     """Prefer samples labelled for the event's own engine before its named donor sets."""
     groups = defaultdict(lambda: defaultdict(dict))
     for index, name in enumerate(names):
@@ -70,7 +70,7 @@ def engine_samples(names):
         else:
             continue
         rpm = int(rpm)
-        if 500 <= rpm <= 10500:
+        if 500 <= rpm <= max_rpm:
             groups[kind[:3].lower()][group].setdefault(rpm, index)
     result = {}
     for kind, tracks in groups.items():
@@ -82,15 +82,16 @@ def engine_samples(names):
     return result if {"eng", "exh", "int"} <= result.keys() else {}
 
 
-def compile_bank(bank_path, media, event, mix):
+def compile_bank(bank_path, media, event, mix, *, codec_id=16, max_rpm=10500):
     """Use native FH4 event/mixer metadata and source RPM samples. Return None for unknown banks."""
     if not bank_path.is_file() or os.environ.get("EXPANDED_GARAGE_SOUND") == "off":
         return None
     decoder = Path(os.environ.get("EXPANDED_GARAGE_VGMSTREAM") or fh4_audio.VGMSTREAM)
     if not decoder.is_file():
         raise ValueError(f"vgmstream-cli required for FM7 audio: {decoder}")
-    bank, names = stream_names(bank_path.read_bytes())
-    tracks = engine_samples(names)
+    bank, names = stream_names(bank_path.read_bytes(), codec_id=codec_id)
+    labels = [re.sub(r" \{[0-9a-f-]{36}\}$", "", n, flags=re.I) for n in names] if codec_id == 10 else names
+    tracks = engine_samples(labels, max_rpm=max_rpm)
     if not tracks:
         return None
     native_bank, native_assets = mix
@@ -114,7 +115,8 @@ def compile_bank(bank_path, media, event, mix):
     for emitter, role in roles.items():
         pack_name = f"{stem}_{emitter}"
         packs[emitter] = pack_name
-        files[fh4_audio.PACK_FOLDER + pack_name + ".zip"] = fh4_audio.pack(emitter, stem, loops[role])
+        files[fh4_audio.PACK_FOLDER + pack_name + ".zip"] = fh4_audio.pack(
+            emitter, stem, loops[role], max_rpm=max(10000, max(r for r, _ in loops[role]) + 500) if codec_id == 10 else 10000)
     details = {
         "granular_bank": native_bank, "granular_assets": native_assets,
         "source_fsb5_sha256": sha256(bank).hexdigest(), "packs": packs,
@@ -123,4 +125,6 @@ def compile_bank(bank_path, media, event, mix):
         "off_throttle": "filtered approximation from source RPM samples",
         "level_matching": {"max_db_per_500_rpm": MAX_LEVEL_SLOPE * 500, "peak": PACK_PEAK},
     }
+    if codec_id == 10:
+        details["source_codec"] = "XMA2"
     return fh4_audio.mapping_entry(media.name, event, native_bank, native_assets, packs), files, details

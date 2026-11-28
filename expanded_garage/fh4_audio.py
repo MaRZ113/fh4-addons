@@ -238,13 +238,13 @@ def cycles(rpm, samples):
     return max(1, int(round(rpm / 120 * samples / RATE)))
 
 
-def config(emitter, throttle, rows, minimum):
+def config(emitter, throttle, rows, minimum, *, max_rpm=10000):
     lines = [("Emitter", emitter), ("ThrottleLevel", throttle), *SETTINGS, ("MinRPM", str(minimum)), *TAIL]
-    text = [f"{k},{v}" for k, v in lines] + [f"Loop,{rpm},{name},{n}" for rpm, name, n in rows]
+    text = [f"{k},{max_rpm if k == 'MaxRPM' else v}" for k, v in lines] + [f"Loop,{rpm},{name},{n}" for rpm, name, n in rows]
     return ("\r\n".join(text) + "\r\n").encode("ascii")
 
 
-def pack(emitter, stem, loops):
+def pack(emitter, stem, loops, *, max_rpm=10000):
     """Zip bytes of one emitter pack from [(rpm, float loop)] (rpm ascending, lowest = idle)."""
     files, acc_rows, dec_rows = {}, [], []
     idle_rpm = loops[0][0]
@@ -267,7 +267,7 @@ def pack(emitter, stem, loops):
     for throttle, rows, source, descending in (("Acc", acc_rows, loops[1:] or loops, False),
                                                ("Dec", dec_rows, dec_loops, True)):
         config_name = f"{emitter}_{throttle}_{stem}"
-        files[config_name + ".txt"] = config(emitter, throttle, rows, idle_rpm)
+        files[config_name + ".txt"] = config(emitter, throttle, rows, idle_rpm, max_rpm=max_rpm)
         files[f"{config_name}_{throttle}_Sweep_GS.dat_ADPCM.wav"] = wav(to_pcm(sweep(source, descending)))
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:

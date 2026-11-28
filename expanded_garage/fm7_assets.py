@@ -592,32 +592,35 @@ class Materials:
         return fh4_model.bundle(patched) if changed else raw
 
 
-def collision(data, open_wheel=False):
-    """Translate the original FM7 v14 chassis hull to the stock FH4 v27 convention."""
-    if (len(data) < 152 or struct.unpack_from("<QII", data) != (1, 14, 1)
+def collision(data, open_wheel=False, *, source_version=14):
+    """Translate an FM6/FM7 chassis hull to the FH4 v27 or experimental v29 convention."""
+    trailer_size = {13: 8, 14: 12}[source_version]
+    if (len(data) < 140 + trailer_size or struct.unpack_from("<QII", data) != (1, source_version, 1)
             or struct.unpack_from("<I", data, 120) != (0,)):
-        raise ValueError("Expected the sampled FM7 v14 vehicle collision profile")
+        raise ValueError(f"Expected the sampled v{source_version} vehicle collision profile")
     shapes, = struct.unpack_from("<I", data, 136)
     cursor, clouds = 140, []
     for _ in range(shapes):
         if cursor + 56 > len(data):
-            raise ValueError("Truncated FM7 v14 point cloud")
+            raise ValueError(f"Truncated v{source_version} point cloud")
         shape, size, flags, offset, count, total, pad0, pad1 = struct.unpack_from("<II6Q", data, cursor)
         end = cursor + 8 + size
         if ((shape, flags, offset) != (5, 0xF05, 48) or pad0 or pad1 or not count
                 or size != total or size != 48 + 16 * count or end > len(data)):
-            raise ValueError("Unexpected FM7 v14 point cloud")
+            raise ValueError(f"Unexpected v{source_version} point cloud")
         clouds.append(np.frombuffer(data[cursor + 56:end], dtype="<f4").reshape(-1, 4)[:, :3])
         cursor = end
-    if not clouds or data[cursor:] != bytes(12) or not all(np.isfinite(c).all() for c in clouds):
-        raise ValueError("Invalid FM7 v14 collision body or trailer")
+    if not clouds or data[cursor:] != bytes(trailer_size) or not all(np.isfinite(c).all() for c in clouds):
+        raise ValueError(f"Invalid v{source_version} collision body or trailer")
     points = clouds[0]
-    if any(c[:, 2].min() < points[:, 2].min() or c[:, 2].max() > points[:, 2].max()
+    # Separate FM6 wheel hulls can sit a few millimetres beyond the chassis.
+    tolerance = .01 if source_version == 13 else 0
+    if any(c[:, 2].min() < points[:, 2].min() - tolerance or c[:, 2].max() > points[:, 2].max() + tolerance
            or np.ptp(c[:, 2]) >= np.ptp(points[:, 2]) / 2 for c in clouds[1:]):
-        raise ValueError("FM7 collision has an additional full-size or outlying hull")
+        raise ValueError(f"v{source_version} collision has an additional full-size or outlying hull")
     payload, result = build_collision(points)
     envelope, cloud, _ = read_collision(payload)
-    result.update(source_version=14, source_point_count=len(points),
+    result.update(source_version=source_version, source_point_count=len(points),
                   source_points_below_floor=int((points[:, 1] < 0).sum()),
                   output_shapes=envelope["shape_count"],
                   source_xyz_sha256=sha256(points.tobytes()).hexdigest())
@@ -791,9 +794,14 @@ def convert_lights(data, presets, members, prefix, target, *, split_head=(), tur
         head = re.fullmatch(r"(?:headlight|glass)([lr])(?:hl)?_(.+)", leaf)
         mode = flags >> 16
         source_fields = presets[name]
-        is_front_projection = (head and mode in (1, 2) and dict(source_fields).get(0) == b"\x01"
+        # An FM7 flag-13 projector is always on and carries its Motorsport throw settings.
+        # Translate it to the same FH4 pair as the explicitly switched source projectors.
+        legacy_projector = flags == 13
+        is_front_projection = (head and (mode in (1, 2) or legacy_projector) and dict(source_fields).get(0) == b"\x01"
                                and dict(source_fields).get(11, b"").rstrip(b"\0"))
         if is_front_projection:
+            if legacy_projector:
+                mode = 2
             side = head[1]
             flag, fields = target.headlight_projectors[side, mode]
             color = dict(source_fields).get(2)
