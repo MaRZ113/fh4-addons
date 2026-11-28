@@ -152,7 +152,8 @@ class Source:
             raise ValueError(f"FM7 manufacturer logo unavailable: {code}/{filename}")
         raw = archive.read(member)
         image = fh4_thumbnail.decode_swatch(raw)
-        return fh4_thumbnail.native_swatch(image, image.size, straight_alpha=not bool(raw[52 + 39] & 2))
+        size = tuple(axis * 2 for axis in image.size) if hires and folder / "data_bound" in path.parents else image.size
+        return fh4_thumbnail.native_swatch(image, size, straight_alpha=not bool(raw[52 + 39] & 2))
 
 
 def prepare_models(members, bridge, studio, work, log_path):
@@ -317,6 +318,9 @@ def convert_car(archive, source, target, work, records, bridge, studio, scratch,
             members[member] = after
             models += 1
     scene, model_paths, missing_ao = scene_with_catalogue(converted_scene, records, members)
+    plate_fallback = None
+    if records.car["CarTypeID"] == 1:
+        scene, plate_fallback = assets.restore_road_plate(scene, members, target.cars)
     members[scenes[0]] = scene
     splatter = fh4_dirt.SPLATTER.casefold()
     if atlas:
@@ -381,7 +385,7 @@ def convert_car(archive, source, target, work, records, bridge, studio, scratch,
                                 "fh4_vertex_inputs": dict(vertex_inputs), "vista": vista,
                                 "weather_colors": weather,
                                 "fh4_ui_sprites": sprites,
-                                "fh4_plate_materials": plates,
+                                "fh4_plate_materials": plates, "plate_fallback": plate_fallback,
                                 "animations_preserved": animations, "lights": lights, "collision": collision,
                                 "neutral_missing_ao": sorted(missing_ao), "copied_shared_textures": materials.copied,
                                 "missing_texture_fallbacks": materials.fallbacks,
@@ -409,7 +413,7 @@ def source_sound(source, record, stock, mapping):
             "native_fh4_event_bank": file_sha(native) if native.is_file() and mapped is not None else None}
 
 
-def engine_event(mapping, db, record, stock, *, granular_only=False):
+def engine_event(mapping, db, record, stock, *, granular_only=False, preferred_event=None):
     """Rank native events by original engine architecture and actual peak power."""
     events = {n.get("mediaName", "").casefold(): n for n in ET.fromstring(mapping)}
     rows = db.execute("SELECT c.MediaName, c.MakeID, c.SimPeakPower, c.CarTypeID, c.EnginePlacementID, "
@@ -428,7 +432,9 @@ def engine_event(mapping, db, record, stock, *, granular_only=False):
             bank_root = stock / "media/audio/fmodopus/x64"
             if not (bank_root / f"PG_{event}.bank").is_file():
                 continue
-            score = (any(row[k] != record.engine[k] for k in ("Rotary", "Diesel")),
+            same_architecture = all(row[k] == record.engine[k] for k in ("Rotary", "Diesel", "CylinderID", "ConfigID"))
+            score = (preferred_event is not None and not (event == preferred_event and same_architecture),
+                     any(row[k] != record.engine[k] for k in ("Rotary", "Diesel")),
                      row["CylinderID"] != record.engine["CylinderID"],
                      row["AspirationID_Stock"] != record.engine["AspirationID_Stock"],
                      row["ConfigID"] != record.engine["ConfigID"],
@@ -581,10 +587,11 @@ def build(source_root, stock, names, out, crypto, studio, checkout, *, open_whee
             t.row_factory = sqlite3.Row
             locale = NativeLocalization(t, stock / EN_PATH)
             for name in names:
+                archive = source.car(name)
                 with t:
-                    record = source.import_catalogue(s, t, name, locale, source.text)
+                    record = source.import_catalogue(s, t, name, locale, source.text,
+                                                     enclosed_cabin=assets.enclosed_cabin(archive.names))
                 imported.append(record)
-                archive = source.car(record.name)
                 data, directory, report = convert_car(archive, source, libraries, work / record.name,
                                                       record, bridge, studio, scratch / record.name,
                                                       open_wheel=open_wheel)
@@ -602,7 +609,8 @@ def build(source_root, stock, names, out, crypto, studio, checkout, *, open_whee
                     donor, sound_car, mix = engine_event(audio_input, baseline_db, record, stock)
                     mix_car = sound_car
                     if mix is None:
-                        _, mix_car, mix = engine_event(audio_input, baseline_db, record, stock, granular_only=True)
+                        _, mix_car, mix = engine_event(audio_input, baseline_db, record, stock,
+                                                       granular_only=True, preferred_event=donor)
                 adapted = (None if electric or exact else source.compile_audio(
                     source.engine_paths(sound["fm7_engine_event"])[1],
                     record, donor, mix))

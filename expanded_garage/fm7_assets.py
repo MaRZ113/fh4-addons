@@ -15,7 +15,7 @@ from zipfile import ZipFile
 
 import numpy as np
 
-from . import fh4, fh4_dirt, fh4_model, fh4_mtpr
+from . import fh4, fh4_dirt, fh4_model, fh4_mtpr, fh4_plate
 from .fh4_vehicle_systems import build_collision, read_collision
 from .fm4 import source_tools
 
@@ -74,6 +74,11 @@ class Archive:
 
 def archive_reader(checkout):
     return source_tools(checkout)[0]
+
+
+def enclosed_cabin(members):
+    panes = {PurePosixPath(name).stem for name in members if "/interiorwindows/" in name and name.endswith(".modelbin")}
+    return {"glassfint_a", "glasslfint_a", "glassrfint_a", "glassrint_a"} <= panes
 
 
 def chunks(raw):
@@ -895,6 +900,69 @@ def plate_surface(raw, transform, min_lod=1):
         draws.append(SimpleNamespace(positions=positions, indices=(indices-indices.min()).reshape(-1, 3),
                                      transparent=False, source_material="body"))
     return draws
+
+
+def restore_road_plate(scene, members, cars):
+    """Fill a missing factory plate binding using the fitted stock rear panel."""
+    reader, _ = fh4.previous_readers()
+    parsed = reader(scene)
+    binding = parsed.scene()
+    if any(re.search(r"[/\\]plate(?:us|eu)_.*\.modelbin$", value, re.I) for _, value in parsed.strings):
+        return scene, {"generated": False, "reason": "source plate already present"}
+    fixed = [model for part in binding["fixed"] for model in part["models"]]
+    panels = [m for m in fixed if re.search(r"[/\\](trunk|body|bumperr)_a\.modelbin$", m["path"], re.I)]
+    draws = []
+    panel_hits = []
+    for model in panels:
+        path = key(model["path"]).split("/", 4)[-1]
+        transform_at = model["path_offset"] + len(model["path"].encode("utf-8"))
+        transform = np.asarray(struct.unpack_from("<16f", scene, transform_at)).reshape(4, 4)
+        surface = plate_surface(members[path], transform, min_lod=2)
+        draws.extend(surface)
+        if surface:
+            panel_hits.append((model, surface))
+    payloads, receipt = fh4_plate.plate_models(cars, draws)
+    if not payloads:
+        return scene, receipt
+    point = np.asarray(receipt["recess_centre_m"])
+    panel, _ = min(panel_hits, key=lambda entry: min(np.linalg.norm(d.positions-point, axis=1).min()
+                                                     for d in entry[1]))
+    part, = [entry for entry in binding["fixed"] if panel in entry["models"]]
+    donor_path = cars / f"{receipt['donor']}.zip"
+    with ZipFile(donor_path) as archive:
+        entries = {key(n): n for n in archive.namelist()}
+        donor = archive.read(entries[receipt["donor"].casefold()+".carbin"])
+        donor_reader = reader(donor)
+        donor_scene = donor_reader.scene()
+        donor_prefix = f"game:/media/cars/{receipt['donor'].casefold()}/"
+        target_prefix = f"game:/media/cars/{binding['media_name'].casefold()}/"
+        new = []
+        for entry in donor_scene["fixed"]:
+            for model in entry["models"]:
+                rel = key(model["path"]).removeprefix(donor_prefix)
+                if rel not in {key(name) for name in payloads}:
+                    continue
+                start, end = model["offset"], model["end"]
+                node = donor[start:end]
+                for offset, old in reversed(donor_reader.strings):
+                    normalized = key(old)
+                    if not start <= offset < end or not normalized.startswith(donor_prefix):
+                        continue
+                    rel = normalized.removeprefix(donor_prefix)
+                    if rel.endswith(".swatchbin"):
+                        members[rel] = archive.read(entries[rel])
+                    updated = (target_prefix+rel).replace("/", "\\")
+                    node = node[:offset-start-4] + fh4_model.string(updated) + node[offset-start+len(old):]
+                new.append(node)
+    if len(new) != len(payloads):
+        raise ValueError("Native plate donor has an incomplete Carbin binding")
+    count_at = part["count_offset"]
+    stop = part["models"][-1]["end"]
+    result = (scene[:count_at] + struct.pack("<I", len(part["models"])+len(new)) + scene[count_at+4:stop]
+              + b"".join(new) + scene[stop:])
+    reader(result).scene()
+    members.update({key(n): data for n, data in payloads.items()})
+    return result, {**receipt, "parent_panel": panel["path"]}
 
 
 def buffer_views(data, geometry, prefix):

@@ -16,6 +16,7 @@ EXPOSURE_RECORD = bytes.fromhex("030085de64130282f8e405e880ca43864207c7074e07f3"
 BODY_REPEATER = re.compile(r"(?:glass_?)?(?:body|fenders?|wingmirror)[a-z_]*sidemarkers?|wingmirror[lr]_|.*turnsignal")
 LAMP = re.compile(r"(glass([lr])([ht])l|(head|tail)light([lr])(?:bulbs)?)_([a-z0-9]+)(?:__slod)?$")
 REAR_MARKER_GLASS = re.compile(r"glass_?bumperrsidemarkers?_[a-z0-9]+(?:__slod)?$")
+MASKED_TAIL_GLASS = re.compile(r"glass[clr]tl_([a-z0-9]+)(?:__slod)?$")
 
 
 def leaf(path):
@@ -99,6 +100,51 @@ def split_boundary(sections, role):
     return None
 
 
+def masked_tail_functions(raw):
+    """Resolve a shared rear-lamp atlas authored for white and red lens layers."""
+    groups = defaultdict(list)
+    for item in fm7_assets.chunks(raw):
+        if item.name != "MatI" or b"gls_ml_ch11withch1mask.materialbin" not in item.data.lower():
+            continue
+        paths = {PurePosixPath(path).name for path in fm7_assets.path_refs(item.data, ("swatchbin",))
+                 if "taillight_mask" in path}
+        if len(paths) != 1:
+            continue
+        mtpr = next((c for c in fm7_assets.chunks(item.data) if c.name == "MTPR"), None)
+        if mtpr is None:
+            continue
+        values = fh4_mtpr.values(mtpr.data, mtpr.version)
+        color = values.get(0x1925d9bf)
+        if values.get(FUNCTIONS[0]) != 71 or not isinstance(color, tuple) or len(color) != 4:
+            continue
+        red, green, blue, _ = color
+        role = 69 if red > .2 and max(green, blue) < red / 4 else 1 if min(red, green, blue) >= .95 else None
+        if role is not None:
+            ident, = [struct.unpack("<I", value)[0] for name, _, value in item.meta if name == "Id  "]
+            groups[next(iter(paths))].append((ident, role))
+    return {ident: ({FUNCTIONS[0]: role}, None) for group in groups.values()
+            if {role for _, role in group} == {1, 69} for ident, role in group}
+
+
+def remap_masked_tail_glass(members):
+    reverse_variants = set()
+    for path, raw in members.items():
+        tail = re.fullmatch(r"taillight[clr]_([a-z0-9]+)(?:__slod)?", leaf(path))
+        if (tail and "/exterior/" in path and path.endswith(".modelbin")
+                and any(1 in p.values() for p, _, _ in material_sections(raw).values())):
+            reverse_variants.add(tail[1])
+    result = 0
+    for path, raw in members.items():
+        match = MASKED_TAIL_GLASS.fullmatch(leaf(path))
+        if match is None or match[1] not in reverse_variants or not path.endswith(".modelbin"):
+            continue
+        changes = masked_tail_functions(raw)
+        if changes:
+            members[path] = patch_sections(raw, changes)
+            result += len(changes)
+    return result
+
+
 def convert_materials(members, source_rig, split_head, turn_flares):
     """Keep original glass and mask geometry while translating proven light roles."""
     attachments, emitters, overrides = source_rig
@@ -123,6 +169,8 @@ def convert_materials(members, source_rig, split_head, turn_flares):
         if BODY_REPEATER.match(name):
             repeaters.append(path)
     report = Counter()
+    if count := remap_masked_tail_glass(members):
+        report["masked_tail_lens_roles"] += count
     for path, data in members.items():
         name = leaf(path)
         if ("/exterior/bumperr/" not in path or not REAR_MARKER_GLASS.fullmatch(name)

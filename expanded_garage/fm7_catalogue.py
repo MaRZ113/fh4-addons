@@ -127,7 +127,7 @@ class Catalogue:
         return {r["Id"]: self.remap.get((table, r["Id"]), r["Id"]) for r in self.rows[table]}
 
 
-def import_rows(source, target, name, locale, source_text, *, normalize_defaults=target_fields):
+def import_rows(source, target, name, locale, source_text, *, normalize_defaults=target_fields, enclosed_cabin=False):
     original = source.execute("SELECT * FROM Data_Car WHERE MediaName=? COLLATE NOCASE", (name,)).fetchone()
     if original is None:
         raise ValueError(f"No FM7 catalogue row for {name}")
@@ -277,6 +277,8 @@ def import_rows(source, target, name, locale, source_text, *, normalize_defaults
                     defaults_context = {**entry, "SuspensionPhysicsTypeID":
                                         adaptations["suspension_types"][entry["SuspensionPhysicsTypeID"]]}
                 values = normalize_defaults(target, table, missing, defaults_context, donor)
+                if table == "Data_Car" and "IsOpenCockpit" in values and enclosed_cabin:
+                    values["IsOpenCockpit"] = 0
                 original_keys.update({k.casefold(): v for k, v in values.items()})
                 adaptations["fh4_added_fields"].setdefault(table, []).append(values)
             row = {c: original_keys[c.casefold()] for c in cols}

@@ -64,6 +64,7 @@ class Reader:
             raise ValueError(f"Unsupported Horizon model version {version}")
         self.model_versions[version] += 1
         path = self.string()
+        path_offset = self.strings[-1][0]
         self.take(64)
         lod = self.number("H" if version >= 5 else "I")
         self.string()  # bone name
@@ -114,7 +115,8 @@ class Reader:
             self.take(1)
         if version >= 18:
             self.take(4)
-        return {"path": path, "lod": lod, "draw": draw, "offset": start, "end": self.pos}
+        return {"path": path, "lod": lod, "draw": draw, "offset": start, "end": self.pos,
+                "path_offset": path_offset}
 
     def scene(self):
         version = self.number("H")

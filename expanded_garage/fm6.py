@@ -187,7 +187,8 @@ class Source(fm7.Source):
         raw = archive.read(f"manu_logo_{code.casefold()}.swatchbin")
         image = self.decode_art(raw)
         flags, = struct.unpack_from("<I", xbox_header(raw), 31)
-        return fh4_thumbnail.native_swatch(image, image.size, straight_alpha=not bool(flags & (1 << 27)))
+        size = tuple(axis * 2 for axis in image.size) if hires else image.size
+        return fh4_thumbnail.native_swatch(image, size, straight_alpha=not bool(flags & (1 << 27)))
 
 
 class SourceLibraries:
