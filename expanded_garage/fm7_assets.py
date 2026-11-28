@@ -594,20 +594,35 @@ class Materials:
 
 def collision(data):
     """Translate the original FM7 v14 chassis hull to the stock FH4 v27 convention."""
-    if struct.unpack_from("<QII", data) != (1, 14, 1) or struct.unpack_from("<I", data, 120) != (0,):
+    if (len(data) < 152 or struct.unpack_from("<QII", data) != (1, 14, 1)
+            or struct.unpack_from("<I", data, 120) != (0,)):
         raise ValueError("Expected the sampled FM7 v14 vehicle collision profile")
-    shapes, shape, size = struct.unpack_from("<III", data, 136)
-    flags, offset, count, total, pad0, pad1 = struct.unpack_from("<6Q", data, 148)
-    if ((shapes, shape, flags, offset) != (1, 5, 0xF05, 48) or pad0 or pad1
-            or size != total or size != 48 + 16 * count or data[148 + size:] != bytes(12)):
-        raise ValueError("Unexpected FM7 v14 point cloud")
-    points = np.frombuffer(data[196:148 + size], dtype="<f4").reshape(-1, 4)[:, :3]
+    shapes, = struct.unpack_from("<I", data, 136)
+    cursor, clouds = 140, []
+    for _ in range(shapes):
+        if cursor + 56 > len(data):
+            raise ValueError("Truncated FM7 v14 point cloud")
+        shape, size, flags, offset, count, total, pad0, pad1 = struct.unpack_from("<II6Q", data, cursor)
+        end = cursor + 8 + size
+        if ((shape, flags, offset) != (5, 0xF05, 48) or pad0 or pad1 or not count
+                or size != total or size != 48 + 16 * count or end > len(data)):
+            raise ValueError("Unexpected FM7 v14 point cloud")
+        clouds.append(np.frombuffer(data[cursor + 56:end], dtype="<f4").reshape(-1, 4)[:, :3])
+        cursor = end
+    if not clouds or data[cursor:] != bytes(12) or not all(np.isfinite(c).all() for c in clouds):
+        raise ValueError("Invalid FM7 v14 collision body or trailer")
+    points = clouds[0]
+    if any(c[:, 2].min() < points[:, 2].min() or c[:, 2].max() > points[:, 2].max()
+           or np.ptp(c[:, 2]) >= np.ptp(points[:, 2]) / 2 for c in clouds[1:]):
+        raise ValueError("FM7 collision has an additional full-size or outlying hull")
     payload, result = build_collision(points)
     envelope, cloud, _ = read_collision(payload)
-    result.update(source_version=14, source_point_count=count,
+    result.update(source_version=14, source_point_count=len(points),
                   source_points_below_floor=int((points[:, 1] < 0).sum()),
                   output_shapes=envelope["shape_count"],
                   source_xyz_sha256=sha256(points.tobytes()).hexdigest())
+    if shapes > 1:
+        result["unmapped_auxiliary_point_counts"] = [len(cloud) for cloud in clouds[1:]]
     return payload, result
 
 

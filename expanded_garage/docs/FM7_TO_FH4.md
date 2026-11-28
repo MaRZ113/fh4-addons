@@ -86,6 +86,14 @@ The Legacy's front outer and rear upper sections each carry FM7 selector `71`. O
 
 All five cars rebuilt with zero unresolved asset references. The installed `fm7-pilot-07` overlay contains the three changed car archives and the mount manifest. The installer verified all four payload hashes and their rollback preimages. Archive comparison verified the retained emitter records and unchanged non-material model chunks. The regression run passed 105 tests with the long legacy FM4 rig compilation test excluded. The pilot 07 lamp changes still require in-game verification.
 
+## Porsche 962C audio follow-up
+
+The installed 962C uses its FM7 bank for the RPM recordings and the FH4 `POR_911Turbo_82` event for the mixer and auxiliary effects. The source bank's exhaust recordings at 2036 and 2065 RPM differ by 5.8 dB RMS. The intake recordings at 2000 and 2500 RPM differ by 13.6 dB RMS. The previous converter applied one peak-based gain to each entire track, preserving both steps.
+
+The FM7 importer now limits changes in RPM-loop RMS level to 4 dB per 500 RPM before encoding. It adjusts each loop by a constant gain and applies common peak headroom per track. The native FMOD binding, RPM breakpoints, cycle counts and source recordings are retained. Off-throttle and sweep files are regenerated from the adjusted loops. The FM4 audio path uses its existing processing.
+
+Decoding the staged ADPCM yielded maximum adjacent on-throttle steps of 4.00 dB for intake (previously 13.66 dB) and 2.72 dB for exhaust (previously 5.87 dB). The off-throttle steps also fell for all five emitters. The 22 FM7 and shared audio tests passed. The `fm7-pilot-08-962c` overlay installs only five 962C engine packs. Installed payloads and rollback preimages match their hashes. In-game listening remains pending.
+
 ## Pilot results
 
 | FM7 source | FH4 ID | Modelbins | Mesh records | Vertex stream pairs | Granny containers |
