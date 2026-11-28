@@ -965,6 +965,53 @@ def restore_road_plate(scene, members, cars):
     return result, {**receipt, "parent_panel": panel["path"]}
 
 
+def restore_plate_lights(members, plate, media, cars):
+    """Copy the donor plate's own FH4 emitters to its translated lamp model."""
+    from .research.extract_light_rig import read_lights
+
+    with ZipFile(cars / (plate["donor"] + ".zip")) as donor:
+        names = {key(n): n for n in donor.namelist()}
+        models, lights = read_lights(donor.read(names["lights.bin"]))
+        presets = read_light_preset_blocks(donor.read(names["lightpresets.bin"]))
+    leaf, = [key(n) for n in plate["models"] if "platelight" in key(n)]
+    lamps = [light for light in lights if key(models[light["attachment"]][0]).endswith("/" + leaf)]
+    if not lamps or any(models[light["attachment"]][1] != 0 for light in lamps):
+        raise ValueError("No native root-bound plate emitters")
+    path = f"game:/media/cars/{media.casefold()}/{leaf}".replace("/", "\\")
+    data, library = members["lights.bin"], members["lightpresets.bin"]
+    magic, version, count = struct.unpack_from("<3I", data)
+    if (magic, version) != (0xdeadbeef, 1):
+        raise ValueError("Expected FH4 lights v1")
+    at = 12
+    for _ in range(count):
+        length, = struct.unpack_from("<I", data, at)
+        at += 6 + length
+    emitters, = struct.unpack_from("<I", data, at)
+    end = at + 4 + emitters * 76
+    source_count = len(read_light_preset_blocks(library))
+    copied = {}
+    extra_presets, extra_lights = bytearray(), bytearray()
+    shift = np.asarray(plate["shift_m"])
+    for lamp in lamps:
+        ident = lamp["id"]
+        if ident not in copied:
+            copied[ident] = source_count + len(copied)
+            fields = presets[ident]
+            block = b"".join(struct.pack("<BB", tag, len(value)) + value for tag, value in fields)
+            block += bytes(-len(block) % 4)
+            extra_presets += struct.pack("<II", 8 + len(block), len(fields)) + block
+        pos = (*(np.asarray(lamp["pos"][:3]) + shift), lamp["pos"][3])
+        dpos = (*(np.asarray(lamp["dpos"][:3]) + shift), lamp["dpos"][3])
+        extra_lights += struct.pack("<3I16f", copied[ident], lamp["flags"], count,
+                                    *pos, *lamp["rot"], *dpos, *lamp["drot"])
+    members["lights.bin"] = (data[:8] + struct.pack("<I", count+1) + data[12:at] + fh4_model.string(path)
+                             + bytes(2) + struct.pack("<I", emitters+len(lamps)) + data[at+4:end]
+                             + extra_lights + data[end:])
+    members["lightpresets.bin"] = (struct.pack("<4s3I", b"LDFB", len(library)+len(extra_presets), 1,
+                                               source_count+len(copied)) + library[16:] + extra_presets)
+    return len(lamps)
+
+
 def buffer_views(data, geometry, prefix):
     """Return each unique mesh-bound stream slice with the exact VLay semantic extents."""
     entries = list(geometry.blobs(data))

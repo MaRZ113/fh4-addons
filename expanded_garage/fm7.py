@@ -351,6 +351,9 @@ def convert_car(archive, source, target, work, records, bridge, studio, scratch,
         members["lights.bin"], source.presets, members, materials.prefix, target,
         split_head=split_head, turn_flares=turn_flares)
     lights["material_functions"] = lamp_functions
+    if plate_fallback and plate_fallback["generated"]:
+        lights["added_plate_emitters"] = assets.restore_plate_lights(members, plate_fallback, records.name, target.cars)
+        lights["emitters"] += lights["added_plate_emitters"]
     if disabled_lights:
         lights["disabled_source_emitters"] = disabled_lights
     if missing_ao:
@@ -428,7 +431,9 @@ def engine_event(mapping, db, record, stock, *, granular_only=False, preferred_e
         if entry is None:
             continue
         event, granular = entry.get("engineName", ""), entry.find("GranularEngine")
-        if event and event.casefold() != "nul_car_00" and (not granular_only or granular is not None):
+        if (event and event.casefold() != "nul_car_00"
+                and (granular is None or not any((n.text or "").startswith("EG_") for n in granular))
+                and (not granular_only or granular is not None)):
             bank_root = stock / "media/audio/fmodopus/x64"
             if not (bank_root / f"PG_{event}.bank").is_file():
                 continue
