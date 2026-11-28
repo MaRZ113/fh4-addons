@@ -868,6 +868,35 @@ def draw_indices(data, geometry, offset, index_buffer):
     return np.frombuffer(data, f"<u{width}", count, begin + start).astype(np.int64) + vertex
 
 
+def plate_surface(raw, transform, min_lod=1):
+    """Read native rear-panel position and triangle ranges for the shared recess fitter."""
+    _, geom = fh4.previous_readers()
+    blobs = list(geom.blobs(raw))
+    ib = next((b for b in blobs if b["tag"] == "IndB"), None)
+    bones = skeleton_world(raw)
+    draws = []
+    for mesh, (views, bindings) in zip((b for b in blobs if b["tag"] == "Mesh"),
+                                       buffer_views(raw, geom, 8), strict=True):
+        at, size = mesh["offset"], mesh["size"]
+        ident, bone, lod = struct.unpack_from("<h4xhH", raw, at + 2)
+        bucket, = struct.unpack_from("<H", raw, at + 14)
+        if ident < 0 or not lod & min_lod or not bucket & 3 or bucket & 4 or not 0 <= bone < len(bones):
+            continue
+        stream = next((views[b] for b in bindings if ("POSITION", 0) in views[b][0]), None)
+        indices = draw_indices(raw, geom, at + 8, ib)
+        if stream is None or not indices.size or stream[0]["POSITION", 0][0] != 13:
+            continue
+        offset = stream[0]["POSITION", 0][1]
+        points = stream[1][:, offset:offset+6].copy().view("<i2") / 32767.
+        scale = struct.unpack_from("<3f", raw, at + size - 32)
+        center = struct.unpack_from("<3f", raw, at + size - 16)
+        matrix = bones[bone][1] @ transform
+        positions = (points * scale + center) @ matrix[:3, :3] + matrix[3, :3]
+        draws.append(SimpleNamespace(positions=positions, indices=(indices-indices.min()).reshape(-1, 3),
+                                     transparent=False, source_material="body"))
+    return draws
+
+
 def buffer_views(data, geometry, prefix):
     """Return each unique mesh-bound stream slice with the exact VLay semantic extents."""
     entries = list(geometry.blobs(data))

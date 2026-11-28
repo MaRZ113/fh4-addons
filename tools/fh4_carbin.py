@@ -58,6 +58,7 @@ class Reader:
         return value
 
     def model(self):
+        start = self.pos
         version = self.number("H")
         if version not in range(1, 19):
             raise ValueError(f"Unsupported Horizon model version {version}")
@@ -113,7 +114,7 @@ class Reader:
             self.take(1)
         if version >= 18:
             self.take(4)
-        return {"path": path, "lod": lod, "draw": draw}
+        return {"path": path, "lod": lod, "draw": draw, "offset": start, "end": self.pos}
 
     def scene(self):
         version = self.number("H")
@@ -130,7 +131,9 @@ class Reader:
             part_type, part_version, inner_type = (self.number(fmt) for fmt in ("B", "H", "I"))
             if part_version not in (1, 2) or part_type != inner_type:
                 raise ValueError(f"Unsupported fixed part at 0x{self.pos:x}")
-            fixed.append({"type": part_type, "models": [self.model() for _ in range(self.count())]})
+            count_offset = self.pos
+            fixed.append({"type": part_type, "count_offset": count_offset,
+                          "models": [self.model() for _ in range(self.count())]})
             if part_version == 2:
                 self.take(32)
         groups = []
