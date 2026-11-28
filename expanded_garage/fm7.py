@@ -1,0 +1,588 @@
+"""Native FM7-to-FH4 fleet import, with a paired control and a reversible staged package."""
+
+from collections import Counter
+from contextlib import ExitStack, closing
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import sqlite3
+import struct
+import tempfile
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
+import zlib
+
+import numpy as np
+
+from . import fh4, fh4_archive, fh4_audio, fh4_dirt, fh4_thumbnail, fm7_assets as assets, fm7_audio, fm7_catalogue as catalogue
+from .fh4_db import snapshot
+from .fh4_installer import DB_PATH, MANIFEST_PATH
+from .fh4_presentation import EN_PATH, NativeLocalization, StringTable, presentation_mount, strings_part
+from .fh4_runtime_rig import HEADER_SIZE, MAGIC
+from .vehicle_ir import media_name, sha256 as file_sha, write_json
+
+
+CONTROL = "HON_CivicTypeR_97"
+PILOTS = ("SUB_LegacyB4GT_05", "NIS_IDxNISMO_15", "HON_Odyssey_18", "POR_904_64", "POR_17_962C_87")
+EVENTS = "media/audio/cars/CarEventMapping.xml"
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def output_file(root, member, data):
+    path = root / member
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def plaintext(crypto, source, output, signature):
+    def recognized(path):
+        with path.open("rb") as stream:
+            return stream.read(len(signature) + 3).removeprefix(b"\xef\xbb\xbf").startswith(signature)
+
+    if recognized(source):
+        output.write_bytes(source.read_bytes())
+    else:
+        assets.run(crypto, "decrypt", source, "-o", output)
+    if not recognized(output):
+        raise ValueError(f"Unexpected plaintext header for {source}")
+    return output
+
+
+def wrap(crypto, original, plain, destination, work, signature):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    assets.run(crypto, "encrypt", plain, "--original", original, "-o", destination)
+    check = plaintext(crypto, destination, work / (plain.name + ".readback"), signature)
+    if file_sha(plain) != file_sha(check):
+        raise ValueError(f"Wrapped {destination.name} failed round-trip")
+
+
+class Source:
+    def __init__(self, stack, root, reader):
+        self.root, self.stack, self.reader = root, stack, reader
+        self.base, self.pc = (root / "media" / part for part in ("base", "pcfamily"))
+        self.locale = assets.Archive(stack, self.base / "stringtables/en.zip", reader)
+        self.strings = {}
+        self.thumbnails = [assets.Archive(stack, path, reader)
+                           for path in (self.pc / "ui/textures/hires/thumbnails.zip",
+                                        self.pc / "ui/textures/thumbnails.zip") if path.is_file()]
+        lib = self.base / "cars/_library"
+        self.presets = assets.light_presets((lib / "lightpresets.bin").read_bytes(),
+                                            (lib / "lightpresets.bin_debug").read_bytes())
+        self.libraries = assets.Libraries(stack, root, reader, fm7=True)
+        self.engine_events = {n.attrib["mediaName"].casefold(): n.attrib["engineName"]
+                              for n in ET.parse(self.base / "audio/cars/carengineeventmapping.xml").getroot()
+                              if n.get("mediaName") and n.get("engineName")}
+
+    def text(self, table, value, default=None):
+        if not isinstance(value, str) or not value.startswith("_&"):
+            return value
+        if table not in self.strings:
+            if table + ".str" not in self.locale.names and default is not None:
+                return default
+            raw = self.locale.read(table + ".str")
+            if raw[:2] == b"\0\4":
+                embedded_name = raw[2:132].split(b"\0", 1)[0].decode("ascii")
+                if embedded_name.casefold() != table.casefold():
+                    raise ValueError(f"Unexpected FM7 table name {embedded_name}")
+                self.strings[table] = {number: text for number, (text, _) in StringTable(raw, embedded_name).rows.items()}
+            else:
+                index, secondary, _, pool, count = struct.unpack_from("<5I", raw, 4)
+                upper = 24 + 8 * count
+                if raw[:4] != b"\0\3\2\0" or index != 12 or secondary != upper + pool:
+                    raise ValueError(f"Unsupported FM7 strings table {table}")
+                self.strings[table] = dict(strings_part(raw[24:upper], raw[upper:secondary]))
+        found = self.strings[table].get(int(value[2:]) & 0xffffffff, default)
+        if found is None:
+            raise ValueError(f"FM7 {table} lacks string {value}")
+        return found
+
+    def car(self, name):
+        return assets.Archive(self.stack, self.pc / "cars" / (name.casefold() + ".zip"), self.reader)
+
+    def thumbnail(self, ordinal):
+        member = f"thumbnail_{ordinal}_big.swatchbin"
+        for archive in self.thumbnails:
+            if member in archive.names:
+                return archive.read(member), str(archive.file)
+        raise ValueError(f"FM7 thumbnail unavailable: {ordinal}")
+
+
+def prepare_models(members, bridge, studio, work, log_path):
+    input_dir, output_dir = work / "source", work / "converted"
+    for name, data in members.items():
+        if name.endswith((".carbin", ".modelbin")):
+            output_file(input_dir, name, data)
+    log = assets.run("dotnet", bridge, studio, input_dir, output_dir)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.write_text(log, encoding="utf-8")
+    return input_dir, output_dir
+
+
+def paired_control(source, host, bridge, studio, work, scratch):
+    """Compare a byte-backed same-car reference before converting any of the requested cars."""
+    name = CONTROL.casefold()
+    fm7 = source.car(name)
+    fh4_zip = assets.Archive(source.stack, host / f"media/cars/{CONTROL}.zip", source.reader)
+    source_models = {member: fm7.read(member) for member in fm7.names if member.endswith((".carbin", ".modelbin"))}
+    local, converted = prepare_models(source_models, bridge, studio, scratch, work / "conversion.log")
+    reader, geometry = fh4.previous_readers()
+
+    def inventory(archive):
+        paths = archive.names
+        body = next(path for path in paths if path.endswith("/platform/body_a.modelbin"))
+        raw = archive.read(body)
+        records = list(assets.chunks(raw))
+        _, mats, streams, _, layouts = geometry.maps(raw)
+        skeleton = archive.read(f"scene/{name}_skeleton.modelbin")
+        return {"zip_sha256": file_sha(archive.file), "entries": len(paths),
+                "carbin_version": struct.unpack_from("<H", archive.read(name + ".carbin"))[0],
+                "body": body, "body_mesh_versions": sorted({rec.version for rec in records if rec.name == "Mesh"}),
+                "body_mesh_count": sum(rec.name == "Mesh" for rec in records),
+                "buffers": [geometry.buffer_info(raw, stream)[1:] for stream in streams.values()],
+                "layouts": [list(geometry.layout_elements(raw, entry)) for entry in layouts],
+                "materials": sorted(mats.values()),
+                "skeleton_modelbin_sha256": sha256(skeleton).hexdigest(),
+                "back_mask_sha256": sha256(archive.read("liverymasks/back.swatchbin")).hexdigest(),
+                "collision_version": struct.unpack_from("<I", archive.read("physicsdefinition.bin"), 8)[0],
+                "lights_version": struct.unpack_from("<I", archive.read("lights.bin"), 4)[0]}
+
+    old, native = inventory(fm7), inventory(fh4_zip)
+    common = set(fm7.names) & set(fh4_zip.names)
+    identical = Counter()
+    same_classes = (".swatchbin", ".gr2", ".xml", ".avpins", ".gsf", ".materialbin")
+    for member in sorted(common):
+        if member.endswith(same_classes) and fm7.read(member) == fh4_zip.read(member):
+            identical[Path(member).suffix] += 1
+    checked, vertex, additions = 0, Counter(), Counter()
+    for p in sorted(local.rglob("*.modelbin")):
+        before, after = p.read_bytes(), (converted / p.relative_to(local)).read_bytes()
+        after, new_inputs = assets.fm7_vertex_inputs(before, after)
+        additions.update(new_inputs)
+        checked += assets.audit_model(before, after)
+        vertex["stream_pairs"] += assets.audit_streams(before, after)["stream_pairs"]
+    scene = reader((converted / (name + ".carbin")).read_bytes()).scene()
+    target_scene = reader(fh4_zip.read(name + ".carbin")).scene()
+    if scene["ordinal"] != target_scene["ordinal"] or scene["media_name"] != target_scene["media_name"]:
+        raise ValueError("Paired Civic identity does not match")
+    report = {"name": CONTROL, "fm7": old, "fh4": native, "byte_identical_common_members": dict(identical),
+              "converted_meshes_verified": checked, "converted_vertex_streams_verified": vertex["stream_pairs"],
+              "fh4_vertex_inputs": dict(additions),
+              "converted_scene_groups": len(scene["groups"]),
+              "native_scene_groups": len(target_scene["groups"])}
+    write_json(work / "comparison.json", report)
+    return report
+
+
+def scene_with_catalogue(raw, records, members):
+    reader, _ = fh4.previous_readers()
+    parsed = reader(raw)
+    scene = parsed.scene()
+    name = records.name.casefold()
+    prefix = f"game:/media/cars/{name}/"
+    if scene["media_name"].casefold() != name or scene["ordinal"] != records.source_id:
+        raise ValueError(f"Carbin identity mismatch for {records.name}")
+    output = bytearray(raw)
+    struct.pack_into("<I", output, scene["ordinal_offset"], records.ordinal)
+
+    for group in scene["groups"]:
+        mapping = records.upgrades(group["type"])
+        for upgrade in group["upgrades"]:
+            if upgrade["id"] not in mapping or (upgrade["parent"] >= 0 and upgrade["parent"] not in mapping):
+                raise ValueError(f"Upgrade does not resolve in {records.name}/{group['type']}: {upgrade['id']}")
+            struct.pack_into("<i", output, upgrade["id_offset"], mapping[upgrade["id"]])
+            if upgrade["parent"] >= 0:
+                struct.pack_into("<i", output, upgrade["parent_offset"], mapping[upgrade["parent"]])
+        for entry in group["shared"]:
+            for binding in entry["ids"]:
+                if binding["id"] not in mapping:
+                    raise ValueError(f"Shared upgrade does not resolve in {records.name}/{group['type']}")
+                struct.pack_into("<i", output, binding["offset"], mapping[binding["id"]])
+
+    model_paths, missing_ao = set(), set()
+    for offset, value in parsed.strings:
+        path = assets.key(value)
+        if not path.startswith(prefix):
+            continue
+        rel = path[len(prefix):]
+        if rel.endswith(".modelbin"):
+            if rel not in members:
+                raise ValueError(f"Missing Carbin model {value}")
+            model_paths.add(rel)
+        elif rel.endswith(".swatchbin") and rel not in members:
+            missing_ao.add(rel)
+    readback = reader(output).scene()
+    if readback["ordinal"] != records.ordinal:
+        raise ValueError("Carbin ordinal failed readback")
+    return bytes(output), model_paths, missing_ao
+
+
+def convert_car(archive, source, target, work, records, bridge, studio, scratch):
+    members = {name: archive.read(name) for name in archive.names
+               if not name.endswith((".carbin_debug", ".bin_debug", ".html"))}
+    _, converted = prepare_models(members, bridge, studio, scratch, work / "conversion.log")
+    name = records.name.casefold()
+    scenes = [n for n in members if n.endswith(".carbin")]
+    if scenes != [name + ".carbin"]:
+        raise ValueError(f"Unexpected Carbin inventory {scenes}")
+    converted_scene = (converted / scenes[0]).read_bytes()
+    reader, _ = fh4.previous_readers()
+    parsed = reader(converted_scene)
+    binding = parsed.scene()
+    stock_exterior = {assets.key(model["path"]) for part in binding["fixed"] for model in part["models"]}
+    for group in binding["groups"]:
+        stock_ids = {upgrade["id"] for upgrade in group["upgrades"] if upgrade["stock"]}
+        stock_exterior.update(assets.key(model["path"]) for upgrade in group["upgrades"]
+                              if upgrade["stock"] for model in upgrade["models"])
+        stock_exterior.update(assets.key(shared["model"]["path"]) for shared in group["shared"]
+                              if any(item["id"] in stock_ids for item in shared["ids"]))
+    prefix = f"game:/media/cars/{name}/"
+    attachments = {}
+    for offset, path in parsed.strings:
+        path_key = assets.key(path)
+        if path_key.startswith(prefix) and "/exterior/" in path_key and path_key.endswith(".modelbin"):
+            matrix = struct.unpack_from("<16f", converted_scene, offset + len(path.encode("utf-8")))
+            attachments.setdefault(path_key[len(prefix):], set()).add(matrix)
+    wheels, ground = assets.weather_basis(members[f"scene/{name}_skeleton.modelbin"], records.car)
+    checked, models, streams = 0, 0, 0
+    dropped, vertex_inputs = Counter(), Counter()
+    weather = {"models": 0, "vertices": 0, "ground_m": float(ground)}
+    atlas = []
+    for member in list(members):
+        if member.endswith(".modelbin"):
+            before, after = members[member], (converted / member).read_bytes()
+            after, additions = assets.fm7_vertex_inputs(before, after, assets.material_inputs(after, target))
+            vertex_inputs.update(additions)
+            matrices = attachments.get(member, set())
+            if len(matrices) == 1:
+                transform = np.asarray(next(iter(matrices))).reshape(4, 4)
+                after, count = assets.weather_colors(before, after, transform, wheels, ground,
+                                                      atlas if prefix + member in stock_exterior else None)
+                weather["models"] += bool(count)
+                weather["vertices"] += count
+            checked += assets.audit_model(before, after)
+            vertex = assets.audit_streams(before, after)
+            streams += vertex["stream_pairs"]
+            dropped.update(vertex["semantics_dropped"])
+            members[member] = after
+            models += 1
+    scene, model_paths, missing_ao = scene_with_catalogue(converted_scene, records, members)
+    members[scenes[0]] = scene
+    splatter = fh4_dirt.SPLATTER.casefold()
+    if atlas:
+        rgba = fh4_dirt.splatter_rgba(atlas, wheels, clear_height=0.88)
+        if rgba is not None:
+            weather["atlas_triangles"] = sum(len(draw.indices) for draw in atlas)
+            weather["source_mask"] = (sha256(members[splatter]).hexdigest() if splatter in members else None)
+            members[splatter] = fh4_dirt.swatch(rgba, "BC1_UNORM", fh4_dirt.BC1_FORMAT, 8)
+            weather["fh4_mask"] = fh4_dirt.read(members[splatter])
+    sprites = assets.ui_sprites(members)
+    materials = assets.Materials(name, members, source.libraries, target)
+    plates, vista = [], {"icons_added": 0, "unresolved": []}
+    for member in list(members):
+        plate = re.fullmatch(r".*/plates?/plate(us|eu)_a\.modelbin", member)
+        if plate and member in model_paths:
+            members[member] = assets.native_plate(members[member], target.plate(plate[1]))
+            plates.append(member)
+        elif member.endswith((".modelbin", ".materialbin", "manufacturercolors.bin")):
+            members[member] = materials.patch_bundle(members[member])
+        elif member == name + ".avpins":
+            members[member], vista = assets.vista_pins(members[member], target)
+    members["physicsdefinition.bin"], collision = assets.collision(members["physicsdefinition.bin"])
+    members["lights.bin"], members["lightpresets.bin"], lights = assets.convert_lights(
+        members["lights.bin"], source.presets, members, materials.prefix, target)
+    if missing_ao:
+        for member in missing_ao:
+            if not member.startswith("textures/ao/"):
+                raise ValueError(f"Carbin references missing non-AO texture {member}")
+            samples = [v for n, v in members.items() if n == "liverymasks/back.swatchbin"]
+            if not samples:
+                raise ValueError("No native swatch family for AO fallback")
+            from .fh4_presentation import swatch
+            members[member] = swatch(member, 16, 16, bytes([255]) * (16 * 16 * 4))
+
+    refs = {ref for n, data in members.items() if n.endswith((".carbin", ".modelbin", ".materialbin", ".bin"))
+            for ref in assets.path_refs(data, ("materialbin", "swatchbin", "modelbin"))}
+    unavailable = {ref for ref in refs if ref not in target and
+                   not (ref.startswith(materials.prefix) and ref[len(materials.prefix):] in members)}
+    unresolved = sorted(materials.unresolved | unavailable)
+    animations = [n for n in members if n.endswith((".gr2", ".gsf"))]
+    if f"scene/{name}_skeleton.gr2" not in members or not any(n.endswith(".gsf") for n in animations):
+        raise ValueError(f"FM7 animation graph or rig missing: {records.name}")
+    for filename in animations:
+        data = members[filename]
+        if (data[:16] != MAGIC or len(data) < HEADER_SIZE
+                or struct.unpack_from("<3I", data, 32) != (7, len(data), zlib.crc32(data[HEADER_SIZE:]))):
+            raise ValueError(f"Invalid Granny v7 container {records.name}/{filename}")
+    payload, directory = fh4_archive.pack(members)
+    if fh4_archive.verify(payload) != directory:
+        raise ValueError("Car archive mount readback disagrees")
+    return payload, directory, {"source_archive_sha256": file_sha(archive.file), "mesh_records": checked,
+                                "modelbins": models, "models_bound": len(model_paths), "members": len(members),
+                                "verified_vertex_streams": streams, "unsupported_vertex_semantics": dict(dropped),
+                                "fh4_vertex_inputs": dict(vertex_inputs), "vista": vista,
+                                "weather_colors": weather,
+                                "fh4_ui_sprites": sprites,
+                                "fh4_plate_materials": plates,
+                                "animations_preserved": animations, "lights": lights, "collision": collision,
+                                "neutral_missing_ao": sorted(missing_ao), "copied_shared_textures": materials.copied,
+                                "missing_texture_fallbacks": materials.fallbacks,
+                                "unresolved_dependencies": unresolved}
+
+def add_event(existing, records, ordinal, name):
+    original = next((n for n in existing if n.get("ordinal") == str(records.donor["Id"])), None)
+    if original is None:
+        return None
+    clone = ET.fromstring(ET.tostring(original))
+    clone.attrib.update(ordinal=str(ordinal), friendlyName=name)
+    return clone
+
+
+def source_sound(source, record, stock, mapping):
+    event = source.engine_events.get(record.name.casefold(), record.name)
+    name = event.casefold()
+    config = source.base / f"audio/cars/{name}.xml"
+    bank = source.pc / f"audio/fmod/{name}.bank"
+    native = stock / f"media/audio/fmodopus/x64/PG_{event}.bank"
+    mapped = next((n for n in ET.fromstring(mapping)
+                   if n.get("engineName", "").casefold() == name and n.find("GranularEngine") is None), None)
+    return {"fm7_engine_event": event,
+            "source_config": file_sha(config) if config.is_file() else None,
+            "source_bank": file_sha(bank) if bank.is_file() else None,
+            "native_fh4_event_bank": file_sha(native) if native.is_file() and mapped is not None else None}
+
+
+def engine_event(mapping, db, record):
+    """Rank native events by original engine architecture and actual peak power."""
+    events = {n.get("mediaName", "").casefold(): n.get("engineName") for n in ET.fromstring(mapping)}
+    rows = db.execute("SELECT c.MediaName, c.MakeID, c.SimPeakPower, e.ConfigID, e.CylinderID, "
+                      "e.AspirationID_Stock FROM Data_Car c JOIN List_UpgradeEngine u "
+                      "ON c.Id=u.Ordinal AND u.IsStock=1 JOIN Data_Engine e ON u.EngineID=e.EngineID "
+                      "WHERE c.Id<12000 AND c.IsDrivable=1 AND c.SimPeakPower>0")
+    candidates = []
+    for row in rows:
+        name = row["MediaName"].casefold()
+        event = events.get(name)
+        if event and event.casefold() != "nul_car_00":
+            score = (row["CylinderID"] != record.engine["CylinderID"],
+                     row["ConfigID"] != record.engine["ConfigID"],
+                     row["AspirationID_Stock"] != record.engine["AspirationID_Stock"],
+                     row["MakeID"] != record.car["MakeID"],
+                     abs(row["SimPeakPower"] - record.car["SimPeakPower"]), name)
+            candidates.append((score, event, row["MediaName"]))
+    if not candidates:
+        raise ValueError("No eligible native FH4 engine events")
+    _, event, name = min(candidates)
+    return event, name
+
+
+def write_thumbnails(files, source, stock, record):
+    big, origin = source.thumbnail(record.source_id)
+    logos = {}
+    with ZipFile(stock / "media/stripped/RC0.zip") as native:
+        wanted = {f"manu_logo_{record.make}.swatchbin".casefold(),
+                  f"l_manu_logo_{record.make}.swatchbin".casefold()}
+        logos = {n: native.read(n) for n in native.namelist() if n.casefold() in wanted}
+    result = []
+    for (relative, hires), contents in fh4_thumbnail.horizon_archives(record.ordinal, big).items():
+        data, directory = fh4_archive.pack({**logos, **contents})
+        output_file(files, relative, data)
+        result.append({"path": relative, "kind": "thumbnail_archive", "hires": hires,
+                       "directory": vars(directory), "source": origin})
+    return result
+
+
+def xml_entries(original, stop, entries):
+    ending = stop.encode("ascii")
+    if original.count(ending) != 1:
+        raise ValueError(f"Missing or ambiguous XML close tag {stop}")
+    old = ET.fromstring(original)
+    updated = original.replace(ending, b"".join(entries) + ending)
+    new = ET.fromstring(updated)
+    if len(old) > 0:
+        # The indent before the first insertion becomes the last original child's XML tail.
+        old[-1].tail = new[len(old) - 1].tail
+    if len(new) != len(old) + len(entries) or any(
+            ET.tostring(a) != ET.tostring(b) for a, b in zip(old, new)):
+        raise ValueError(f"Updates to {stop} changed existing XML entries")
+    return updated
+
+
+def check_package(files, stock, archives, manifest):
+    mounts = {assets.key(e.get("path", "")): e.attrib for e in ET.fromstring(manifest)}
+    for media, report in archives.items():
+        relative = f"media/cars/{media}.zip"
+        archive = files / relative
+        directory = fh4_archive.verify(archive.read_bytes())
+        mount = mounts[f"game:/{relative.casefold()}"]
+        if (directory.start, directory.size, directory.entries) != tuple(int(mount[f]) for f in
+                                                                       ("dirstart", "dirsize", "direntries")):
+            raise ValueError(f"Archive and mount disagree for {media}")
+        with ZipFile(archive) as z:
+            if z.testzip() is not None:
+                raise ValueError(f"ZIP readback failed for {media}")
+            current = set(z.namelist())
+            if not set(report["animations_preserved"]) <= current or "physicsdefinition.bin" not in current:
+                raise ValueError(f"Broken native resource readback for {media}")
+        if (stock / relative).exists():
+            raise ValueError(f"Target car archive already exists: {relative}")
+
+
+def verify_package(package, stock=None):
+    """Check every packaged payload, along with the optional FH4 installation preimages."""
+    report = json.loads((package / "receipt.json").read_text(encoding="utf-8"))
+    files = package / "files"
+    expected = {item["path"] for item in report["files"]}
+    if expected != {p.relative_to(files).as_posix() for p in files.rglob("*") if p.is_file()}:
+        raise ValueError("Packaged files differ from the FM7 receipt")
+    for item in report["files"]:
+        relative = item["path"]
+        assets.member_name(relative)
+        path = files / relative
+        if file_sha(path) != item["sha256"]:
+            raise ValueError(f"FM7 package payload changed: {relative}")
+        if stock is not None:
+            target = stock / relative
+            before = file_sha(target) if target.is_file() else None
+            if before != item["preimage"]:
+                raise ValueError(f"FH4 preimage no longer matches the package: {relative}")
+    cars = report.get("cars", {})
+    packed_cars = {name: row["audio"] for name, row in cars.items() if row.get("audio", {}).get("packs")}
+    if packed_cars:
+        audio_map = files / fh4_audio.MAPPING
+        events = {node.get("mediaName"): node for node in ET.parse(audio_map).getroot()}
+        pack_entries = []
+        for name, audio in packed_cars.items():
+            event = events[name]
+            granular = event.find("GranularEngine")
+            if (event.get("engineName") != audio["fh4_engine_event"] or granular is None
+                    or granular.get("granularBank") != audio["granular_bank"]
+                    or granular.get("granularAssets") != audio["granular_assets"]):
+                raise ValueError(f"Broken FM7 granular engine binding: {name}")
+            for tag, emitter in fh4_audio.MAPPING_TAGS:
+                pack = audio["packs"][emitter]
+                relative = fh4_audio.PACK_FOLDER + pack + ".zip"
+                if granular.findtext(tag) != pack or relative not in expected:
+                    raise ValueError(f"Missing FM7 granular sound pack: {name}/{tag}")
+                pack_entries.append({"path": relative, "sha256": file_sha(files / relative)})
+        fh4_audio.verify(files, {"mapping": {"path": fh4_audio.MAPPING, "sha256": file_sha(audio_map)},
+                                "packs": pack_entries})
+    return report
+
+
+def build(source_root, stock, names, out, crypto, studio, checkout):
+    """Collect all inputs read-only and emit a single relocatable five-car overlay."""
+    if out.exists():
+        raise ValueError(f"Output directory already exists: {out}")
+    names = [media_name(n) for n in names]
+    if len({n.casefold() for n in names}) != len(names):
+        raise ValueError("Duplicate FM7 import names")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    reader = assets.archive_reader(checkout)
+    replaced = (DB_PATH, MANIFEST_PATH, EN_PATH, fh4_audio.MAPPING, EVENTS)
+    preimages = {member: file_sha(stock / member) for member in replaced}
+    with tempfile.TemporaryDirectory(prefix="fm7-native-", dir=out.parent) as temp, ExitStack() as stack:
+        result = Path(temp) / "result"
+        scratch = Path(temp) / "asset-work"
+        work, files = result / "work", result / "files"
+        work.mkdir(parents=True)
+        source = Source(stack, source_root, reader)
+        libraries = assets.Libraries(stack, stock, reader, fm7=False)
+        bridge = assets.compile_bridge(work)
+        comparison = paired_control(source, stock, bridge, studio, work / "paired-control", scratch / "control")
+        print(f"Paired control {CONTROL}: {comparison['converted_meshes_verified']} meshes verified", flush=True)
+        baseline = plaintext(crypto, stock / DB_PATH, work / "fh4-base.sqlite", b"SQLite format 3\0")
+        mount = plaintext(crypto, stock / MANIFEST_PATH, work / "fh4-base.xml", b"<?xml").read_bytes().rstrip(b"\0")
+        source_db = plaintext(crypto, source.base / "db/gamedb.slt", work / "fm7.sqlite", b"SQLite format 3\0")
+        compiled = work / "fh4.sqlite"
+        audio_input = (stock / fh4_audio.MAPPING).read_bytes()
+        events_input = (stock / EVENTS).read_bytes()
+        events_xml = ET.fromstring(events_input)
+        reports, art, audio_items, event_items, imported = {}, [], [], [], []
+        with closing(snapshot(source_db)) as s, closing(snapshot(baseline)) as baseline_db, \
+                closing(sqlite3.connect(compiled.resolve().as_uri(), uri=True)) as t:
+            baseline_db.backup(t)
+            t.row_factory = sqlite3.Row
+            locale = NativeLocalization(t, stock / EN_PATH)
+            for name in names:
+                with t:
+                    record = catalogue.import_rows(s, t, name, locale, source.text)
+                imported.append(record)
+                archive = source.car(record.name)
+                data, directory, report = convert_car(archive, source, libraries, work / record.name,
+                                                      record, bridge, studio, scratch / record.name)
+                output_file(files, f"media/cars/{record.name}.zip", data)
+                mount = fh4_archive.add_mount(mount, record.name, directory)
+                art.extend(write_thumbnails(files, source, stock, record))
+                sound = source_sound(source, record, stock, audio_input)
+                if sound["native_fh4_event_bank"]:
+                    donor, sound_car = sound["fm7_engine_event"], sound["fm7_engine_event"]
+                else:
+                    donor, sound_car = engine_event(audio_input, baseline_db, record)
+                adapted = (None if sound["native_fh4_event_bank"] else fm7_audio.compile_bank(
+                    source.pc / f"audio/fmod/{sound['fm7_engine_event'].casefold()}.bank",
+                    record, donor, audio_input, baseline_db))
+                if adapted is None:
+                    audio_items.append(f'    <Engine mediaName="{record.name}" engineName="{donor}" />\r\n')
+                else:
+                    entry, packs, audio_report = adapted
+                    audio_items.append(entry)
+                    for path, data in packs.items():
+                        output_file(files, path, data)
+                    sound.update(audio_report)
+                event = add_event(events_xml, record, record.ordinal, record.name)
+                if event is not None:
+                    event_items.append(b"    " + ET.tostring(event, encoding="ascii", xml_declaration=False) + b"\r\n")
+                report.update({"source_id": record.source_id, "fh4_id": record.ordinal,
+                               "fh4_reference_car": record.donor["MediaName"],
+                               "source_rows": {t: len(r) for t, r in record.rows.items() if r},
+                               "catalogue_adaptations": record.adaptations,
+                               "catalogue_id_remap": [{"table": key[0], "from": key[1], "to": value}
+                                                      for key, value in record.remap.items() if key[1] != value],
+                               "audio": {**sound, "fh4_engine_event": donor,
+                                         "fh4_engine_reference": sound_car,
+                                         "vista_event_added": event is not None}})
+                reports[record.name] = report
+                print(f"{record.name}: {report['mesh_records']} meshes, "
+                      f"{len(report['unresolved_dependencies'])} unresolved dependencies", flush=True)
+            catalogue.verify_insertions(t, baseline, imported)
+            english = locale.write(files)
+        mount = presentation_mount(mount, {"english": english, "art": art})
+        check_package(files, stock, reports, mount)
+        staged_mount = output_file(work, "zipmanifest.xml", mount)
+        for relative, plain, signature in ((DB_PATH, compiled, b"SQLite format 3\0"),
+                                           (MANIFEST_PATH, staged_mount, b"<?xml")):
+            wrap(crypto, stock / relative, plain, files / relative, work, signature)
+        output_file(files, fh4_audio.MAPPING, fh4_audio.patched_mapping(audio_input, audio_items))
+        output_file(files, EVENTS, xml_entries(events_input, "</CarEvents>", event_items))
+        receipt_files = []
+        for path in sorted(p for p in files.rglob("*") if p.is_file()):
+            relative = path.relative_to(files).as_posix()
+            observed = file_sha(stock / relative) if (stock / relative).is_file() else None
+            if observed != preimages.get(relative):
+                raise ValueError(f"FH4 input changed or new file is already occupied: {relative}")
+            receipt_files.append({"path": relative, "sha256": file_sha(path), "preimage": observed})
+        report = {"state": "offline-staged", "gameplay_tested": False,
+                  "unresolved_dependencies": sum(len(r["unresolved_dependencies"]) for r in reports.values()),
+                  "fm7_database_sha256": file_sha(source_db),
+                  "forzatech_studio_sha256": file_sha(studio / "ForzaTech Studio.dll"),
+                  "paired_control": comparison, "cars": reports, "files": receipt_files}
+        write_json(result / "receipt.json", report)
+        stack.close()
+        # The paired evidence and conversion logs remain reproducible without duplicating all game assets.
+        result.rename(out)
+    return report
+
+
+def command(args):
+    report = build(args.fm7_root.resolve(), args.fh4_root.resolve(),
+                   args.car or PILOTS, args.out.resolve(), args.crypto.resolve(),
+                   args.studio.resolve(), args.source_tools.resolve())
+    print(f"{len(report['cars'])} FM7 cars staged at {args.out.resolve()}", flush=True)
+
+
+def verify_command(args):
+    report = verify_package(args.package, args.fh4_root)
+    print(f"Verified {len(report['files'])} hashes for {len(report['cars'])} FM7 cars. "
+          f"Unresolved dependencies: {report['unresolved_dependencies']}.")

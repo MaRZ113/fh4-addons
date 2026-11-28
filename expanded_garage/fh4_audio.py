@@ -194,6 +194,11 @@ def fm4_tunings(root, ir):
 
 def decode_bank(data, indices, vgmstream):
     """{subsong index: float mono samples at the bank rate} through vgmstream-cli (XMA needs its FFmpeg build)."""
+    return {index: frames for index, (frames, _) in decode_bank_waves(data, indices, vgmstream).items()}
+
+
+def decode_bank_waves(data, indices, vgmstream):
+    """Decode each selected subsong and return its mono samples and actual WAV rate."""
     import wave
     out = {}
     with tempfile.TemporaryDirectory(prefix="fm4-audio-") as tmp:
@@ -205,7 +210,8 @@ def decode_bank(data, indices, vgmstream):
                            check=True, capture_output=True)
             with wave.open(str(target)) as w:
                 frames = np.frombuffer(w.readframes(w.getnframes()), np.int16).reshape(-1, w.getnchannels())
-            out[index] = frames[:, 0].astype(np.float64) / 32768
+                rate = w.getframerate()
+            out[index] = frames[:, 0].astype(np.float64) / 32768, rate
     return out
 
 

@@ -96,6 +96,41 @@ def thumbnail_swatch(source, size):
     return fh4_model.bundle([fh4_model.Chunk("TXCB",(0,0),payload,(fh4_model.metadata("TXCH",header),))])
 
 
+def native_swatch(image, size):
+    """An already framed Horizon thumbnail (FH3 RC<id>.zip) resized to `size` as an FH4 BC7 UI swatch."""
+    target = image.convert("RGBA").resize(size, Image.Resampling.LANCZOS)
+    payload = bc7_pixels(target)
+    header = TXCH.pack(56,80,UI_TEXTURE,*size,1,1,1,2,0,0,0,0,64,68,9,76,0xffffffff,
+                       len(payload),0,0xffffffff)
+    return fh4_model.bundle([fh4_model.Chunk("TXCB",(0,0),payload,(fh4_model.metadata("TXCH",header),))])
+
+
+def decode_swatch(data):
+    """RGBA image of a single-mip BC7 UI swatch (FH3/FH4 thumbnails, 140-byte Grub header)."""
+    import io
+    fields = TXCH.unpack_from(data,52)
+    width,height = fields[3],fields[4]
+    length = ((width+3)//4)*((height+3)//4)*16
+    dds = (b"DDS "+struct.pack("<7I",124,0x81007,height,width,length,0,1)+bytes(44)
+           +struct.pack("<II4s10I",32,4,b"DX10",0,0,0,0,0,4096,0,0,0,0)
+           +struct.pack("<5I",98,3,0,1,0)+data[140:140+length])
+    with Image.open(io.BytesIO(dds)) as decoded:
+        return decoded.convert("RGBA").copy()
+
+
+def horizon_archives(car_id, big):
+    """{(path, hires): {member: swatch}} for a car whose Horizon thumbnail (`big` swatch bytes) is reused:
+    both archives carry Big and Small, the HiRes one at twice the size, as the native RC<n>/RC<n>HiRes pairs
+    (an FH3 RC2044HiRes.zip with only the Big member left the FH4 autoshow tile empty)."""
+    image = decode_swatch(big)
+    out = {}
+    for hires,path in enumerate(thumbnail_archives(car_id)):
+        factor = 2 if hires else 1
+        out[(path, bool(hires))] = {f"Thumbnail_{car_id}_{name}.swatchbin":native_swatch(image,(w*factor,h*factor))
+                                    for name,(w,h) in FLAVORS}
+    return out
+
+
 def audit_thumbnail(data, size):
     width,height = size
     length = ((width+3)//4)*((height+3)//4)*16

@@ -100,7 +100,7 @@ def value_noise(points, cell=NOISE_CELL, seed=0):
     return result
 
 
-def splatter_rgba(draws, wheels, size=SPLATTER_SIZE):
+def splatter_rgba(draws, wheels, size=SPLATTER_SIZE, *, clear_height=CLEAR):
     """(size, size, 4) uint8 dirt mask from exterior draws (FM4 UV0 = TEXCOORD3 atlas) and wheels
     [(centre xyz, radius, width)] in car space (Y up)."""
     uv, attributes = [], []
@@ -119,7 +119,7 @@ def splatter_rgba(draws, wheels, size=SPLATTER_SIZE):
     normal = normal / np.maximum(np.linalg.norm(normal, axis=2, keepdims=True), 1e-6)
     ground = min(c[1] - r for c, r, _ in wheels) if wheels else position[covered][:, 1].min()
     height = position[..., 1] - ground
-    dirt = np.clip((CLEAR - height) / (CLEAR - FULL), 0, 1)
+    dirt = np.clip((clear_height - height) / (clear_height - FULL), 0, 1)
     for centre, radius, width in wheels:
         lateral = np.abs(position[..., 0] - centre[0]) - width / 2
         radial = np.hypot(position[..., 1] - centre[1], position[..., 2] - centre[2])

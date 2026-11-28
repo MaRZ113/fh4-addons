@@ -4,6 +4,8 @@ The FM4 adapter and FH4 compiler run through one command. The current version is
 
 ## Build a candidate
 
+For native FM7 PC vehicles, use `import-fm7` and `verify-fm7`. The [FM7 to FH4 guide](docs/FM7_TO_FH4.md) covers the five-car pilot, format comparison, and validation limits.
+
 Use Python 3.12+ with NumPy, Pillow and the local `tools/driversf-forza-master` source checkout. Run from the workspace with `python -m expanded_garage` or `.\expanded-garage.cmd`. Installing the project also provides an `expanded-garage` executable. For fresh extraction outside the workspace, pass `--source-tools` with the checkout path. The [integration recipe](Build-IntegrationPreview.ps1) assembles Suzuki, the shared fleet and staged wrappers while working from a copy of the v1 ID ledger. Supply `--fh4-strings` for translated enum and bucket resolution and English localization.
 
 ```powershell
