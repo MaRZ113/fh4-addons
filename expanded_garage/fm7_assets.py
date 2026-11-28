@@ -921,7 +921,7 @@ def restore_road_plate(scene, members, cars):
         draws.extend(surface)
         if surface:
             panel_hits.append((model, surface))
-    payloads, receipt = fh4_plate.plate_models(cars, draws)
+    payloads, receipt = fh4_plate.plate_models(cars, draws, require_recess=True)
     if not payloads:
         return scene, receipt
     point = np.asarray(receipt["recess_centre_m"])

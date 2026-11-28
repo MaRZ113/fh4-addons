@@ -223,13 +223,15 @@ def base_centre(data):
     return (best.min(axis=0) + best.max(axis=0)) / 2
 
 
-def plate_models(cars_folder, draws):
+def plate_models(cars_folder, draws, *, require_recess=False):
     """({archive member: bytes}, receipt); no members when no recess or donor is found."""
     if os.environ.get("EXPANDED_GARAGE_PLATE") == "off":
         return {}, {"generated": False, "reason": "EXPANDED_GARAGE_PLATE=off"}
     recess = find_recess(draws)
     if recess is None:
         return {}, {"generated": False, "reason": "no flat plate-sized recess on the rear"}
+    if require_recess and not (recess["recess_depth_m"] > MIN_RECESS_M or recess.get("source_plate_lamp")):
+        return {}, {"generated": False, "reason": "no measured recess or associated plate lamp"}
     car, plate, lamp = DONORS[recess["kind"]]
     archive = Path(cars_folder) / f"{car}.zip"
     if not archive.is_file():
