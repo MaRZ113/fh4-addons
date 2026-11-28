@@ -292,10 +292,12 @@ def convert_car(archive, source, target, work, records, bridge, studio, scratch)
         elif member == name + ".avpins":
             members[member], vista = assets.vista_pins(members[member], target)
     members["physicsdefinition.bin"], collision = assets.collision(members["physicsdefinition.bin"])
-    split_head = set()
-    lamp_functions = fm7_optics.convert_materials(members, split_head)
+    split_head, turn_flares = set(), set()
+    lamp_functions = fm7_optics.convert_materials(
+        members, assets.source_lights(members["lights.bin"]), split_head, turn_flares)
     members["lights.bin"], members["lightpresets.bin"], lights = assets.convert_lights(
-        members["lights.bin"], source.presets, members, materials.prefix, target, split_head=split_head)
+        members["lights.bin"], source.presets, members, materials.prefix, target,
+        split_head=split_head, turn_flares=turn_flares)
     lights["material_functions"] = lamp_functions
     if missing_ao:
         for member in missing_ao:

@@ -11,6 +11,28 @@ import numpy as np
 
 from . import fh4_audio
 
+MAX_LEVEL_SLOPE = 4.0 / 500  # dB per rpm
+PACK_PEAK = 0.74
+
+
+def balance_loop_levels(points):
+    """Smooth adjacent RMS levels in RPM while retaining the track's overall dynamics."""
+    rpm, signals = zip(*points)
+    levels = 20 * np.log10([np.sqrt(np.mean(signal ** 2)) for signal in signals])
+    lower, upper = levels.copy(), levels.copy()
+    for indices in (range(1, len(rpm)), range(len(rpm) - 2, -1, -1)):
+        for current in indices:
+            previous = current - indices.step
+            limit = MAX_LEVEL_SLOPE * abs(rpm[current] - rpm[previous])
+            lower[current] = min(lower[current], lower[previous] + limit)
+            upper[current] = max(upper[current], upper[previous] - limit)
+    # Centre between the nearest slope-limited envelopes. One common gain
+    # then leaves room for peaks without reintroducing a jump between loops.
+    gains = 10 ** (((lower + upper) / 2 - levels) / 20)
+    balanced = [signal * gain for signal, gain in zip(signals, gains, strict=True)]
+    peak = max(np.abs(signal).max() for signal in balanced)
+    return [(speed, signal * (PACK_PEAK / peak)) for speed, signal in zip(rpm, balanced, strict=True)]
+
 
 def stream_names(bank):
     """Read the embedded FMOD sample bank and its ordered sample-name table."""
@@ -91,8 +113,7 @@ def compile_bank(bank_path, media, event, mapping, db):
             if not np.isfinite(peak) or peak < 0.001:
                 raise ValueError(f"Silent or invalid FM7 audio recording: {names[index]}")
             points.append((rpm, signal))
-        peak = max(np.abs(signal).max() for _, signal in points)
-        loops[role] = [(rpm, signal * (0.74 / peak)) for rpm, signal in points]
+        loops[role] = balance_loop_levels(points)
     roles = {"Eng": "eng", "Exh": "exh", "Int": "int", "InL": "eng", "InR": "int"}
     stem = f"EG_{media.name}"
     packs, files = {}, {}
@@ -106,5 +127,6 @@ def compile_bank(bank_path, media, event, mapping, db):
         "tracks": {role: [{"rpm": r, "subsong": i + 1, "sample": names[i], "rate_hz": samples[i][1]}
                           for r, i in rows] for role, rows in tracks.items()},
         "off_throttle": "filtered approximation from source RPM samples",
+        "level_matching": {"max_db_per_500_rpm": MAX_LEVEL_SLOPE * 500, "peak": PACK_PEAK},
     }
     return fh4_audio.mapping_entry(media.name, event, native_bank, native_assets, packs), files, details

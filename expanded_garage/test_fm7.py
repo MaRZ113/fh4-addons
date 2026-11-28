@@ -4,6 +4,7 @@ from pathlib import Path
 from struct import pack, pack_into, unpack_from
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 import numpy as np
@@ -14,6 +15,24 @@ from .vehicle_ir import sha256, write_json
 
 
 class AssetTests(unittest.TestCase):
+    def test_amber_flare_only_maps_the_matching_turn_geometry(self):
+        function = fm7_optics.FUNCTIONS[0]
+        path = "scene/exterior/secondarylights/taillightl_a.modelbin"
+        lower = ({function: 69}, np.array([-.65, .50, -2.1]), np.array([-.55, .57, -2.0]))
+        upper = ({function: 71}, np.array([-.65, .65, -2.1]), np.array([-.55, .75, -2.0]))
+        emitter_at = lambda y: pack("<3f", -.6, y, -2.05) + bytes(52)
+        source_rig = ([(path, 0)], [(0x47, 0, emitter_at(.70), "amber_halogen"),
+                                   (0x47, 0, emitter_at(.53), "amber_halogen"),
+                                   (0x45, 0, emitter_at(.53), "red_halogen")], [])
+        members = {path: b"source"}
+        flares = set()
+        with (patch.object(fm7_optics, "material_sections", return_value={1: lower, 2: upper}),
+              patch.object(fm7_optics, "patch_sections", return_value=b"converted") as patch_sections):
+            report = fm7_optics.convert_materials(members, source_rig, set(), flares)
+        patch_sections.assert_called_once_with(b"source", {2: ({function: 70}, None)})
+        self.assertEqual(flares, {0})
+        self.assertEqual(report, {"tail_turn_sections": 1})
+
     def test_split_lens_requires_adjacent_sections_of_a_common_width(self):
         lower = (np.array([.50, .20, 2.00]), np.array([.56, .23, 2.02]))
         upper = (np.array([.50, .23, 2.00]), np.array([.56, .26, 2.02]))
@@ -114,6 +133,20 @@ class AssetTests(unittest.TestCase):
         self.assertEqual({k: len(v) for k, v in tracks.items()}, {"eng": 7, "exh": 8, "int": 7})
         self.assertTrue(all(names[i].startswith("Engine_") for _, i in tracks["eng"]))
         self.assertEqual(fm7_audio.engine_samples(["Engine_03500", "Exhaust_04200"]), {})
+
+    def test_fm7_loop_matching_limits_nearby_gain_changes_without_flattening_the_track(self):
+        wave = np.sin(np.arange(128) * np.pi / 16)
+        rpm = [1000, 2000, 2030, 3000, 4000]
+        source = [wave * amplitude for amplitude in (.04, .1, .25, .32, .42)]
+        result = fm7_audio.balance_loop_levels(list(zip(rpm, source, strict=True)))
+        speeds, signals = zip(*result)
+        levels = 20 * np.log10([np.std(signal) for signal in signals])
+        self.assertEqual(list(speeds), rpm)
+        self.assertTrue(np.all(np.abs(np.diff(levels)) <= np.diff(rpm) * fm7_audio.MAX_LEVEL_SLOPE + 1e-9))
+        self.assertGreater(levels[-1] - levels[0], 12)
+        self.assertAlmostEqual(max(np.max(np.abs(signal)) for signal in signals), fm7_audio.PACK_PEAK)
+        for before, after in zip(source, signals, strict=True):
+            np.testing.assert_allclose(before / np.std(before), after / np.std(after))
 
     def test_secondary_vertex_stream_gets_native_paint_inputs_and_keeps_offsets(self):
         def layout(ident, fields, flags):

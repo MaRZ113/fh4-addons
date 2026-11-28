@@ -78,6 +78,14 @@ The owner confirmed the 904's tachometer lamps and snow accumulation from pilot 
 
 The rebuilt fleet was compared against pilot 05 at archive and material level. The 904, IDx and 962C received two projection modes per side. The Legacy and Odyssey retained their existing combined projection records. The overlay was installed with five car archives and the manifest over pilot 05. Installed and rollback hashes were verified. The regression run passed 104 tests with the long legacy FM4 rig compilation test excluded. In-game verification of the projected beam, front and rear sections, and repeaters on pilot 06 is pending.
 
+## Pilot 07 follow-up
+
+The owner's pilot 06 screenshots show the 904 road beam and lower rear lamp sections working in FH4. In the FM7 comparison, the 904's small rear lenses are dark even in reverse. They have no dedicated FM7 light-rig emitter. The converter keeps the paired rear bumper lens material and mask, moves it off the headlight function and applies a zero emission exposure override.
+
+The Legacy's front outer and rear upper sections each carry FM7 selector `71`. On each side an `amber_halogen` emitter with flags `0x47` overlaps those indexed lens and bulb draws. The shared converter identifies these sections by attachment family and geometry, assigns the FH4 turn function (`70`), and omits the matched amber glow emitter. The red lower tail and brake controls, reverse lamps, and headlamp projectors retain their original records. The 962C also matches this source pattern. Rigs with LOD overrides retain their emitter order because the override indexing has yet to be verified.
+
+All five cars rebuilt with zero unresolved asset references. The installed `fm7-pilot-07` overlay contains the three changed car archives and the mount manifest. The installer verified all four payload hashes and their rollback preimages. Archive comparison verified the retained emitter records and unchanged non-material model chunks. The regression run passed 105 tests with the long legacy FM4 rig compilation test excluded. The pilot 07 lamp changes still require in-game verification.
+
 ## Pilot results
 
 | FM7 source | FH4 ID | Modelbins | Mesh records | Vertex stream pairs | Granny containers |

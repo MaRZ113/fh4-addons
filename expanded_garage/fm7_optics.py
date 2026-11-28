@@ -15,6 +15,7 @@ EXPOSURE = 0x1364de85
 EXPOSURE_RECORD = bytes.fromhex("030085de64130282f8e405e880ca43864207c7074e07f3")
 BODY_REPEATER = re.compile(r"(?:glass_?)?(?:body|fenders?|wingmirror)[a-z_]*sidemarkers?|wingmirror[lr]_|.*turnsignal")
 LAMP = re.compile(r"(glass([lr])([ht])l|(head|tail)light([lr])(?:bulbs)?)_([a-z0-9]+)(?:__slod)?$")
+REAR_MARKER_GLASS = re.compile(r"glass_?bumperrsidemarkers?_[a-z0-9]+(?:__slod)?$")
 
 
 def leaf(path):
@@ -98,8 +99,17 @@ def split_boundary(sections, role):
     return None
 
 
-def convert_materials(members, split_head=None):
+def convert_materials(members, source_rig, split_head, turn_flares):
     """Keep original glass and mask geometry while translating proven light roles."""
+    attachments, emitters, overrides = source_rig
+    amber = defaultdict(list)
+    lit_models = set()
+    for index, (flags, attachment, transform, preset) in enumerate(emitters):
+        name = leaf(attachments[attachment][0])
+        lit_models.add(name)
+        lamp = LAMP.fullmatch(name)
+        if lamp and lamp[4] and flags == 0x47 and preset == "amber_halogen":
+            amber[(lamp[4], lamp[5], lamp[6])].append((index, np.array(struct.unpack_from("<3f", transform))))
     sets = defaultdict(dict)
     repeaters = []
     for path, data in members.items():
@@ -113,6 +123,19 @@ def convert_materials(members, split_head=None):
         if BODY_REPEATER.match(name):
             repeaters.append(path)
     report = Counter()
+    for path, data in members.items():
+        name = leaf(path)
+        if ("/exterior/bumperr/" not in path or not REAR_MARKER_GLASS.fullmatch(name)
+                or name in lit_models or name.removeprefix("glass").lstrip("_") in lit_models):
+            continue
+        # Paired inboard rear lenses with no light-rig source can inherit a
+        # headlight function from FM7. Retain their glass and mask, darken emission.
+        changes = {ident: (dict.fromkeys(params, 70), 0.0)
+                   for ident, (params, lo, hi) in material_sections(data).items()
+                   if set(params.values()) == {71} and lo[0] < -.1 < .1 < hi[0] and hi[2] < 0}
+        if changes:
+            members[path] = patch_sections(data, changes)
+            report["unpowered_rear_marker_glass"] += len(changes)
     for path in repeaters:
         changes = {}
         for ident, (params, _, _) in material_sections(members[path]).items():
@@ -122,12 +145,28 @@ def convert_materials(members, split_head=None):
         if changes:
             members[path] = patch_sections(members[path], changes)
             report["repeaters"] += len(changes)
-    for (role, _, _), group in sets.items():
+    for (role, side, variant), group in sets.items():
+        candidates = amber[role, side, variant]
+        if candidates and not overrides:
+            for path, sections in group.items():
+                changes = {}
+                for ident, (params, lo, hi) in sections.items():
+                    if set(params.values()) != {71}:
+                        continue
+                    # Bulb and lens draws sit at different depths around one emitter.
+                    matched = [index for index, xyz in candidates
+                               if np.all(xyz >= lo - .04) and np.all(xyz <= hi + .04)]
+                    if matched:
+                        changes[ident] = dict.fromkeys(params, 70), None
+                        turn_flares.update(matched)
+                if changes:
+                    members[path] = patch_sections(members[path], changes)
+                    report[f"{role}_turn_sections"] += len(changes)
         boundary = next((found for path, sections in group.items() if leaf(path).startswith("glass")
                          if (found := split_boundary(sections, role)) is not None), None)
         if boundary is None:
             continue
-        if role == "head" and split_head is not None:
+        if role == "head":
             split_head.update(leaf(path) for path in group if leaf(path).startswith("headlight"))
         limit, lens = boundary
         for path, sections in group.items():
