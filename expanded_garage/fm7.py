@@ -110,6 +110,20 @@ class Source:
                 return archive.read(member), str(archive.file)
         raise ValueError(f"FM7 thumbnail unavailable: {ordinal}")
 
+    def manufacturer_logo(self, code, *, large, hires):
+        folder = self.pc / "ui/textures"
+        filename = "manufacturer_logos_large.zip" if large else "manufacturer_logos.zip"
+        path = (folder / "hires/data_bound" / filename if hires and large
+                else folder / "data_bound" / filename)
+        if not path.is_file():
+            path = folder / "data_bound" / filename
+        archive = assets.Archive(self.stack, path, self.reader)
+        member = f"manu_logo_{code.casefold()}.swatchbin"
+        if member not in archive.names:
+            raise ValueError(f"FM7 manufacturer logo unavailable: {code}/{filename}")
+        image = fh4_thumbnail.decode_swatch(archive.read(member))
+        return fh4_thumbnail.native_swatch(image, image.size)
+
 
 def prepare_models(members, bridge, studio, work, log_path):
     input_dir, output_dir = work / "source", work / "converted"
@@ -188,14 +202,17 @@ def scene_with_catalogue(raw, records, members):
     output = bytearray(raw)
     struct.pack_into("<I", output, scene["ordinal_offset"], records.ordinal)
 
+    body_ids = {row["Id"]: records.remap.get(("Data_CarBody", row["Id"]), row["Id"])
+                for row in records.rows["Data_CarBody"]}
     for group in scene["groups"]:
         mapping = records.upgrades(group["type"])
         for upgrade in group["upgrades"]:
-            if upgrade["id"] not in mapping or (upgrade["parent"] >= 0 and upgrade["parent"] not in mapping):
+            parent = upgrade["parent"]
+            if upgrade["id"] not in mapping or (parent >= 0 and parent not in body_ids):
                 raise ValueError(f"Upgrade does not resolve in {records.name}/{group['type']}: {upgrade['id']}")
             struct.pack_into("<i", output, upgrade["id_offset"], mapping[upgrade["id"]])
-            if upgrade["parent"] >= 0:
-                struct.pack_into("<i", output, upgrade["parent_offset"], mapping[upgrade["parent"]])
+            if parent >= 0:
+                struct.pack_into("<i", output, upgrade["parent_offset"], body_ids[parent])
         for entry in group["shared"]:
             for binding in entry["ids"]:
                 if binding["id"] not in mapping:
@@ -393,6 +410,10 @@ def write_thumbnails(files, source, stock, record):
         logos = {n: native.read(n) for n in native.namelist() if n.casefold() in wanted}
     result = []
     for (relative, hires), contents in fh4_thumbnail.horizon_archives(record.ordinal, big).items():
+        if "added_manufacturer" in record.adaptations:
+            for large, prefix in ((False, ""), (True, "L_")):
+                logos[f"{prefix}Manu_Logo_{record.make}.swatchbin"] = source.manufacturer_logo(
+                    record.make, large=large, hires=hires)
         data, directory = fh4_archive.pack({**logos, **contents})
         output_file(files, relative, data)
         result.append({"path": relative, "kind": "thumbnail_archive", "hires": hires,

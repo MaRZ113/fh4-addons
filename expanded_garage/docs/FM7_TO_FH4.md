@@ -2,6 +2,8 @@
 
 The FM7 importer uses the PC asset tree from FM7 and the native archive and GameDB tools from Expanded Garage. It stages an insert-only FH4 overlay against the supplied local installation. The existing FM2 to FM4 paths still use their own adapters.
 
+The [independent five-car pilot and FM6 format comparison](FM7_INDEPENDENT_PILOT_AND_FM6.md) covers the second FM7 cohort and the source adapter boundaries for FM6.
+
 ## Reproduce the pilot
 
 Run from the workspace with Python 3.12 or later, NumPy, Pillow, the .NET 8 SDK, and a .NET runtime compatible with the local ForzaTech Studio distribution. The bridge uses the installed ForzaTech Studio DLLs and the local compiler. It does not restore NuGet packages or open the Studio GUI.

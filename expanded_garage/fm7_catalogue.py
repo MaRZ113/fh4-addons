@@ -23,6 +23,20 @@ REFERENCES = {
     "RearSpringDamperPhysicsID": "List_SpringDamperPhysics",
     "TorqueCurveFullThrottleID": "List_TorqueCurve", "TorqueCurveDragID": "List_TorqueCurve",
 }
+ENGINE_IDENTITY = ("MediaName", "ConfigID", "CylinderID", "AspirationID_Stock", "EngineRotation",
+                   "Carbureted", "Diesel", "Rotary")
+
+
+def native_swap_engine(source, candidate, target):
+    """Verify a same-ID native engine and its stock torque-curve graph."""
+    if source is None or candidate is None or not source["MediaName"]:
+        return False
+    if any(str(source[field]).casefold() != str(candidate[field]).casefold() for field in ENGINE_IDENTITY):
+        return False
+    return target.execute(
+        "SELECT COUNT(*) FROM List_UpgradeEngineCamshaft c JOIN List_TorqueCurve t "
+        "ON t.TorqueCurveID=c.TorqueCurveFullThrottleID WHERE c.EngineID=? AND c.IsStock=1 "
+        "AND t.NumTorqueValues>0", (candidate["EngineID"],)).fetchone()[0] == 1
 
 TARGET_OWNERS = {
     "CameraOverrides": "CarID", "CarTrackOffsets": "Id", "CarExceptions": "CarID",
@@ -137,17 +151,41 @@ def import_rows(source, target, name, locale, source_text):
     make, = records.pop("List_CarMake")
     native_make = target.execute("SELECT * FROM List_CarMake WHERE ManufacturerCode=? COLLATE NOCASE",
                                  (make["ManufacturerCode"],)).fetchone()
+    new_make = None
     if native_make is None:
-        raise ValueError(f"No FH4 manufacturer for {make['ManufacturerCode']}")
+        code = make["ManufacturerCode"]
+        source_country = lookup(source, "List_Country", "CountryID", make["CountryID"])
+        countries = target.execute("SELECT CountryID FROM List_Country WHERE Country=?",
+                                   (source_country["Country"],)).fetchall()
+        if len(countries) != 1 or not code.isascii() or not code.isalnum():
+            raise ValueError(f"Unresolved FM7 manufacturer identity or country: {code}")
+        make_id = make["ID"]
+        if lookup(target, "List_CarMake", "ID", make_id) is not None:
+            make_id, = target.execute("SELECT MAX(ID)+1 FROM List_CarMake").fetchone()
+        mount = f"game:\\Media\\Stripped\\RC{ordinal}\\"
+        new_make = {**make, "ID": make_id, "CountryID": countries[0][0],
+                    "DisplayName": locale.encode("List_CarMake", "DisplayName", code,
+                                                 source_text("list_carmake", make["DisplayName"])),
+                    "Profile": locale.encode("List_CarMake", "Profile", code,
+                                             source_text("list_carmake", make["Profile"], default="")),
+                    "IconPath": mount + f"Manu_Logo_{code}.swatchbin",
+                    "IconPathLarge": mount + f"L_Manu_Logo_{code}.swatchbin"}
+        records["List_CarMake"] = [new_make]
+        native_make = new_make
     engine, = records["Data_Engine"]
-    omitted = Counter()
+    omitted, native_swaps = Counter(), []
     for table, pk in (("List_UpgradeEngine", "EngineID"), ("List_UpgradeDrivetrain", "DrivetrainID")):
         parent = REFERENCES[pk]
         kept = []
         for record in records[table]:
             i = record[pk]
             first, other = lookup(source, parent, pk, i), lookup(target, parent, pk, i)
-            if record["IsStock"] or (first is not None and other is not None and dict(first) == dict(other)):
+            if record["IsStock"]:
+                kept.append(record)
+            elif pk == "EngineID" and i != engine["EngineID"] and native_swap_engine(first, other, target):
+                kept.append(record)
+                native_swaps.append({"upgrade":record["Id"], "engine":i, "media":other["MediaName"]})
+            elif pk == "DrivetrainID" and first is not None and other is not None and dict(first) == dict(other):
                 kept.append(record)
             else:
                 omitted[table] += 1
@@ -178,6 +216,10 @@ def import_rows(source, target, name, locale, source_text):
             wheel["DisplayName"] = source_text("list_wheels", wheel["DisplayName"], default=name)
     adaptations = {"fh4_added_fields": {}, "unresolved_swaps_omitted": dict(omitted),
                    "tire_compounds": {}, "suspension_types": {}}
+    if native_swaps:
+        adaptations["native_engine_swaps"] = native_swaps
+    if new_make is not None:
+        adaptations["added_manufacturer"] = new_make
     target_types = {(r["Name"].casefold(), (r["Path"] or "").casefold()): r["SuspensionPhysicsTypeID"]
                     for r in target.execute("SELECT * FROM List_SuspensionPhysicsType")}
     for spring in records["List_SpringDamperPhysics"]:

@@ -592,7 +592,7 @@ class Materials:
         return fh4_model.bundle(patched) if changed else raw
 
 
-def collision(data):
+def collision(data, open_wheel=False):
     """Translate the original FM7 v14 chassis hull to the stock FH4 v27 convention."""
     if (len(data) < 152 or struct.unpack_from("<QII", data) != (1, 14, 1)
             or struct.unpack_from("<I", data, 120) != (0,)):
@@ -623,7 +623,38 @@ def collision(data):
                   source_xyz_sha256=sha256(points.tobytes()).hexdigest())
     if shapes > 1:
         result["unmapped_auxiliary_point_counts"] = [len(cloud) for cloud in clouds[1:]]
+        if open_wheel:
+            spans = [(float(c[:, 2].min()), float(c[:, 2].max())) for c in clouds[1:]]
+            if shapes != 3 or not min(end for _, end in spans) < 0 < max(start for start, _ in spans):
+                raise ValueError("Expected separate rear and front axle volumes for open-wheel v29")
+            payload, extents = open_wheel_collision(payload, clouds)
+            result.pop("unmapped_auxiliary_point_counts")
+            result.update(version=29, output_shapes=5, shape_count=5, shape_flags=[0xf05]*5,
+                          half_extents_m=extents, preserved_axle_point_counts=[len(c) for c in clouds[1:]],
+                          coverage="Experimental Railton-style open-wheel envelope; runtime contacts unverified.")
     return payload, result
+
+
+def open_wheel_collision(chassis, clouds):
+    """Preserve the three authored clouds and add the Railton's envelope pair."""
+    envelope = np.unique(np.concatenate(clouds), axis=0)
+    envelope[:, 1] = np.maximum(envelope[:, 1], 0)
+    elevated = envelope.copy()
+    elevated[:, 1] = np.maximum(envelope[:, 1], .2)
+    all_points = np.concatenate(clouds)
+    lower, upper = all_points.min(axis=0), all_points.max(axis=0)
+    extents = (upper - lower) / 2 + np.float32(1e-4)
+    radius = np.linalg.norm(all_points, axis=1).max()
+    out = bytearray(chassis[:140])
+    struct.pack_into("<I", out, 8, 29)
+    struct.pack_into("<4f", out, 92, *extents, radius)
+    struct.pack_into("<3fI", out, 124, *((lower + upper) / 2), 5)
+    for points in (*clouds, envelope, elevated):
+        packed = np.column_stack((points, np.full(len(points), 1e-4, dtype="<f4"))).astype("<f4").tobytes()
+        size = 48 + len(packed)
+        out += struct.pack("<II6Q", 5, size, 0xf05, 48, len(points), size, 0, 0) + packed
+    out += struct.pack("<5I", 0, 0, 0, 1, 0xffffffff)
+    return bytes(out), extents.tolist()
 
 
 def audit_model(src, dst):

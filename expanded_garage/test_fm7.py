@@ -3,6 +3,7 @@
 from pathlib import Path
 from struct import pack, pack_into, unpack_from
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
@@ -15,6 +16,22 @@ from .vehicle_ir import sha256, write_json
 
 
 class AssetTests(unittest.TestCase):
+    def test_scene_upgrade_parent_uses_body_id_space(self):
+        upgrade = {"id": 101, "parent": 100, "id_offset": 4, "parent_offset": 8}
+        scene = {"media_name": "Test", "ordinal": 1, "ordinal_offset": 0,
+                 "groups": [{"type": 41, "upgrades": [upgrade], "shared": []}]}
+
+        def reader(raw):
+            ordinal, = unpack_from("<I", raw)
+            return SimpleNamespace(strings=[], scene=lambda: {**scene, "ordinal": ordinal})
+
+        records = SimpleNamespace(name="Test", source_id=1, ordinal=2, upgrades=lambda _: {101: 401},
+                                  rows={"Data_CarBody": [{"Id": 100}]},
+                                  remap={("Data_CarBody", 100): 500})
+        with patch.object(fm7.fh4, "previous_readers", return_value=(reader, None)):
+            result, _, _ = fm7.scene_with_catalogue(pack("<Iii", 1, 101, 100), records, {})
+        self.assertEqual(unpack_from("<Iii", result), (2, 401, 500))
+
     def test_amber_flare_only_maps_the_matching_turn_geometry(self):
         function = fm7_optics.FUNCTIONS[0]
         path = "scene/exterior/secondarylights/taillightl_a.modelbin"
@@ -134,6 +151,14 @@ class AssetTests(unittest.TestCase):
         self.assertTrue(all(names[i].startswith("Engine_") for _, i in tracks["eng"]))
         self.assertEqual(fm7_audio.engine_samples(["Engine_03500", "Exhaust_04200"]), {})
 
+    def test_fm7_mixed_bank_recognizes_long_role_names_on_throttle(self):
+        names = [f"Bank_EXH_Dec_{rpm:04d}" for rpm in range(1200, 5400, 600)]
+        for rpm in range(1200, 4800, 600):
+            names.extend(f"Bank_{label}_Acc_{rpm:04d}" for label in ("ENG", "Exhaust", "Intake"))
+        tracks = fm7_audio.engine_samples(names)
+        self.assertEqual({k: len(v) for k, v in tracks.items()}, {"eng": 6, "exh": 6, "int": 6})
+        self.assertTrue(all("_Acc_" in names[i] for rows in tracks.values() for _, i in rows))
+
     def test_fm7_loop_matching_limits_nearby_gain_changes_without_flattening_the_track(self):
         wave = np.sin(np.arange(128) * np.pi / 16)
         rpm = [1000, 2000, 2030, 3000, 4000]
@@ -205,8 +230,18 @@ class AssetTests(unittest.TestCase):
         self.assertEqual((header["version"], proof["source_version"], tail), (27, 14, bytes(12)))
         self.assertEqual([kind for kind, _ in result], [0xe05, 0xb05])
         np.testing.assert_array_equal(result[0][1], np.unique(points, axis=0))
-        with self.assertRaisesRegex(ValueError, "point cloud"):
+        with self.assertRaisesRegex(ValueError, "collision body or trailer"):
             fm7_assets.collision(source[:-1])
+        auxiliary = points.copy()
+        auxiliary[:, 2] = auxiliary[:, 2] * .1 + .7
+        local = np.column_stack([auxiliary, np.zeros(len(points), dtype="<f4")]).astype("<f4").tobytes()
+        shape_header = pack("<II6Q", 5, size, 0xf05, 48, len(points), size, 0, 0)
+        multi = source[:136] + pack("<I", 2) + source[140:-12] + shape_header + local + bytes(12)
+        translated, multi_proof = fm7_assets.collision(multi)
+        self.assertEqual(translated, payload)
+        self.assertEqual(multi_proof["unmapped_auxiliary_point_counts"], [4])
+        with self.assertRaisesRegex(ValueError, "additional full-size"):
+            fm7_assets.collision(multi[:-12-len(local)] + cloud + bytes(12))
 
     def test_named_lights_get_target_indices_and_preserve_transforms(self):
         debug = b"LDIB" + pack("<4sIII", b"NAME", 24, 1, 0) + b"Halogen\0"

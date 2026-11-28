@@ -60,16 +60,18 @@ def engine_samples(names):
     groups = defaultdict(lambda: defaultdict(dict))
     for index, name in enumerate(names):
         direct = re.fullmatch(r"(Engine|Exhaust|Intake)_(\d{4,5})", name, re.I)
-        shared = re.fullmatch(r"(.+)_(ENG|EXH|INT)(?:_acc)?_(\d{4,5})", name, re.I)
+        shared = re.fullmatch(r"(.+)_(?:(ENG|EXH|INT)(?:_acc)?|(Engine|Exhaust|Intake)_acc)_(\d{4,5})",
+                              name, re.I)
         if direct:
             group, kind, rpm = "", direct[1][:3], direct[2]
         elif shared:
-            group, kind, rpm = shared.groups()
+            group, short, long, rpm = shared.groups()
+            kind = short or long
         else:
             continue
         rpm = int(rpm)
         if 500 <= rpm <= 10500:
-            groups[kind.lower()][group].setdefault(rpm, index)
+            groups[kind[:3].lower()][group].setdefault(rpm, index)
     result = {}
     for kind, tracks in groups.items():
         eligible = [(group, points) for group, points in tracks.items()
