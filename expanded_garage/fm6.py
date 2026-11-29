@@ -5,6 +5,7 @@ from functools import partial
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+import os
 import re
 import sqlite3
 import struct
@@ -12,6 +13,7 @@ from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 import zlib
 
+import numpy as np
 from PIL import Image
 
 from . import fh4, fh4_archive, fh4_model, fh4_mtpr, fh4_presentation, fh4_thumbnail, fm6_motion
@@ -63,6 +65,7 @@ def adapt_front_turns(members):
         if "/exterior/primarylights/" not in path or not path.endswith(".modelbin"):
             continue
         changes = {}
+        extents = fm7_optics.material_sections(raw)
         for chunk in assets.chunks(raw):
             if chunk.name != "MatI" or not any(tag == "Name" and FRONT_TURN.search(name)
                                                for tag, _, name in chunk.meta):
@@ -77,9 +80,13 @@ def adapt_front_turns(members):
             red, green, blue, _ = color
             if not red > .2 or not red * .1 < green < red * .65 or not 0 <= blue < green * .25:
                 continue
-            functions = {key: 70 for key in fm7_optics.FUNCTIONS if values.get(key) in (13, 17, 71, 72)}
+            ident, = [struct.unpack("<I", value)[0] for tag, _, value in chunk.meta if tag == "Id  "]
+            if ident not in extents:
+                continue
+            _, lo, hi = extents[ident]
+            functions = {key: fm7_optics.turn_function(lo, hi) for key in fm7_optics.FUNCTIONS
+                         if values.get(key) in (13, 17, 71, 72)}
             if functions:
-                ident, = [struct.unpack("<I", value)[0] for tag, _, value in chunk.meta if tag == "Id  "]
                 changes[ident] = functions, None
         if changes:
             members[path] = fm7_optics.patch_sections(raw, changes)
@@ -146,6 +153,48 @@ def adapt_material_shaders(members, media, target):
         members[member] = fh4_model.bundle(chunks)
         adapted[member] = {"from": original, "to": path, "same_family": family == native}
     return adapted
+
+
+FM6_PAINT_TILING = 0x3f770dfc
+
+
+def native_paint_parameters(members):
+    """Drop FM6-only detail records from MatIs on the FH4 library car paint.
+
+    Native FH4 car paint MatIs (558 sampled on 40 cars) never carry the float 0x3f770dfc or a texture
+    record; FM6 gives some painted panels a screw/keyhole normal with tiling 8.0. The Aztek front bumper
+    (one of them) went black with a custom colour while the plain body repainted (owner)."""
+    if os.environ.get("EXPANDED_GARAGE_FM6_PAINT_DETAIL") == "keep":
+        return {}
+    changed = {}
+    for path, raw in list(members.items()):
+        if not path.endswith(".modelbin"):
+            continue
+        chunks = list(assets.chunks(raw))
+        dirty = False
+        for i, chunk in enumerate(chunks):
+            if chunk.name != "MatI" or not chunk.data.startswith(b"burG"):
+                continue
+            if not any(ref.endswith("/carpaint.materialbin") for ref in assets.path_refs(chunk.data, ("materialbin",))):
+                continue
+            inner = list(assets.chunks(chunk.data))
+            at = next((j for j, c in enumerate(inner) if c.name == "MTPR"), None)
+            if at is None:
+                continue
+            records, trailer = fh4_mtpr.parse(inner[at].data, inner[at].version)
+            if not any(r[0] == FM6_PAINT_TILING and r[1] == fh4_mtpr.FLOAT for r in records):
+                continue
+            kept = [r for r in records if not (r[0] == FM6_PAINT_TILING or r[1] == fh4_mtpr.TEXTURE)]
+            if len(kept) == len(records):
+                continue
+            inner[at] = fh4_model.Chunk("MTPR", inner[at].version,
+                                        fh4_mtpr.build(kept, trailer, inner[at].version), inner[at].meta)
+            chunks[i] = fh4_model.Chunk(chunk.name, chunk.version, fh4_model.bundle(inner), chunk.meta)
+            changed[path] = changed.get(path, 0) + len(records) - len(kept)
+            dirty = True
+        if dirty:
+            members[path] = fh4_model.bundle(chunks)
+    return changed
 
 
 def xbox_header(raw):
@@ -277,8 +326,10 @@ class Source(fm7.Source):
     def adapt_scene_assets(self, members, scene, wheel_media):
         reader, _ = fh4.previous_readers()
         media = reader(scene).scene()["media_name"].casefold()
-        return {"stock_wheel_aliases": stock_wheel_aliases(members, scene, wheel_media),
-                "steering_basis": fm6_motion.adapt_steering(members, media)}
+        return {"native_paint_parameters": native_paint_parameters(members),
+                "stock_wheel_aliases": stock_wheel_aliases(members, scene, wheel_media),
+                "steering_basis": fm6_motion.adapt_steering(members, media),
+                "driver_anchors": fm6_motion.add_driver_anchors(members, media)}
 
     def decode_art(self, raw):
         with Image.open(BytesIO(self.textures({"art": raw})["art"])) as decoded:
@@ -358,8 +409,19 @@ def verify_command(args):
                 spindle = next(row[-1] for row in rows if row[0] == fm6_motion.SPINDLE)
                 model = archive.read(f"scene/{name.casefold()}_skeleton.modelbin")
                 original = dict(assets.skeleton_world(model))[fm6_motion.SPINDLE]
-                if not fm6_motion.steering_basis_matches(spindle, original):
+                # Since the vertices follow the bone, the Modelbin Skel carries the same rotated frame.
+                expected = (np.allclose(spindle, original, atol=0.002) if "rotated_meshes" in car["steering_basis"]
+                            else fm6_motion.steering_basis_matches(spindle, original))
+                if not expected:
                     raise ValueError(f"Wrong FM6 steering basis readback: {name}")
+            anchors = car.get("driver_anchors", {}).get("bones")
+            if anchors:
+                rig = archive.read(f"scene/{name.casefold()}_skeleton.gr2")
+                granny = {row[0] for row in fm6_motion.skeleton_rows(fm6_motion.load_granny(rig))}
+                model = {bone for bone, _ in assets.skeleton_world(
+                    archive.read(f"scene/{name.casefold()}_skeleton.modelbin"))}
+                if not {a.casefold() for a in anchors} <= granny & model or "ikanchorbones.xml" not in archive.namelist():
+                    raise ValueError(f"Missing FH4 driver anchors: {name}")
             for member in archive.namelist():
                 if member.endswith(".swatchbin"):
                     validate_pc_swatch(archive.read(member))

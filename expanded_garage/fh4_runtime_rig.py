@@ -128,8 +128,12 @@ def modelbin_view(rig):
     return keep
 
 
-def skeleton_file(alias, bones):
-    bones = granny_bones(bones)
+def skeleton_file(alias, bones, *, grouped=True, lod_errors=None):
+    """Granny skeleton file; `grouped=False` keeps an already grouped source rig (FM6) as given, and
+    `lod_errors` keeps its per-bone LODError values (non-increasing, as Granny requires)."""
+    bones = granny_bones(bones) if grouped else list(bones)
+    if lod_errors is not None and len(lod_errors) != len(bones):
+        raise ValueError("One Granny LOD error per bone")
     main, types = SectionBuilder(), SectionBuilder()
     declarations = {"Root": ROOT, "Art": ART, "Skeleton": SKELETON, "Bone": BONE, "Model": MODEL}
     offsets = {name: types.reserve((len(fields) + 1) * TYPE.size) for name, fields in declarations.items()}
@@ -187,7 +191,7 @@ def skeleton_file(alias, bones):
         struct.pack_into("<iI3f4f9f", main.raw, offset + 8, bone.parent, flags,
                          *bone.translation, *bone.rotation, *scale)
         struct.pack_into("<16f", main.raw, offset + 80, *np.linalg.inv(bind).flat)
-        struct.pack_into("<f", main.raw, offset + 144, BONE_LOD_ERROR)
+        struct.pack_into("<f", main.raw, offset + 144, BONE_LOD_ERROR if lod_errors is None else lod_errors[i])
     return granny_container(main, types, offsets["Root"], SKELETON_TAG)
 
 

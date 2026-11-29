@@ -7,6 +7,7 @@ from functools import cached_property
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 import json
+import os
 import re
 import struct
 import subprocess
@@ -900,7 +901,8 @@ def plate_surface(raw, transform, min_lod=1):
         matrix = bones[bone][1] @ transform
         positions = (points * scale + center) @ matrix[:3, :3] + matrix[3, :3]
         draws.append(SimpleNamespace(positions=positions, indices=(indices-indices.min()).reshape(-1, 3),
-                                     transparent=False, source_material="body"))
+                                     transparent=False, source_material="body", bone=bones[bone][0],
+                                     bone_world=bones[bone][1] @ transform))
     return draws
 
 
@@ -930,6 +932,18 @@ def restore_road_plate(scene, members, cars):
     panel, _ = min(panel_hits, key=lambda entry: min(np.linalg.norm(d.positions-point, axis=1).min()
                                                      for d in entry[1]))
     part, = [entry for entry in binding["fixed"] if panel in entry["models"]]
+    nearest = min(panel_hits[[m for m, _ in panel_hits].index(panel)][1],
+                  key=lambda d: np.linalg.norm(d.positions - point, axis=1).min())
+    carrier = None
+    if nearest.bone not in ("root", "<root>") and os.environ.get("EXPANDED_GARAGE_PLATE_CARRIER") != "root":
+        # The plate rides on the panel's own bone (owner: the Aztek plate stayed in place while its tailgate
+        # opened in ForzaVista). Native plates are root-bound only on fixed bumpers.
+        if np.allclose(nearest.bone_world[:3, :3], np.eye(3), atol=1e-3):
+            panel_path = key(panel["path"]).split("/", 4)[-1]
+            carrier = {"bone": nearest.bone, "translation_m": nearest.bone_world[3, :3].tolist(),
+                       "panel_model": panel_path}
+        else:
+            receipt["carrier_skipped"] = f"{nearest.bone} is rotated at rest"
     donor_path = cars / f"{receipt['donor']}.zip"
     with ZipFile(donor_path) as archive:
         entries = {key(n): n for n in archive.namelist()}
@@ -963,8 +977,32 @@ def restore_road_plate(scene, members, cars):
     result = (scene[:count_at] + struct.pack("<I", len(part["models"])+len(new)) + scene[count_at+4:stop]
               + b"".join(new) + scene[stop:])
     reader(result).scene()
-    members.update({key(n): data for n, data in payloads.items()})
+    payloads = {key(n): data for n, data in payloads.items()}
+    if carrier:
+        payloads = {n: carried_plate(data, members[carrier["panel_model"]], carrier) for n, data in payloads.items()}
+        receipt["carrier"] = carrier
+    members.update(payloads)
     return result, {**receipt, "parent_panel": panel["path"]}
+
+
+def carried_plate(data, panel, carrier):
+    """Rebind every plate mesh to the panel bone: the panel's Skel replaces the donor's, mesh centres and
+    boxes move into that bone's frame (identity rotation at rest)."""
+    from .fh4_plate import translate
+    skel = next(c for c in chunks(panel) if c.name == "Skel")
+    names = [name for name, _ in skeleton_world(panel)]
+    bone = names.index(carrier["bone"])
+    moved = translate(data, -np.asarray(carrier["translation_m"]), model_box=False)
+    out = []
+    for chunk in chunks(moved):
+        if chunk.name == "Skel":
+            chunk = skel
+        elif chunk.name == "Mesh":
+            body = bytearray(chunk.data)
+            struct.pack_into("<h", body, 8, bone)
+            chunk = fh4_model.Chunk(chunk.name, chunk.version, bytes(body), chunk.meta)
+        out.append(chunk)
+    return fh4_model.bundle(out)
 
 
 def restore_plate_lights(members, plate, media, cars):
@@ -981,8 +1019,11 @@ def restore_plate_lights(members, plate, media, cars):
     if len(bones) != 1:
         raise ValueError("No native root-bound plate emitters")
     bone, = bones
+    carrier = plate.get("carrier")
     skeleton = skeleton_world(members[leaf])
-    if not 0 <= bone < len(skeleton) or skeleton[bone][0] not in ("root", "<root>"):
+    if carrier:
+        bone = [name for name, _ in skeleton].index(carrier["bone"])
+    elif not 0 <= bone < len(skeleton) or skeleton[bone][0] not in ("root", "<root>"):
         raise ValueError("No native root-bound plate emitters")
     path = f"game:/media/cars/{media.casefold()}/{leaf}".replace("/", "\\")
     data, library = members["lights.bin"], members["lightpresets.bin"]
@@ -998,7 +1039,7 @@ def restore_plate_lights(members, plate, media, cars):
     source_count = len(read_light_preset_blocks(library))
     copied = {}
     extra_presets, extra_lights = bytearray(), bytearray()
-    shift = np.asarray(plate["shift_m"])
+    shift = np.asarray(plate["shift_m"]) - (np.asarray(carrier["translation_m"]) if carrier else 0.0)
     for lamp in lamps:
         ident = lamp["id"]
         if ident not in copied:

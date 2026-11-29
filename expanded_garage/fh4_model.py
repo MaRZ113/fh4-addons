@@ -312,7 +312,7 @@ def pack_streams(draw):
         # Glass-family shaders (also the opaque blackglass frit) read wiper/dirt masks through TEXCOORD2-3:
         # the pane in 0..1 and a small atlas window. The livery atlas there smeared dirt over the frit and
         # made it look matte (owner, visual-35).
-        channels = [draw.uv0, *glass_channels(p, draw.uv1)]
+        channels = [draw.uv0, *glass_channels(p, draw.uv1, tri)]
         if (draw.target_material.casefold() == GAUGE_COVER
                 and os.environ.get("EXPANDED_GARAGE_GAUGE_GLASS_UV") != "pane"):
             # Native gauge covers (ACU_RSXTypeS_02 glassGaugePod: TEXCOORD2 only, 0.52-0.62 x 0.39-0.42) keep the
@@ -443,7 +443,16 @@ GAUGE_COVER = "interior_glass/gls_clear.materialbin"
 GAUGE_COVER_WINDOW = (np.array([0.52, 0.39]), np.array([0.10, 0.03]))
 
 
-def glass_channels(positions, uv1):
+def uv_density(positions, uv, indices):
+    """UV units per metre: sqrt(total UV area / total surface area) over the draw's triangles."""
+    p, t = positions[indices], uv[indices]
+    surface = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1).sum()
+    area = np.abs((t[:, 1, 0] - t[:, 0, 0]) * (t[:, 2, 1] - t[:, 0, 1])
+                  - (t[:, 2, 0] - t[:, 0, 0]) * (t[:, 1, 1] - t[:, 0, 1])).sum()
+    return float(np.sqrt(area / surface)) if surface > 1e-12 else 0.0
+
+
+def glass_channels(positions, uv1, indices=None):
     """TEXCOORD1-3 for translucent panes and lenses. Native glass fills them (ACU_RSXTypeS_02 windscreen:
     TEXCOORD1 a metric-scale unwrap 2.0 x 2.7 units across the pane, TEXCOORD2 the pane in 0..1,
     TEXCOORD3 a small atlas window); the car_windsheild and car_window shaders sample their shatter,
@@ -453,7 +462,16 @@ def glass_channels(positions, uv1):
     axes = np.argsort(span)[::-1][:2]
     planar = positions[:, axes] - positions[:, axes].min(axis=0)
     unit = planar / np.where(span[axes] < 1e-6, 1, span[axes])
-    detail = uv1 if np.ptp(uv1, axis=0).max() > 1e-6 else planar * GLASS_DETAIL_DENSITY   # uv1: detail_uv()
+    if np.ptp(uv1, axis=0).max() > 1e-6:    # uv1: detail_uv()
+        detail = uv1
+        # RUF CTR2 glass UV1 runs at 9-18 units/m (native gls_window 2.0, planar 1.5): cracks, frost and
+        # snow tiled 6-12x too fine on the windscreen (owner). Keep the layout, rescale to the planar density.
+        if os.environ.get("EXPANDED_GARAGE_GLASS_UV1") != "source" and indices is not None and len(indices):
+            density = uv_density(positions, uv1, indices)
+            if density > 2 * GLASS_DETAIL_DENSITY:
+                detail = (uv1 - uv1.min(axis=0)) * (GLASS_DETAIL_DENSITY / density)
+    else:
+        detail = planar * GLASS_DETAIL_DENSITY
     return [detail, 0.03 + unit * 0.94, 0.3 + unit * 0.2]
 
 

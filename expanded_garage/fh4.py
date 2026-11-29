@@ -1459,24 +1459,32 @@ STRIPE_MIN_SHARE = 0.02    # FM4 road bodies: 0-1 % of body triangles over atlas
 def atlas_stripe_overlays(root, ir, draws, cache={}):
     """Copies of the body triangles lying on opaque texels of the car atlas, 1 mm out, as `stripe_badge`."""
     from .fh4_material_contract import surface_binding as bind_surface
-    key = id(ir)
-    if key not in cache:
-        from .fh4_presentation import xds_codec
-        data = raw_member(root, ir, "/nodamage_lod0.xds")
-        codec = xds_codec(None)
-        if data is None or codec is None:
-            cache[key] = None
-        else:
-            width, height, rgba = codec[0](data)
-            cache[key] = np.frombuffer(bytes(rgba), np.uint8).reshape(height, width, 4)[..., 3]
-    alpha = cache[key]
-    if alpha is None:
-        return []
-    height, width = alpha.shape
+    def atlas_alpha(suffix):
+        key = id(ir), suffix
+        if key not in cache:
+            from .fh4_presentation import xds_codec
+            data = raw_member(root, ir, suffix)
+            codec = xds_codec(None)
+            if data is None or codec is None:
+                cache[key] = None
+            else:
+                width, height, rgba = codec[0](data)
+                cache[key] = np.frombuffer(bytes(rgba), np.uint8).reshape(height, width, 4)[..., 3]
+        return cache[key]
+
     out = []
     for d in draws:
-        if d.lod != 0 or d.source_material.casefold() not in ("body", "body_2"):
+        if d.source_material.casefold() not in ("body", "body_2"):
             continue
+        # LOD1-5 address their own atlas (nodamage.xds). The GTX1 front lid is drawn in the exterior view
+        # by its LOD1 model, so LOD0-only stripes stopped at the nose (owner, visual-65).
+        lod0_only = os.environ.get("EXPANDED_GARAGE_ATLAS_STRIPES") == "lod0"
+        if d.lod != 0 and lod0_only:
+            continue
+        alpha = atlas_alpha("/nodamage_lod0.xds" if d.lod == 0 else "/nodamage.xds")
+        if alpha is None:
+            continue
+        height, width = alpha.shape
         uv = d.uv0[d.indices] % 1                                     # (n, 3, 2)
         samples = np.concatenate([uv, uv.mean(axis=1, keepdims=True)], axis=1)
         a = alpha[np.clip((samples[..., 1] * height).astype(int), 0, height - 1),

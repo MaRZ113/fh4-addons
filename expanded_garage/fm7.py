@@ -5,6 +5,7 @@ from contextlib import ExitStack, closing
 from hashlib import sha256
 import json
 from pathlib import Path
+import os
 import re
 import sqlite3
 import struct
@@ -390,7 +391,7 @@ def convert_car(archive, source, target, work, records, bridge, studio, scratch,
                    not (ref.startswith(materials.prefix) and ref[len(materials.prefix):] in members)}
     unresolved = sorted(materials.unresolved | unavailable)
     animations = [n for n in members if n.endswith((".gr2", ".gsf"))]
-    adapted_rig = scene_adaptations.get("steering_basis", {}).get("member")
+    adapted_rigs = sorted({scene_adaptations.get(k, {}).get("member") for k in ("steering_basis", "driver_anchors")} - {None})
     if f"scene/{name}_skeleton.gr2" not in members or not any(n.endswith(".gsf") for n in animations):
         raise ValueError(f"FM7 animation graph or rig missing: {records.name}")
     for filename in animations:
@@ -408,8 +409,8 @@ def convert_car(archive, source, target, work, records, bridge, studio, scratch,
                                 "weather_colors": weather,
                                 "fh4_ui_sprites": sprites,
                                 "fh4_plate_materials": plates, "plate_fallback": plate_fallback,
-                                "animations_preserved": [n for n in animations if n != adapted_rig],
-                                "animations_adapted": [adapted_rig] if adapted_rig else [],
+                                "animations_preserved": [n for n in animations if n not in adapted_rigs],
+                                "animations_adapted": adapted_rigs,
                                 "lights": lights, "collision": collision,
                                 "neutral_missing_ao": sorted(missing_ao), "copied_shared_textures": materials.copied,
                                 "missing_texture_fallbacks": materials.fallbacks,
@@ -491,9 +492,16 @@ def write_thumbnails(files, source, stock, record):
     result = []
     for (relative, hires), contents in fh4_thumbnail.horizon_archives(record.ordinal, big, decode=source.decode_art).items():
         if "added_manufacturer" in record.adaptations:
+            # EXPANDED_GARAGE_LOGO_SOURCE: a folder of Horizon-format logos (FH3 rc0.zip members). FM6's small
+            # Tesla logo is a red tile and FH3 ships the transparent wordmark FH4 menus expect (owner).
+            override = Path(os.environ.get("EXPANDED_GARAGE_LOGO_SOURCE", "")) if os.environ.get(
+                "EXPANDED_GARAGE_LOGO_SOURCE") else None
             for large, prefix in ((False, ""), (True, "L_")):
-                logos[f"{prefix}Manu_Logo_{record.make}.swatchbin"] = source.manufacturer_logo(
-                    record.make, large=large, hires=hires)
+                name = f"{prefix}Manu_Logo_{record.make}.swatchbin"
+                if override is not None and (override / name).is_file():
+                    logos[name] = (override / name).read_bytes()
+                else:
+                    logos[name] = source.manufacturer_logo(record.make, large=large, hires=hires)
         data, directory = fh4_archive.pack({**logos, **contents})
         output_file(files, relative, data)
         result.append({"path": relative, "kind": "thumbnail_archive", "hires": hires,

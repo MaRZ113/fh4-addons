@@ -63,7 +63,7 @@ class AssetTests(unittest.TestCase):
         with (patch.object(fm7_optics, "material_sections", return_value={1: lower, 2: upper}),
               patch.object(fm7_optics, "patch_sections", return_value=b"converted") as patch_sections):
             report = fm7_optics.convert_materials(members, source_rig, set(), flares)
-        patch_sections.assert_called_once_with(b"source", {2: ({function: 70}, None)})
+        patch_sections.assert_called_once_with(b"source", {2: ({function: fm7_optics.LEFT_TURN}, None)})
         self.assertEqual(flares, {0})
         self.assertEqual(report, {"tail_turn_sections": 1})
 
@@ -335,3 +335,12 @@ class PackageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TurnFunctionTests(unittest.TestCase):
+    def test_turn_sections_use_side_controllers(self):
+        self.assertEqual(fm7_optics.turn_function((-0.8, 0, 2), (-0.6, 0.1, 2.1)), fm7_optics.LEFT_TURN)
+        self.assertEqual(fm7_optics.turn_function((0.6, 0, 2), (0.8, 0.1, 2.1)), fm7_optics.RIGHT_TURN)
+        self.assertEqual(fm7_optics.turn_function((-0.02, 0, 2), (0.02, 0.1, 2.1)), fm7_optics.NULL_FUNCTION)
+        with unittest.mock.patch.dict("os.environ", {"EXPANDED_GARAGE_TURN_FUNCTION": "null"}):
+            self.assertEqual(fm7_optics.turn_function((-0.8, 0, 2), (-0.6, 0.1, 2.1)), fm7_optics.NULL_FUNCTION)

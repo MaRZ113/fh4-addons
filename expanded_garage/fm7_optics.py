@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from pathlib import PurePosixPath
+import os
 import re
 import struct
 
@@ -17,6 +18,22 @@ BODY_REPEATER = re.compile(r"(?:glass_?)?(?:body|fenders?|wingmirror)[a-z_]*side
 LAMP = re.compile(r"(glass([lr])([ht])l|(head|tail)light([lr])(?:bulbs)?)_([a-z0-9]+)(?:__slod)?$")
 REAR_MARKER_GLASS = re.compile(r"glass_?bumperrsidemarkers?_[a-z0-9]+(?:__slod)?$")
 MASKED_TAIL_GLASS = re.compile(r"glass[clr]tl_([a-z0-9]+)(?:__slod)?$")
+
+
+# FH4 light functions are DefaultLightControllers outputs + 9 (exe enum: Offset_BrakeLightAmount ...):
+# 20 RightTurn, 21 LeftTurn, 69 TailBrake, 70 Null, 71 HighHead. A Null section has no controller of its
+# own; on the FM6 ports the turn sections mapped to it lit with the sidelights (owner, Aztek/Celica).
+NULL_FUNCTION, RIGHT_TURN, LEFT_TURN = 70, 20, 21
+
+
+def turn_function(lo, hi):
+    """Side-specific turn controller for a lamp section from its car-space extent (left is -X)."""
+    if os.environ.get("EXPANDED_GARAGE_TURN_FUNCTION") == "null":
+        return NULL_FUNCTION
+    x = (float(lo[0]) + float(hi[0])) / 2
+    if abs(x) < 0.05:
+        return NULL_FUNCTION
+    return LEFT_TURN if x < 0 else RIGHT_TURN
 
 
 def leaf(path):
@@ -186,8 +203,9 @@ def convert_materials(members, source_rig, split_head, turn_flares):
             report["unpowered_rear_marker_glass"] += len(changes)
     for path in repeaters:
         changes = {}
-        for ident, (params, _, _) in material_sections(members[path]).items():
-            changed = {k: 70 for k, v in params.items() if v == 71 or (v == 72 and "fenderssidemarker" in leaf(path))}
+        for ident, (params, lo, hi) in material_sections(members[path]).items():
+            changed = {k: turn_function(lo, hi) for k, v in params.items()
+                       if v == 71 or (v == 72 and "fenderssidemarker" in leaf(path))}
             if changed:
                 changes[ident] = changed, None
         if changes:
@@ -205,7 +223,7 @@ def convert_materials(members, source_rig, split_head, turn_flares):
                     matched = [index for index, xyz in candidates
                                if np.all(xyz >= lo - .04) and np.all(xyz <= hi + .04)]
                     if matched:
-                        changes[ident] = dict.fromkeys(params, 70), None
+                        changes[ident] = dict.fromkeys(params, turn_function(lo, hi)), None
                         turn_flares.update(matched)
                 if changes:
                     members[path] = patch_sections(members[path], changes)
@@ -223,12 +241,13 @@ def convert_materials(members, source_rig, split_head, turn_flares):
                 middle = (lo + hi) / 2
                 close = abs(middle[0] - lens[0]) < .1 and abs(middle[2] - lens[2]) < .085
                 if close and (hi[1] <= limit + .005 or lo[1] >= limit - .005):
-                    if middle[1] > limit:
-                        function = 70
+                    upper = middle[1] > limit
+                    if upper:
+                        function = turn_function(lo, hi)
                     else:
                         function = 13 if role == "head" else (69 if 69 in params.values() else 32)
                     changes[ident] = dict.fromkeys(params, function), 4.0 if role == "tail" else 16.0
-                    report[f"split_{role}_{'upper' if function == 70 else 'lower'}"] += 1
+                    report[f"split_{role}_{'upper' if upper else 'lower'}"] += 1
                 elif (role == "head" and middle[1] > lens[1] + .08 and middle[2] < lens[2] - .12
                       and 70 in params.values()):
                     changes[ident] = dict.fromkeys(params, 13), 64.0

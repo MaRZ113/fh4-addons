@@ -209,13 +209,14 @@ def _box_offset(data, fields, metadata):
     return None
 
 
-def translate(data, delta):
-    """The Modelbin moved by `delta` (m): mesh quantisation centres and every BBox shift; streams untouched."""
+def translate(data, delta, *, model_box=True):
+    """The Modelbin moved by `delta` (m): mesh quantisation centres and every BBox shift; streams untouched.
+    `model_box=False` keeps the Modl box (a rebind into a bone frame, not a move)."""
     out = bytearray(data)
     delta = np.asarray(delta, dtype=np.float64)
     for tag, fields, metadata, offset, size in _blobs(data):
         box = _box_offset(data, fields, metadata)
-        if box is not None and tag in ("Mesh", "Modl"):
+        if box is not None and (tag == "Mesh" or tag == "Modl" and model_box):
             values = np.array(struct.unpack_from("<6f", data, box)) + np.tile(delta, 2)
             struct.pack_into("<6f", out, box, *values)
         if tag == "Mesh":

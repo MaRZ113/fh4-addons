@@ -17,7 +17,7 @@ from zipfile import ZipFile
 WORKSPACE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(WORKSPACE), str(WORKSPACE / ".scratch/fh3-format"), str(WORKSPACE / "tools")]
 from audit_fh3 import Installation, collision_v27_probe, file_hash, mesh_material_contract
-from expanded_garage import fh4_archive
+from expanded_garage import fh4_archive, fm6_motion, fm7_assets
 from expanded_garage.fh4_db import snapshot
 from expanded_garage.fh4_model import BLOB, HEADER
 from expanded_garage.fh4_thumbnail import horizon_archives
@@ -281,6 +281,20 @@ def build(args):
             if name == 'physicsdefinition.bin':
                 raw = bytes(collision_v27_probe(raw))
             members[name] = raw
+    # FH3 steering rigs turn the wheel about local X; FH4 turns it about local Z (owner: the Wraith wheel turned
+    # about the wrong axis). The bone, every Modelbin Skel copy and the rim vertices move to the FH4 convention.
+    steering = fm6_motion.adapt_steering(members, CAR.lower())
+    # FH3 plate materials sample FH3's own character atlas; FH4 draws its plate text on top of it, so both
+    # glyph sets showed (owner, Wraith). The native FH4 plate instances keep the FH3 plate shape.
+    plates = []
+    natives = {'eu': 'POR_959_87', 'us': 'HON_CivicTypeR_97'}
+    for name in list(members):
+        style = re.search(r'/plate(us|eu)_a\.modelbin$', name)
+        if style:
+            with ZipFile(fh4 / f'media/cars/{natives[style[1]]}.zip') as donor:
+                template, = [donor.read(n) for n in donor.namelist() if n.lower().endswith(f'/plate{style[1]}_a.modelbin')]
+            members[name] = fm7_assets.native_plate(members[name], template)
+            plates.append(name)
     reader = Reader(members[CAR.lower() + '.carbin'])
     scene = reader.scene()
     if scene['ordinal'] != ORDINAL:
@@ -337,7 +351,8 @@ def build(args):
            if p.is_file() and p.relative_to(files).as_posix() not in preimages):
         raise ValueError(f'A new {CAR} file path is already occupied in FH4')
     receipt = {'state': 'offline candidate', 'source_archive': file_hash(car_zip), 'car_id': ORDINAL,
-               'archive_members': len(members), 'converted_records': dict(converted), 'record_counts': {t: len(r) for t, r in rows.items()},
+               'archive_members': len(members), 'converted_records': dict(converted),
+               'steering_basis': steering, 'native_plate_materials': plates, 'record_counts': {t: len(r) for t, r in rows.items()},
                'serialized_swatch_paths_resolved': texture_paths,
                'native_fields': fields, 'id_remap': remap, 'files': [
                    {'path': p.relative_to(files).as_posix(), 'sha256': file_hash(p), 'preimage': preimages.get(p.relative_to(files).as_posix())}

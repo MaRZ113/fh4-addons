@@ -238,3 +238,26 @@ class SourceAtlasTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"EXPANDED_GARAGE_SOURCE_ATLAS": "off"}):
             self.assertEqual(surface_binding("matte_colors", "exterior", "bumperFa").member,
                              "exterior_misc/carpaint.materialbin")
+
+
+class SteeringAndGlassDensityTests(unittest.TestCase):
+    def test_column_basis_puts_the_column_on_z_and_lateral_on_car_x(self):
+        import numpy as np
+        from . import fm6_motion
+        celica = np.array(((0, -0.296, 0.955, 0), (-1, 0, 0, 0), (0, -0.955, -0.296, 0), (0.37, 0.6, 0.29, 1)))
+        basis = fm6_motion.column_basis(celica)
+        rotated = basis @ celica
+        self.assertTrue(np.allclose(rotated[2, :3], celica[0, :3]))
+        self.assertGreater(rotated[0, 0], 0.99)
+        self.assertAlmostEqual(np.linalg.det(basis), 1.0)
+
+    def test_dense_glass_uv1_is_rescaled_to_the_planar_density(self):
+        import numpy as np
+        from . import fh4_model
+        p = np.array(((0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)), dtype=float)
+        tri = np.array(((0, 1, 2), (1, 3, 2)))
+        dense = p[:, :2] * 18.0
+        detail = fh4_model.glass_channels(p, dense, tri)[0]
+        self.assertAlmostEqual(fh4_model.uv_density(p, detail, tri), fh4_model.GLASS_DETAIL_DENSITY, places=5)
+        fine = p[:, :2] * 2.0
+        self.assertTrue(np.array_equal(fh4_model.glass_channels(p, fine, tri)[0], fine))
