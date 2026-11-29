@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGET_BUILD = "FH4 Steam 1.478.564.0"
 AO_VOLUME = "aovolumetexture.bin"
 PROXY_LOD = "scene/proxylod.modelbin"
+INTERIOR_PANE = r"glass(?:f|r|[lr][fmr])"   # windshield, rear screen, side panes
 PART_TYPES = {"exterior": 2, "cockpit": 2, "brake": 4, "wheel": 43}
 # Carbin model record v11 block (18 bytes after the v10 byte): the roster mode per model class over
 # 785 native carbins (exterior part type 2 draw 5: 48%, upgrade exterior parts 74%; interior 65%;
@@ -1146,7 +1147,9 @@ def make_models(root, ir, identity, library):
                 draws = [replace(d,positions=np.asarray((d.positions-translation) @ axes.T,dtype=np.float32),
                                  normals=np.asarray(d.normals @ axes.T,dtype=np.float32)) for d in draws]
             for draw in draws:
-                mat = surface_binding(draw.source_material,kind,key)
+                # Sheltered `_cabin` splits of exterior parts carry the cockpit binding of the same section.
+                sheltered = kind == "exterior" and draw.name.endswith("_cabin")
+                mat = surface_binding(draw.source_material,"cockpit" if sheltered else kind,key)
                 if mat.member != draw.target_material:
                     raise ValueError("Inconsistent material semantics during scene emission")
                 materials[(kind,key,draw.source_material)] = {"role":kind,"component":key,"source":draw.source_material,
@@ -1170,6 +1173,13 @@ def make_models(root, ir, identity, library):
                 return
             local = re.sub(r"[^a-z0-9_]+", "_", key.lower()).strip("_")
             path = f"scene/{kind}/{local}.modelbin"
+            # FH4 CarModelInstance::Bind recognises interior panes by path (`interiorwindows\glasslfint`, ...;
+            # native: scene/interior/interiorwindows/glass<pane>int_a). Our scene/cockpit/glass<pane> panes were
+            # never flagged as windshield or side windows, the candidate cause of missing rain drops on glass.
+            # EXPANDED_GARAGE_INTERIOR_GLASS_PATH=cockpit: the old path.
+            if (kind == "cockpit" and re.fullmatch(INTERIOR_PANE, local)
+                    and os.environ.get("EXPANDED_GARAGE_INTERIOR_GLASS_PATH") != "cockpit"):
+                path = f"scene/interior/interiorwindows/{local}int.modelbin"
             if path in payloads:
                 raise ValueError(f"Duplicate output model name {path}")
             # The scene attachment is in the chassis rig. Rigid wheel and brake files have their own local frame.
