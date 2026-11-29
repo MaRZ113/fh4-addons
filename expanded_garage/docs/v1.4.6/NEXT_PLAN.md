@@ -1318,3 +1318,36 @@ Draw'ы `_cabin` (`sheltered_cabin_surfaces`) несут салонную при
   world transform into the record (xf = boneSteeringWheelSpindle), so the steering wheel sat at roof height
   (y 1.11-1.37) — as a target and, since vertex-ao-02, as an occluder above the cowl. Fixed (bone skipped when the
   record already carries it).
+
+### Фаза 17: повершинный AO в конвертере, ливрея M3 GTR, цифровые приборки (2026-11-29)
+
+- **AO в конвертере** (`fh4_vertex_ao.py`, вызывается из `make_models` после `part_ao`): то же, что проба
+  vertex-ao-05 (кузов, оптика, салон; колёса и тормоза — прежние карты). Работает на отрисовках до кодирования
+  (в координатах машины): TEXCOORD2 = (AO, 0.5), путь AO моделей → `textures/ao/vertex_ramp_ao.swatchbin`
+  (валидатор архива принимает только `*_ao.swatchbin`). Кэш `vertex-ao`. Сборка Integra совпала с пробой v5
+  (кузов 176, пороги 110/118, багажник 153, боковина 17.1). Прозрачные не-стёкла (наклейки, ливрейные оболочки)
+  не заслоняют. Откат: `EXPANDED_GARAGE_VERTEX_AO=off`.
+- **Ливрея M3 GTR.** Вся заводская ливрея FM4 (звёзды, синие крыша/капот, красный нос, полосы, спонсоры) лежит
+  в RGB атласа кузова (`nodamage_lod0.xds`) по UV0 кузова; альфа там 0 (альфа — только у декалей `liveryBadge`).
+  FM4 тонирует краску этим RGB; конвертер брал только альфу (маску полос FH1 GTX1 на материале полосы Ford GT),
+  поэтому остались лишь наклейки `liveryBadge` (sticker). Нативные гоночные машины (PEU_207Super2000_07,
+  KOE_CCGT_08) рисуют ливрею отдельными оболочками `<part>Livery_a` с `exterior_misc/carpaint_livery` и
+  полноцветной `Textures/Livery/Swatches/<car>_Livery_00N_DIFF` (единственная запись MTPR `0xbcab0b74`);
+  Carbin-записи как у обычных деталей, в Data_Car `HasLivery = HasRaceLivery = 1` (у нашего M3 GTR уже 1/1 из FM4).
+  Теперь (`fh4.race_livery`, только при HasRaceLivery): копии треугольников кузова над ливрейными текселями
+  (отличие от заводского белого > 20..60 уровней или альфа декали), 1 мм наружу, `race_livery` →
+  `carpaint_livery` с RGBA-атласом (альфа = покрытие) в `0xbcab0b74` и серой маской в `0xddb62493`;
+  `liveryBadge` тоже в ливрею. Ожидание: на заводском цвете ливрея видна, при перекраске игра её снимает
+  (проверить). Откат: `EXPANDED_GARAGE_RACE_LIVERY=off`.
+- **Цифровые приборки (Prius, Leaf, M3 GTR) статичны:** конвертер рисует кадр сцены Anark FM4 в покое
+  (`fh4_digital_dash`) и кладёт его текстурой циферблата. Нативные 502 машины живут иначе: `UI/<car>.xaml`
+  (холст 1280×720, как у FM4) рендерится игрой в цель, которую показывает `specificuse/digitalgauge.materialbin`
+  на меше дисплея. Привязки: `FastTextBlock Text="{Binding Speed|Gear|Odometer|Fuel|TachText|Time…}"`, полосы —
+  `StoryboardController SeekPct="{Binding Tach|Fuel}"` на раскадровке; картинки — `Image Source="game:/media/cars/
+  <car>/UI/Textures/<x>.png"` (в архиве `UI/Textures/<x>.swatchbin`). `Data_Car.GaugeID` = −1 у всех (не нужен).
+  План: из сцены FM4 (рендер dsfforza в любом состоянии: `apply_state(speed, rpm, gear)`) — фон покоя Image,
+  подсветка тахометра N ступенями (Image с прозрачностью по раскадровке от Tach), скорость и передача —
+  FastTextBlock на месте текстовых узлов сцены; материал дисплея → digitalgauge.
+- Установлено наложение `fleet-ao-01`: 8 машин из сборки `fleet-ao-01` (SX4, RUF, Integra, Apollo, Saleen, Prius,
+  Leaf, GTX1; реестр rain-check3, ID 12000–12007, 12040 совпадают) и M3 GTR из `m3gtr-livery-01` (10 моделей с
+  ливрейными оболочками). Пилоты FM3 Cayman, FM2 M20b, FH1 Apollo собираются своими конвейерами — не пересобраны.

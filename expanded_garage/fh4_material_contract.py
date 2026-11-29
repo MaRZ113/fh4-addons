@@ -117,7 +117,7 @@ def atlas_source(label, component_kind="", component=""):
         return "wheel"
     if not exterior_like(component_kind, component):
         return None
-    if name in ATLAS_PLASTIC_GLOSS or name in ("emblem", "badge", "liverybadge", "stripe_badge"):
+    if name in ATLAS_PLASTIC_GLOSS or name in ("emblem", "badge", "liverybadge", "stripe_badge", "race_livery"):
         return "body"
     if name.startswith(("grille1", "grille2")):
         return name[:7]
@@ -153,6 +153,9 @@ def surface_binding(label, component_kind="", component=""):
     source = atlas_source(label, component_kind, component)
     if source == "body" and name == "stripe_badge":
         return bind(STRIPE_PAINT, MaterialUse.FIDELITY, True, fidelity="source_factory_stripe_mask")
+    if source == "body" and name == "race_livery":
+        # FM4 race livery (fh4.race_livery): native race-car livery shell on the full-colour atlas.
+        return bind(STRIPE_PAINT, MaterialUse.FIDELITY, True, fidelity="source_race_livery")
     if source == "body" and name in ("emblem", "badge", "liverybadge"):
         # Integra "Type R" side and rear stickers are `badge` draws: the atlas alpha is the lettering (owner,
         # visual-51: white surround with the opaque badge shader).

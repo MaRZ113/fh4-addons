@@ -1127,6 +1127,18 @@ def make_models(root, ir, identity, library):
     ao_paths, ao_payloads = part_ao(identity["media_name"], grouped, nonstock, exterior_sides, corners)
     ao_paths.update(smooth_paths)
     ao_payloads.update(smooth_payloads)
+    # Per-vertex AO through a ramp (fh4_vertex_ao) on body, lamps and cabin; replaces their maps.
+    # EXPANDED_GARAGE_VERTEX_AO=off keeps the maps above.
+    from . import fh4_vertex_ao
+    vertex_paths, vertex_payloads = fh4_vertex_ao.apply(identity["media_name"], grouped, nonstock, corners,
+                                                        FH1_GAUGE_POSES)
+    if vertex_paths:
+        replaced = {path for key, path in ao_paths.items() if key in vertex_paths}
+        ao_paths.update(vertex_paths)
+        still = set(ao_paths.values())
+        for path in replaced - still:
+            ao_payloads.pop(AO_FOLDER + path.rsplit("\\", 1)[-1], None)
+        ao_payloads.update(vertex_payloads)
     aliases = identity["media_name"].lower()
     from . import fh4_running_ao
     running_mode = os.environ.get("EXPANDED_GARAGE_RUNNING_AO")
@@ -1527,6 +1539,29 @@ def plate_omitted(rows):
 
 STRIPE_OFFSET_M = 0.001
 STRIPE_MIN_SHARE = 0.02    # FM4 road bodies: 0-1 % of body triangles over atlas alpha (SX4 0, BMW 0, Apollo 1)
+RACE_LIVERY = "race_livery"
+
+
+def race_livery(ir):
+    """FM4 race cars (Data_Car.HasRaceLivery, BMW_6_M3GTR_01) paint their factory livery into the body atlas RGB
+    (paint = colour x atlas): the stars, roof and nose colours and sponsor art, with alpha 0 there. Native race
+    cars (PEU_207Super2000_07, KOE_CCGT_08) draw it as separate shells over the paint with
+    exterior_misc/carpaint_livery and a full-colour <car>_Livery_00N_DIFF; HasLivery/HasRaceLivery = 1 shows it
+    on the factory colour only. EXPANDED_GARAGE_RACE_LIVERY=off: the stripe-mask path as before (only the
+    alpha-cut stickers showed, owner)."""
+    if os.environ.get("EXPANDED_GARAGE_RACE_LIVERY") == "off":
+        return False
+    tables = ir.get("sections", {}).get("physics", {}).get("data", {}).get("tables", {})
+    return any(int(r.get("record", {}).get("HasRaceLivery") or 0) for r in tables.get("Data_Car", ()))
+
+
+def livery_alpha(pixels, paint=(255, 255, 255)):
+    """Livery coverage of an FM4 race atlas: texels that tint the paint (away from the factory colour, soft over
+    20..60 levels), plus the atlas alpha of the decal shells (liveryBadge)."""
+    rgb = pixels[..., :3].astype(np.float32)
+    away = np.abs(rgb - np.asarray(paint, np.float32)).max(axis=-1)
+    tint = np.clip((away - 20.0) / 40.0, 0, 1) * 255
+    return np.maximum(tint, pixels[..., 3]).astype(np.uint8)
 
 
 SHELTER_CELL_M = 0.04
@@ -1613,10 +1648,14 @@ def sheltered_cabin_surfaces(grouped):
 
 
 def atlas_stripe_overlays(root, ir, draws, cache={}):
-    """Copies of the body triangles lying on opaque texels of the car atlas, 1 mm out, as `stripe_badge`."""
+    """Copies of the body triangles lying on opaque texels of the car atlas, 1 mm out, as `stripe_badge`
+    (race cars: on livery texels, as `race_livery`; their liveryBadge decal shells join the livery)."""
     from .fh4_material_contract import surface_binding as bind_surface
+    race = race_livery(ir)
+    label = RACE_LIVERY if race else "stripe_badge"
+
     def atlas_alpha(suffix):
-        key = id(ir), suffix
+        key = id(ir), suffix, race
         if key not in cache:
             from .fh4_presentation import xds_codec
             data = raw_member(root, ir, suffix)
@@ -1625,10 +1664,16 @@ def atlas_stripe_overlays(root, ir, draws, cache={}):
                 cache[key] = None
             else:
                 width, height, rgba = codec[0](data)
-                cache[key] = np.frombuffer(bytes(rgba), np.uint8).reshape(height, width, 4)[..., 3]
+                pixels = np.frombuffer(bytes(rgba), np.uint8).reshape(height, width, 4)
+                cache[key] = livery_alpha(pixels) if race else pixels[..., 3]
         return cache[key]
 
     out = []
+    if race:
+        binding = bind_surface(RACE_LIVERY, "exterior", "body")
+        draws[:] = [replace(d, source_material=RACE_LIVERY, target_material=binding.member,
+                            transparent=binding.transparent)
+                    if d.source_material.casefold() == "liverybadge" else d for d in draws]
     for d in draws:
         if d.source_material.casefold() not in ("body", "body_2"):
             continue
@@ -1646,13 +1691,13 @@ def atlas_stripe_overlays(root, ir, draws, cache={}):
         a = alpha[np.clip((samples[..., 1] * height).astype(int), 0, height - 1),
                   np.clip((samples[..., 0] * width).astype(int), 0, width - 1)]
         hit = (a > 16).any(axis=1)
-        if hit.mean() < STRIPE_MIN_SHARE:
+        if not hit.any() or (not race and hit.mean() < STRIPE_MIN_SHARE):
             continue
         tri = d.indices[hit]
         used, remap = np.unique(tri, return_inverse=True)
         normals = d.normals[used] / np.maximum(np.linalg.norm(d.normals[used], axis=1, keepdims=True), 1e-9)
-        binding = bind_surface("stripe_badge", "exterior", "body")
-        out.append(replace(d, name=d.name + "_stripe", source_material="stripe_badge",
+        binding = bind_surface(label, "exterior", "body")
+        out.append(replace(d, name=d.name + "_stripe", source_material=label,
                            target_material=binding.member, transparent=binding.transparent,
                            positions=np.asarray(d.positions[used] + normals * STRIPE_OFFSET_M, dtype=np.float32),
                            normals=d.normals[used], uv0=d.uv0[used], uv1=d.uv1[used],
@@ -1945,7 +1990,7 @@ def validate_zip(blob, name, car_id, *, trial=None):
                          locator_xml="locators.xml" in used, gsf=f"animations/{aliases}.gsf" in used,
                          gr2=gr2 in used)
         if used != set(names) - {f"{aliases}.carbin"}:
-            raise ValueError("Unreferenced model resources")
+            raise ValueError(f"Unreferenced model resources {sorted(set(names) - {f'{aliases}.carbin'} - used)[:8]}")
     return directory
 
 

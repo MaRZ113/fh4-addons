@@ -22,6 +22,10 @@ FAR = "_lod15"
 FOLDER = "textures/exterior/swatches/"
 DIFFUSE = 0x810e7224   # CH1 diffuse (badge, plastic_ch1_custom_diffusemap, sticker, int_ch1diff...)
 OPACITY = 0x698ca64f   # CH1 opacity mask (sticker, metal_ch1_custom)
+# exterior_misc/carpaint_livery: the livery diffuse (native race cars bind <car>_Livery_00N_DIFF here) and the
+# mask the Ford GT stripe binds (default defaultshader_glos).
+LIVERY_DIFFUSE = 0xBCAB0B74
+LIVERY_MASK = 0xDDB62493
 LENS_TINT = 0x1925d9bf  # gls_colored tint colour (library red 0.305, 0.003, 0.001)
 LENS_TINT_PEAK = 0.305
 STICKER_GLOSS = 0.9
@@ -212,6 +216,13 @@ class Textures:
             return None
         from .fh4_presentation import swatch_bc7
         image = pixels.copy()
+        if role in ("livery", "livery_mask"):
+            from .fh4 import livery_alpha
+            alpha = livery_alpha(pixels)
+            if role == "livery_mask":
+                image[..., :3] = alpha[..., None]
+            else:
+                image[..., 3] = alpha
         if role == "opac":
             image[..., :3] = pixels[..., 3:4]
         elif role == "outline":
@@ -224,7 +235,8 @@ class Textures:
         elif scale != 1.0:
             linear = (pixels[..., :3].astype(np.float32) / 255) ** 2.2 * scale
             image[..., :3] = np.round(255 * np.clip(linear, 0, 1) ** (1 / 2.2)).astype(np.uint8)
-        image[..., 3] = 255   # swatch() premultiplies; colour and mask go in separate textures
+        if role != "livery":
+            image[..., 3] = 255   # swatch() premultiplies; colour and mask go in separate textures
         stem = suffix.strip("/").replace("/", "_").rsplit(".", 1)[0]
         if scale != 1.0:
             stem += f"_x{int(round(scale * 100)):03d}"
@@ -400,6 +412,11 @@ def parameters(root, ir, alias, library, grouped):
             suffix = GRILLE_SOURCES[source]
         scale = wheel_scales.get(name, 1.0) if source == "wheel" else 1.0
         key = (far_name(label) if far else label, member)
+        if library_member == STRIPE_PAINT and name == "race_livery":
+            diffuse, mask = textures.swatch(suffix, "livery"), textures.swatch(suffix, "livery_mask")
+            if diffuse and mask:
+                out[key] = _block(library, STRIPE_PAINT, {}, {LIVERY_DIFFUSE: diffuse, LIVERY_MASK: mask})
+            continue
         if library_member == STRIPE_PAINT:
             opacity = textures.swatch(suffix, "opac")
             if opacity:
