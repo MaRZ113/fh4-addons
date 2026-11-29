@@ -53,10 +53,25 @@ MODEL_FLAGS = {
 CABIN_CATEGORIES = {"Seats", "Dash", "Gauges", "Pillar", "InteriorLOD", "InteriorWindows"}
 
 
+def outside_body(part, draw):
+    """Body surface seen from outside: drawn in the exterior view (draw bit 1) and not a cabin part."""
+    return bool(draw & 1) and model_category(part) not in CABIN_CATEGORIES
+
+
 def record_weather(part, draw):
     if os.environ.get("EXPANDED_GARAGE_RECORD_WEATHER", "").lower() == "off":
         return 0
-    return int(bool(draw & 1) and model_category(part) not in CABIN_CATEGORIES)
+    return int(outside_body(part, draw))
+
+
+def model_flags(part, draw):
+    """MODEL_FLAGS by class. FM4 cockpit copies of body parts (hood LOD0, mirrors) are the exterior surface up close:
+    with the cockpit block (v11 ints 0) the hoods of every FM4 car took no dirt or snow while the rest of the
+    body did (owner, rain-test-04), so they take the exterior block. EXPANDED_GARAGE_COCKPIT_BODY_FLAGS=off."""
+    if (part.kind == "cockpit" and outside_body(part, draw)
+            and os.environ.get("EXPANDED_GARAGE_COCKPIT_BODY_FLAGS") != "off"):
+        return MODEL_FLAGS["exterior"]
+    return MODEL_FLAGS[part.kind]
 
 
 KNOWN_LIMITS = {
@@ -336,7 +351,7 @@ def carbin(identity, bones, skel, models, bounds, upgrade_groups=None, model_box
                 + fh4_model.string(bone) + struct.pack("<hBI", part.bone, 0, draw)
                 + bytes(4) + material_list(materials) + bytes(1)
                 + struct.pack("<f", breakable_glass(materials)) + ao_list(part.ao)
-                + struct.pack("<B", interior_windshield(part)) + MODEL_FLAGS[part.kind]
+                + struct.pack("<B", interior_windshield(part)) + model_flags(part, draw)
                 + fh4_model.string(model_category(part)) + guid(path) + bytes(20)
                 + struct.pack("<i", record_weather(part, draw)) + bytes(4))
 
