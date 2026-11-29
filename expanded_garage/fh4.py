@@ -272,6 +272,16 @@ def model_category(part):
     return "Dash" if part.kind == "cockpit" else "Platform"
 
 
+def interior_windshield(part):
+    """Carbin record bool `IsInteriorWindshield` (record v10+, the byte before the model flags; FH4 reads it in the
+    record deserializer at 0x143543830). Native interior windshields glassFInt carry 1 (447 of 447 over all cars),
+    every other model 0. FH4 runs the windshield rain/snow drop and wiper simulation only on that pane.
+    EXPANDED_GARAGE_INTERIOR_WINDSHIELD=off: 0 everywhere, as before."""
+    if os.environ.get("EXPANDED_GARAGE_INTERIOR_WINDSHIELD") == "off" or part.kind != "cockpit":
+        return 0
+    return int(Path(part.member).stem.casefold() in ("glassf", "glassfint"))
+
+
 def material_list(materials):
     """Carbin model record list of MatI names with their colour-slot flags.
 
@@ -311,7 +321,8 @@ def carbin(identity, bones, skel, models, bounds, upgrade_groups=None, model_box
                 + struct.pack("<16fH", *fh4_model.transform(part.translation,part.rotation).flat, part.lod)
                 + fh4_model.string(bone) + struct.pack("<hBI", part.bone, 0, draw)
                 + bytes(4) + material_list(materials) + bytes(1)
-                + struct.pack("<f", breakable_glass(materials)) + ao_list(part.ao) + bytes(1) + MODEL_FLAGS[part.kind]
+                + struct.pack("<f", breakable_glass(materials)) + ao_list(part.ao)
+                + struct.pack("<B", interior_windshield(part)) + MODEL_FLAGS[part.kind]
                 + fh4_model.string(model_category(part)) + guid(path) + bytes(20 + 4 + 4))
 
     for part_type, parts in sorted(groups.items()):
