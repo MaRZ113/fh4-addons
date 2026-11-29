@@ -1199,3 +1199,17 @@ Draw'ы `_cabin` (`sheltered_cabin_surfaces`) несут салонную при
   (то же имя MatI, glass l↔r), иначе 0.035 / 1×1 / собственный базовый цвет. Из 15 импортированных FM6/FM7 затронут
   только Lincoln (6 слоёв). Наложение `lincoln-lite`. Откат: `EXPANDED_GARAGE_LITE_DEFAULTS=source`.
 - Установлены `cayman-10` → `fm6-plain-paint` → `lincoln-lite` (снимать в обратном порядке).
+
+### Дождь на кузове: разбор вживую (2026-11-29)
+
+- В `carpaint_standard` узор погоды — текстура по TEXCOORD1 (мировая UV1), капли включает `CB5[11][1].x`, снег —
+  `CB5[11][1].y`; COLOR0 R/G задают густоту налёта. У наших машин снег работает (UV1 и COLOR0 годные), капель нет —
+  выключен именно флаг капель на отрисовку. TEXCOORD2 — AO, TEXCOORD3 — сквозная развёртка машины (винилы,
+  `impactMask`).
+- MRZ_IntegraJ_00 (нативная ACU с геометрией FM4): налёт только на `body_a` — у капота UV1 нулевая, COLOR0 = 255.
+- В памяти у записи модели поле `+0x254` (перед флагами боковых стёкол) = 1 у нативных наружных моделей и 0 у всех
+  наших; Carbin-байты и Data_Car этого не объясняют. Живая запись 1 (`research/fh4_flag_poke.py`, с откатом) капель на
+  Prius не дала — откатано.
+- У нативных машин есть машинные файлы, которых у нас нет: `Textures/Damage/impactMask.swatchbin` (грузится по имени),
+  `Textures/ground_AO.swatchbin`, `Textures/ProxyLOD.swatchbin`, анимации дворников. Проба `rain-test-01`: EG Prius с
+  этими тремя текстурами от ACU (`.scratch/fm7-to-fh4/donor_textures_patch.py`). Ждёт проверки под дождём.
