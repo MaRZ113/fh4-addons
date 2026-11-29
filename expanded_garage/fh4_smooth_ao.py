@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import replace
 from itertools import product
+import os
 import re
 
 import numpy as np
@@ -116,6 +117,33 @@ def bake(field, draws, side):
     return np.rint(image).clip(0,255).astype(np.uint8)
 
 
+def fill_background(image, covered):
+    """Push-pull fill of every texel outside the charts from the nearest chart values, chart texels unchanged.
+    With 12 texels of padding and a white background, the lower mips mixed white into small charts: light
+    polygonal patches along chart borders in the showroom (owner, Cayman front fender, phase 16). The corner
+    square stays white: parts left without a bake (uv2=None) sample texel (0, 0) and must read as unoccluded.
+    EXPANDED_GARAGE_SMOOTH_AO_FILL=off: the padded white background."""
+    if os.environ.get("EXPANDED_GARAGE_SMOOTH_AO_FILL") == "off" or not covered.any():
+        return image
+    levels = [(image.astype(float) * covered, covered.astype(float))]
+    while levels[-1][0].shape[0] > 1:
+        value, weight = levels[-1]
+        h, w = value.shape
+        value = value[:h // 2 * 2, :w // 2 * 2].reshape(h // 2, 2, w // 2, 2).sum((1, 3))
+        weight = weight[:h // 2 * 2, :w // 2 * 2].reshape(h // 2, 2, w // 2, 2).sum((1, 3))
+        levels.append((value, weight))
+    value, weight = levels[-1]
+    filled = value / np.maximum(weight, 1e-12)
+    for value, weight in reversed(levels[:-1]):
+        up = np.repeat(np.repeat(filled, 2, 0), 2, 1)
+        up = np.pad(up, ((0, value.shape[0] - up.shape[0]), (0, value.shape[1] - up.shape[1])), mode="edge")
+        filled = np.where(weight > 0, value / np.maximum(weight, 1e-12), up)
+    out = np.where(covered, image, np.rint(filled).clip(0, 255)).astype(np.uint8)
+    corner = max(1, image.shape[0] // 20)
+    out[:corner, :corner] = 255
+    return out
+
+
 def attenuate(image, strength):
     """Reduce AO contrast without introducing a new transition on the surface."""
     return np.rint(255-strength*(255-image.astype(float))).astype(np.uint8)
@@ -165,6 +193,7 @@ def parts(alias, grouped, nonstock):
                                        lambda: bake(shared_field(),draws,size))
         if not np.ptp(image):
             continue
+        image = fill_background(image, fh4_part_ao.rasterise(draws, size)[0])
         if neutral_shell:
             image = attenuate(image,NEUTRAL_SHELL_STRENGTH)
         # Replace by input order; reserve the padded outer area for parts outside the paint bake.

@@ -1490,6 +1490,22 @@ SHELTER_CELL_M = 0.04
 SHELTER_GAP_M = (0.05, 0.6)
 
 
+def grow_surface(positions, indices, seed, allowed):
+    """Extend `seed` triangles over vertex-sharing neighbours that are `allowed`. The 5 cm gap rule left the
+    rear edge of the Cayman parcel shelf, closer under the glass, on the exterior material: dark teeth beside
+    the cabin-shaded shelf in the showroom (owner, phase 16). EXPANDED_GARAGE_SHELTERED_GROW=off: no growth."""
+    key = np.unique(np.round(positions * 1e4).astype(np.int64), axis=0, return_inverse=True)[1].ravel()
+    corners = key[indices]
+    covered = seed.copy()
+    while True:
+        marked = np.zeros(key.max() + 1, bool)
+        marked[corners[covered].ravel()] = True
+        grow = allowed & ~covered & marked[corners].any(axis=1)
+        if not grow.any():
+            return covered
+        covered |= grow
+
+
 def sheltered_cabin_surfaces(grouped):
     """Move upward-facing exterior triangles that lie under the car's own glass or roof, inside the cabin
     footprint, into separate draws bound to the cabin material of the same FM technique (LOD0/1)."""
@@ -1537,8 +1553,10 @@ def sheltered_cabin_surfaces(grouped):
             inside = np.all((cell >= 0) & (cell < np.array(shape)), axis=1)
             cell = np.clip(cell, 0, np.array(shape) - 1)
             gap = np.where(inside, top[cell[:, 0], cell[:, 1]] - centre[:, 1], -np.inf)
-            covered = ((normal[:, 1] > 0.3) & (gap > SHELTER_GAP_M[0]) & (gap < SHELTER_GAP_M[1])
-                       & (np.abs(centre[:, 0]) < 0.75 * half_width))
+            near = (normal[:, 1] > 0.3) & (np.abs(centre[:, 0]) < 0.75 * half_width) & (gap < SHELTER_GAP_M[1])
+            covered = near & (gap > SHELTER_GAP_M[0])
+            if covered.any() and os.environ.get("EXPANDED_GARAGE_SHELTERED_GROW") != "off":
+                covered = grow_surface(d.positions, d.indices, covered, near & (gap > 0))
             binding = surface_binding(d.source_material, "cockpit", section)
             if covered.sum() < 8 or binding.member.startswith("exterior_") or binding.transparent:
                 out.append(d)
