@@ -316,7 +316,10 @@ def pack_streams(draw):
     # there (0.031, 0.028) or a small window, never the 0..1 pane. As panes the M3 GTR trunk inserts lit dark on
     # the left and bright on the right, and mirrored the left lamp lit unevenly (owner). They take the AO ramp.
     lens = ((draw.target_material.casefold().startswith(("exterior_lights/", "exterior_litglass/"))
-             or draw.source_material.casefold().startswith(("detail_glass", "lights_glass")))
+             or draw.source_material.casefold().startswith(("detail_glass", "lights_glass"))
+             # FM4 "glass" is always a lamp cover (glassLHL/LTL, headlight, taillight, bumper fog, trunk inserts:
+             # the M3 GTR insert cover still lit one side); windows are "window".
+             or draw.source_material.casefold() == "glass")
             and os.environ.get("EXPANDED_GARAGE_LENS_AO") != "off")
     decal = ((draw.transparent and not see_through) or lens) and os.environ.get("EXPANDED_GARAGE_DECAL_AO") != "off"
     glass = (draw.transparent and not decal) or (glass_family(draw.target_material) and not lens)
