@@ -1351,3 +1351,14 @@ Draw'ы `_cabin` (`sheltered_cabin_surfaces`) несут салонную при
 - Установлено наложение `fleet-ao-01`: 8 машин из сборки `fleet-ao-01` (SX4, RUF, Integra, Apollo, Saleen, Prius,
   Leaf, GTX1; реестр rain-check3, ID 12000–12007, 12040 совпадают) и M3 GTR из `m3gtr-livery-01` (10 моделей с
   ливрейными оболочками). Пилоты FM3 Cayman, FM2 M20b, FH1 Apollo собираются своими конвейерами — не пересобраны.
+
+### live-dash-01 (живые цифровые приборки)
+
+- `fh4_live_dash.py`: из FM4-сцены приборки собирается нативная FH4-страница `UI/<alias>.xaml` (1280×720):
+  статичная база без живых элементов, `FastTextBlock` с привязками (Speed, Gear, Odometer, TripMeter, Time,
+  ExternalTemp, CurPlace/MaxPlaces, LapMin/LapMax) на DG-шрифтах FH4 с подгонкой размера по высоте цифры,
+  шкалы тахометра/топлива — инкрементальные кропы-слои по `StoryboardController SeekPct={Binding Tach|Fuel}`.
+- Экран переводится на `specificuse/digitalgauge` (`digital_gauge_live`), TEXCOORD2 = UV0 рамки (проверено:
+  0.097..0.933 × 0.361..0.621 на Prius); vertex AO и part AO этот канал не трогают.
+- Установлено оверлеем live-dash-01: Prius (21 UI-файл), Leaf (2), M3 GTR (22, вместе с гоночной ливреей).
+- В игре не проверено. Отключение: `EXPANDED_GARAGE_LIVE_DASH=off`.

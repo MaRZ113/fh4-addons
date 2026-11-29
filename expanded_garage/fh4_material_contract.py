@@ -268,6 +268,10 @@ def surface_binding(label, component_kind="", component=""):
     if name == "gauge_emissive":
         # Dial faces: native int_gauges with the car's own dial texture (fh4.gauge_texture_parameters).
         return bind("interior_misc/int_gauges",MaterialUse.EFFECT,fidelity="source_dial_texture")
+    if name == "digital_gauge_live":
+        # Native digital displays (502 cars): specificuse/digitalgauge shows the car's UI/<car>.xaml page through
+        # TEXCOORD2; fh4_live_dash builds the page from the FM4 dash scene.
+        return bind("specificuse/digitalgauge", MaterialUse.EFFECT, fidelity="source_dash_scene_live_page")
     if name == "digital_gauge_unlit":
         return bind("interior_plastic/plastic",fidelity="digital_dash_without_scene")
     if name == "digital_gauge":

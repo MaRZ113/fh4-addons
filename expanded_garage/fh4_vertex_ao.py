@@ -64,8 +64,13 @@ def pane(draw):
     return glass_family(draw.target_material) or ("glass" in m and m not in KEEP_MATERIALS) or "window" in m
 
 
+def keeps_uv2(draw):
+    """Draws whose TEXCOORD2 is not AO: panes (glass masks) and live digital displays (the UI page)."""
+    return pane(draw) or draw.target_material.casefold().startswith("specificuse/digitalgauge")
+
+
 def eligible(kind, draw):
-    if pane(draw):
+    if keeps_uv2(draw):
         return False
     if kind == "body":
         m = draw.source_material.casefold()
@@ -198,7 +203,7 @@ def apply(alias, grouped, nonstock, corners, needles=()):
         draws = grouped[kind][key]
         # Every draw of a retargeted model reads the ramp: skipped opaque draws are set to white; panes keep their
         # own coordinates (glass shaders read t3 .y).
-        grouped[kind][key] = [d if eligible(g, d) or pane(d) else replace(d, uv2=ramp_uv(np.full(len(d.positions), 255)))
+        grouped[kind][key] = [d if eligible(g, d) or keeps_uv2(d) else replace(d, uv2=ramp_uv(np.full(len(d.positions), 255)))
                               for d in draws]
         paths[(kind, key)] = folder + RAMP + ".swatchbin"
     ramp = np.tile(np.arange(256, dtype=np.uint8), (256, 1))

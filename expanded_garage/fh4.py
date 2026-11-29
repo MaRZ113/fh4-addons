@@ -276,6 +276,17 @@ def inward(draw):
 GAUGE_BACKING_DEPTH = 0.002
 GAUGE_FACES = ("gauge_emissive", "digital_gauge", "digital_gauge_unlit")
 UNLIT_DASH = "digital_gauge_unlit"   # digital display of a car without a dash scene (fh4_material_contract)
+LIVE_DASH = "digital_gauge_live"     # display showing the car's live UI page (fh4_live_dash)
+
+
+def redline_rpm(ir, default=8000.0):
+    """Stock camshaft RedlineRPM of the source (the live dash tach scale without a scene TACH_MAX)."""
+    tables = ir.get("sections", {}).get("physics", {}).get("data", {}).get("tables", {})
+    for row in tables.get("List_UpgradeEngineCamshaft", ()):
+        value = row.get("record", {}).get("RedlineRPM")
+        if value:
+            return float(value)
+    return default
 
 
 def gauge_backing(housing, kind, key):
@@ -1023,7 +1034,17 @@ def make_models(root, ir, identity, library):
             for key, draws in grouped[kind].items():
                 if kind == "exterior" or key.casefold().startswith("hood"):
                     draws.extend(atlas_stripe_overlays(root, ir, draws))
-    if ("digital_gauge", GAUGE_MATERIAL) not in car_parameters:
+    # Live digital dash (fh4_live_dash): the FM4 scene as the car's native UI page, shown through
+    # specificuse/digitalgauge, which reads the page via TEXCOORD2 (here the display's frame UV).
+    from . import fh4_live_dash
+    live_dash, live_summary = fh4_live_dash.build(root, ir, identity["media_name"], redline_rpm(ir))
+    if live_dash:
+        texture_payloads.update(live_dash)
+        for kind in ("cockpit", "exterior"):
+            for draws in grouped[kind].values():
+                draws[:] = [replace(d, source_material=LIVE_DASH, target_material=surface_binding(LIVE_DASH, kind, "").member)
+                            if d.source_material.casefold() == "digital_gauge" else d for d in draws]
+    elif ("digital_gauge", GAUGE_MATERIAL) not in car_parameters:
         # No dash scene to draw (or EXPANDED_GARAGE_DIGITAL_DASH=off): a dark, unlit display.
         for kind in ("cockpit", "exterior"):
             for draws in grouped[kind].values():
@@ -1139,6 +1160,11 @@ def make_models(root, ir, identity, library):
         for path in replaced - still:
             ao_payloads.pop(AO_FOLDER + path.rsplit("\\", 1)[-1], None)
         ao_payloads.update(vertex_payloads)
+    # The live display reads its page through TEXCOORD2: the frame UV, set after the AO unwraps above.
+    for kind in ("cockpit", "exterior"):
+        for draws in grouped[kind].values():
+            draws[:] = [replace(d, uv2=np.asarray(d.uv0, dtype=np.float32)) if d.source_material == LIVE_DASH else d
+                        for d in draws]
     aliases = identity["media_name"].lower()
     from . import fh4_running_ao
     running_mode = os.environ.get("EXPANDED_GARAGE_RUNNING_AO")
@@ -1936,6 +1962,15 @@ def validate_zip(blob, name, car_id, *, trial=None):
                 stem = name.rsplit("/", 1)[-1]
                 if ("\\textures\\ao\\" + stem).encode() not in carbin_bytes:
                     raise ValueError(f"Model AO map without a Carbin AO record: {name}")
+                used.add(name)
+            # Live dash page (fh4_live_dash): UI/<car>.xaml and the UI/Textures/ swatches it names.
+            if name == f"ui/{aliases}.xaml":
+                page = archive.read(names[name]).decode("utf-8")
+                for source in re.findall(r'Source="game:/media/cars/[^/]+/(UI/Textures/[^"]+)\.png"', page):
+                    member = (source + ".swatchbin").casefold()
+                    if member not in names:
+                        raise ValueError(f"Live dash page names a missing texture {member}")
+                    used.add(member)
                 used.add(name)
             if name.startswith((GAUGE_FOLDER, EXTERIOR_FOLDER, LAMP_FOLDER)) and name.endswith(".swatchbin"):
                 if len(archive.read(names[name])) <= 140:

@@ -1,0 +1,262 @@
+"""Live FM4 digital dashboards as native FH4 UI pages (UI/<car>.xaml).
+
+Native digital displays (502 cars) are not textures: the game renders the car's `UI/<MediaName>.xaml` page
+(a 1280x720 canvas) into a target that `specificuse/digitalgauge.materialbin` (no MTPR records) shows through
+the display mesh's TEXCOORD2 (0..1 = the whole canvas). Values come from bindings: FastTextBlock
+`Text="{Binding Speed|Gear|Odometer|TripMeter|Time|ExternalTemp|...}"` and storyboards driven by
+`<local:StoryboardController SeekPct="{Binding Tach|Fuel}" .../>` (1 s timelines, SeekPct 0..1); images are
+`Source="game:/media/cars/<car>/UI/Textures/<x>.png"` stored as `UI/Textures/<x>.swatchbin` (one TXCB chunk,
+88-byte TXCH, raw premultiplied RGBA, colour profile 2).
+
+FM4 dash scenes are 1280x720 too, and the dsfforza renderer draws them in any state. The page is built from
+renders of the car's own scene:
+- background: the scene at rest with the live readouts blank and the meters empty;
+- each meter bound to an FH4 value (METER_TACH and METER_SHIFT_LIGHTS -> Tach, METER_FUEL -> Fuel): STEPS
+  renders along its range; each step's changed pixels become one image, shown on its slice of the storyboard;
+- each live text element: a FastTextBlock in the nearest FH4 dash font, sized and placed from a render of '8'
+  (font digit heights and ascents decoded from media/ui/Fonts.zip), in the element's colour and alignment.
+EXPANDED_GARAGE_LIVE_DASH=off: the static frame on the dial material as before.
+"""
+
+import os
+import struct
+import tempfile
+from pathlib import Path
+
+import numpy as np
+
+STEPS = 20
+WIDTH, HEIGHT = 1280, 720
+DIGITAL_GAUGE = "specificuse/digitalgauge.materialbin"
+# FM4 contract key -> (FH4 binding, sample text used to measure the element)
+TEXTS = {
+    "TEXT_SPEED": ("Speed", "188"), "TEXT_GEAR": ("Gear", "8"), "TEXT_ODOMETER": ("Odometer", "88888"),
+    "TRIP": ("TripMeter", "88.8"), "TEXT_CLOCK": ("Time", "12:00"), "TEXT_EXT_TEMP": ("ExternalTemp", "88"),
+    "TEXT_TACH": ("TachText", "8888"), "TEXT_FUEL": ("FuelText", "88"), "TEXT_BOOST": ("BoostText", "8.8"),
+    "PLACE": ("CurPlace", "8"), "PLACE_OF": ("MaxPlaces", "8"), "TEXT_CURRENT_LAP": ("LapMin", "8"),
+    "TEXT_MAX_LAPS": ("LapMax", "8"), "TEXT_CURRENT_LAP_TIME": ("CurLapTime", "8:88.888"),
+    "TEXT_LAST_LAP_TIME": ("LastLapTime", "8:88.888"), "TEXT_BEST_LAP_TIME": ("BestLapTime", "8:88.888"),
+}
+METERS = {"METER_TACH": "Tach", "METER_SHIFT_LIGHTS": "Tach", "METER_FUEL": "Fuel"}
+# FH4 dash fonts (XAML name): ('8' digit top in em, ascent in em), from media/ui/Fonts.zip .vfont/.vfont0.
+FONTS = {"DG1_Arial": (0.7588, 0.9053), "DG2_LCD": (0.8374, 0.851), "Moire": (0.7671, 0.96),
+         "DG5_QuartzMS": (0.7153, 0.9277), "DG4_PF_Ronda_Seven": (0.9033, 0.95)}
+SEGMENT_HINTS = ("lcd", "digit", "seg", "quartz", "led", "dot", "7")
+CONFIG_FLAGS = {"TEXT_CLOCK": "HasClock", "TEXT_EXT_TEMP": "HasExternalTemp", "TEXT_ODOMETER": "HasTextOdometer",
+                "TEXT_TACH": "HasTextTach", "TEXT_FUEL": "HasTextFuel", "TEXT_BOOST": "HasTextBoost",
+                "METER_SHIFT_LIGHTS": "HasShiftLights", "PLACE": "HasLapPlaceInfo"}
+
+
+FM4_FONTS = {"dg1": "DG1_Arial", "dg2": "DG2_LCD", "dg3": "Moire", "moire": "Moire", "dg4": "DG4_PF_Ronda_Seven",
+             "dg5": "DG5_QuartzMS"}
+
+
+def _font(fm4_name):
+    """FM4 dash scenes use the same DG1..DG5 dash fonts as FH4 (`dg5_quartzms`, `dg2_lcd bold`)."""
+    name = (fm4_name or "").casefold()
+    for prefix, font in FM4_FONTS.items():
+        if name.startswith(prefix):
+            return font
+    return "DG5_QuartzMS" if any(k in name for k in SEGMENT_HINTS) else "DG1_Arial"
+
+
+class Scene:
+    def __init__(self, dash, scene_module, tach_max):
+        self.dash, self.ds, self.tach_max = dash, scene_module, tach_max
+        self.texts = {k: dash.bound(k) for k in TEXTS if dash.bound(k) is not None}
+        self.meters = {k: dash.bound(k) for k in METERS if dash.bound(k) is not None}
+
+    def state(self, rpm=0.0, fuel=0.0, texts=None):
+        d = self.dash
+        d.text_override.clear()
+        d.apply_state(0.0, rpm, "", fuel=fuel, tach_max_default=self.tach_max)
+        for key in self.texts:
+            d.text(key, (texts or {}).get(key, ""))
+
+    def render(self, keep=None, alpha=False):
+        image = self.ds.render(self.dash, width=WIDTH, keep=keep, alpha=alpha)
+        return np.asarray(image.convert("RGBA"), dtype=np.uint8).copy()
+
+
+def _bbox(mask):
+    ys, xs = np.nonzero(mask)
+    if not len(xs):
+        return None
+    return int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+
+
+def measure_text(scene, key):
+    """(left, top, right, bottom of '8', colour RGB, FM4 font, halign) of a text element."""
+    element = scene.texts[key]
+    scene.state(texts={key: "8"})
+    layer = scene.render(keep=lambda i: i == element, alpha=True)
+    box = _bbox(layer[..., 3] > 76)
+    if box is None:
+        return None
+    solid = layer[..., 3] > 128
+    colour = np.median(layer[solid][:, :3], axis=0) if solid.any() else np.array([255, 255, 255])
+    o = scene.dash.objs.get(scene.dash.E[element].id)
+    props = o.props if o is not None else {}
+    return box, colour, props.get("font"), int(props.get("halign", 0) or 0)
+
+
+def meter_steps(scene, binding, base):
+    """[(threshold, left, top, RGBA crop)]: what the meters on `binding` newly light at each of STEPS points of
+    their range. Incremental: a layer stays on above its threshold (bars fill cumulatively), so each crop holds
+    only its own segment (20 full-size steps of the M3 GTR bar and shift lights were 15 MB)."""
+    keys = [k for k, b in METERS.items() if b == binding and k in scene.meters]
+    if not keys:
+        return []
+    out, previous = [], base
+    for k in range(1, STEPS + 1):
+        f = (k - 0.5) / STEPS
+        if binding == "Tach":
+            scene.state(rpm=f * scene.tach_max)
+        else:
+            scene.state(fuel=f)
+        image = scene.render()
+        changed = np.abs(image[..., :3].astype(np.int16) - previous[..., :3]).max(axis=-1) > 12
+        previous = image
+        box = _bbox(changed)
+        if box is None:
+            continue
+        x0, y0, x1, y1 = box
+        x0, y0, x1, y1 = max(0, x0 - 2), max(0, y0 - 2), min(WIDTH, x1 + 2), min(HEIGHT, y1 + 2)
+        mask = changed[y0:y1, x0:x1]
+        # Grow the mask a texel so antialiased edges of lit segments keep their rim.
+        grown = mask.copy()
+        grown[1:] |= mask[:-1]
+        grown[:-1] |= mask[1:]
+        grown[:, 1:] |= mask[:, :-1]
+        grown[:, :-1] |= mask[:, 1:]
+        crop = image[y0:y1, x0:x1].copy()
+        crop[..., 3] = np.where(grown, 255, 0)
+        out.append(((k - 1) / STEPS, x0, y0, crop))
+    return out
+
+
+def ui_swatch(width, height, rgba):
+    """Native UI swatch: one TXCB chunk, raw premultiplied RGBA, TXCH colour profile 2."""
+    from . import fh4_model
+    pixels = np.asarray(rgba, np.uint8).reshape(-1, 4).copy()
+    pixels[:, :3] = (pixels[:, :3].astype(np.uint16) * pixels[:, 3:].astype(np.uint16) + 127) // 255
+    header = bytearray(bytes.fromhex(
+        "380000005000000000000000000000000000000000000001eb000000ea00000001000000010001020000000000000000"
+        "000000000000000040000000440000000d0000004c000000ffffffff385b030000000000ffffffff"))
+    struct.pack_into("<II", header, 24, width, height)
+    struct.pack_into("<I", header, 76, width * height * 4)
+    return fh4_model.bundle([fh4_model.Chunk("TXCB", (0, 0), pixels.tobytes(), (("TXCH", 0, bytes(header)),))])
+
+
+def _colour(rgb):
+    r, g, b = (int(round(float(c))) for c in rgb)
+    return f"#FF{r:02X}{g:02X}{b:02X}"
+
+
+def _keys(lo):
+    """Opacity 0 below `lo` of the 1 s timeline, 1 from there on (native steps: two keys 2 ms apart)."""
+    def t(x):
+        return f"0:0:{min(max(x, 0.0), 1.0):.3f}"
+    keys = [("0", 1.0)] if lo <= 0 else [("0", 0.0), (t(lo - 0.002), 0.0), (t(lo), 1.0)]
+    keys.append(("0:0:1", 1.0))
+    return "".join(f'\n\t\t\t\t<EasingDoubleKeyFrame KeyTime="{k}" Value="{v:g}"/>' for k, v in keys)
+
+
+def page(alias, scene):
+    """({member: bytes}, summary) of the UI page for the car, or ({}, None) without anything live."""
+    if not scene.texts and not scene.meters:
+        return {}, None
+    scene.state()
+    base = scene.render()
+    base[..., 3] = 255
+    members, images, boards, controllers, texts = {}, [], [], [], []
+    folder = f"game:/media/cars/{alias}/UI/Textures/"
+
+    def image(name, rgba, left, top):
+        h, w = rgba.shape[:2]
+        members[f"UI/Textures/{alias}_{name}.swatchbin"] = ui_swatch(w, h, rgba)
+        images.append(f'\t\t<Image x:Name="{name}" Canvas.Left="{left}" Canvas.Top="{top}" Width="{w}" '
+                      f'Height="{h}" Stretch="Fill" Source="{folder}{alias}_{name}.png"/>')
+
+    image("Dash_Base", base, 0, 0)
+    summary = {"texts": {}, "meters": {}}
+    for binding in ("Tach", "Fuel"):
+        steps = meter_steps(scene, binding, base)
+        if not steps:
+            continue
+        animations = []
+        for i, (lo, left, top, crop) in enumerate(steps):
+            name = f"{binding}_{i:02d}"
+            image(name, crop, left, top)
+            images[-1] = images[-1].replace("/>", ' Opacity="0"/>')
+            animations.append(f'\t\t\t<DoubleAnimationUsingKeyFrames Storyboard.TargetProperty="(UIElement.Opacity)" '
+                              f'Storyboard.TargetName="{name}">{_keys(lo)}\n\t\t\t</DoubleAnimationUsingKeyFrames>')
+        boards.append(f'\t\t<Storyboard x:Key="{binding} Steps">\n' + "\n".join(animations) + "\n\t\t</Storyboard>")
+        controllers.append(f'\t\t<local:StoryboardController SeekPct="{{Binding {binding}}}" '
+                           f'Target="{{StaticResource {binding} Steps}}"/>')
+        summary["meters"][binding] = {"steps": len(steps), "pixels": int(sum(c.shape[0] * c.shape[1] for *_, c in steps))}
+    for key in scene.texts:
+        measured = measure_text(scene, key)
+        if measured is None:
+            continue
+        (x0, y0, x1, y1), colour, fm4_font, halign = measured
+        font = _font(fm4_font)
+        top_em, ascent = FONTS[font]
+        size = (y1 - y0) / top_em
+        top = y0 - (ascent - top_em) * size
+        binding, sample = TEXTS[key]
+        width = max(len(sample), 3) * 0.75 * size + 0.2 * size
+        alignment = {0: "Left", 1: "Center", 2: "Right"}.get(halign, "Left")
+        left = {"Left": x0 - 0.05 * size, "Center": (x0 + x1) / 2 - width / 2, "Right": x1 + 0.05 * size - width}[alignment]
+        texts.append(f'\t\t<local:FastTextBlock x:Name="Text_{binding}" Canvas.Left="{left:.1f}" Canvas.Top="{top:.1f}" '
+                     f'Width="{width:.1f}" FontSize="{size:.2f}" FontFamily="{font}" Foreground="{_colour(colour)}" '
+                     f'TextAlignment="{alignment}" Text="{{Binding {binding}}}"/>')
+        summary["texts"][key] = {"binding": binding, "font": font, "fm4_font": fm4_font, "size": round(size, 1),
+                                 "box": [x0, y0, x1, y1]}
+    flags = {flag: "True" if (key in scene.texts or key in scene.meters) else "False"
+             for key, flag in CONFIG_FLAGS.items()}
+    config = " ".join(f'{k}="{v}"' for k, v in flags.items())
+    xaml = f'''<Page
+\txmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+\txmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+\txmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+\txmlns:System="clr-namespace:System;assembly=mscorlib"
+\txmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+\txmlns:local="clr-namespace:ForzaUI"
+\tmc:Ignorable="d"
+\tx:Class="ForzaUI.{alias}">
+\t<Page.Resources>
+\t\t<local:DigitalGaugeConfig x:Key="Config" {config} UseDegreesF="True" UseMPH="True" UsePsi="True" MaxBoost="0" MinBoost="0" MaxSpeed="{int(scene.dash.number("SPEED_MAX") or 160)}" HasAbsLight="False" HasStmLight="False" HasTcsLight="False" HasGAccelX="False" HasGAccelY="False" HasTextGAccel="False" MaxFuel="100" MinGear="0" MaxGear="8" MaxRpm="{int(scene.tach_max)}"></local:DigitalGaugeConfig>
+{chr(10).join(boards)}
+\t</Page.Resources>
+\t<Canvas x:Name="LayoutRoot" Background="Black" Width="{WIDTH}" Height="{HEIGHT}">
+{chr(10).join(images)}
+{chr(10).join(texts)}
+{chr(10).join(controllers)}
+\t</Canvas>
+</Page>
+'''
+    members[f"UI/{alias}.xaml"] = xaml.encode("utf-8")
+    return members, summary
+
+
+def build(root, ir, alias, tach_max):
+    """({member: bytes}, summary) for the car's live dash page, or ({}, None)."""
+    if os.environ.get("EXPANDED_GARAGE_LIVE_DASH") == "off":
+        return {}, None
+    from . import fh4_digital_dash as D
+    files = D.dash_files(root, ir)
+    if not any(name.casefold().endswith(".bgf") for name in files):
+        return {}, None
+    media = D.dash_media()
+    if media is None:
+        return {}, None
+    D._driversf()
+    from dsfforza.convert import dash_scene
+    with tempfile.TemporaryDirectory(prefix="live-dash-") as tmp:
+        folder = Path(tmp)
+        for name, path in files.items():
+            (folder / name).write_bytes(path.read_bytes())
+        dash = dash_scene.Dash(folder, media)
+        scene = Scene(dash, dash_scene, float(dash.number("TACH_MAX") or tach_max))
+        return page(alias, scene)
