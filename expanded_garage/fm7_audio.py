@@ -83,6 +83,38 @@ def engine_samples(names, *, max_rpm=10500):
     return result if {"eng", "exh", "int"} <= result.keys() else {}
 
 
+ALTERNATE_CENTROID_RATIO = 1.45
+ALTERNATE_WINDOW_RPM = 1000
+
+
+def spectral_centroid(signal, rate=48000):
+    power = np.abs(np.fft.rfft(signal)) ** 2
+    return float((power * np.fft.rfftfreq(len(signal), 1 / rate)).sum() / max(power.sum(), 1e-12))
+
+
+def main_recording_series(points):
+    """Drop the interleaved second recording series of an FM6 role.
+
+    FM6 banks name two sets alike (`Exhaust_NNNNN {guid}`): the Aztek exhaust holds the series on the engine
+    grid (1025, 1553, 2065, 2607, 3098 ...; centroid 103-502 Hz) and a second one between them (1494, 2476,
+    2981, 3413 ...; 311-904 Hz at the same rpm). Interleaved, the timbre switched every ~100 rpm: the uneven,
+    choppy sound (owner). A point is from the second set when its centroid exceeds 1.45x the lower third of
+    its neighbours within 1000 rpm. The idle point stays."""
+    if os.environ.get("EXPANDED_GARAGE_FM6_SERIES") == "all" or len(points) < 8:
+        return points, []
+    logs = np.log([spectral_centroid(signal) for _, signal in points])
+    rpm = np.array([r for r, _ in points])
+    alternate = []
+    for i in range(1, len(points)):
+        near = [j for j in range(len(points)) if j != i and abs(rpm[j] - rpm[i]) <= ALTERNATE_WINDOW_RPM]
+        if len(near) >= 3 and logs[i] - np.quantile(logs[near], 1 / 3) > np.log(ALTERNATE_CENTROID_RATIO):
+            alternate.append(i)
+    kept = [p for i, p in enumerate(points) if i not in alternate]
+    if len(alternate) < 3 or len(kept) < 5 or kept[-1][0] - kept[0][0] < 2500:
+        return points, []
+    return kept, [int(rpm[i]) for i in alternate]
+
+
 def xma2_loop_grid(points):
     """Remove crowded control points, preferring the recording with the cleaner seam."""
     def seam(signal):
@@ -117,7 +149,7 @@ def compile_bank(bank_path, media, event, mix, *, codec_id=16, max_rpm=10500):
     # FM7 PC engine tracks in this bank family are FADPCM at 48 kHz. Get explicit
     # WAV rates from the decoder so the pack is also correct for other source rates.
     samples = fh4_audio.decode_bank_waves(bank, sorted({i for rows in tracks.values() for _, i in rows}), decoder)
-    loops, omitted = {}, {}
+    loops, omitted, second = {}, {}, {}
     for role, rows in tracks.items():
         points = []
         for rpm, index in rows:
@@ -127,7 +159,9 @@ def compile_bank(bank_path, media, event, mix, *, codec_id=16, max_rpm=10500):
             if not np.isfinite(peak) or peak < 0.001:
                 raise ValueError(f"Silent or invalid FM7 audio recording: {names[index]}")
             points.append((rpm, signal))
-        if codec_id == 10:
+        # Only roles with clearly more recordings than the sparsest role carry a second series.
+        if codec_id == 10 and len(rows) >= min(len(r) for r in tracks.values()) + 3:
+            points, second[role] = main_recording_series(points)
             points = xma2_loop_grid(points)
         loops[role] = balance_loop_levels(points)
         selected = {rpm for rpm, _ in points}
@@ -152,5 +186,5 @@ def compile_bank(bank_path, media, event, mix, *, codec_id=16, max_rpm=10500):
     if codec_id == 10:
         details["source_codec"] = "XMA2"
         details["rpm_transitions"] = {"min_spacing_rpm": XMA2_MIN_RPM_SPACING, "omitted_rpm": omitted,
-                                      "sweep_phase_matching": True}
+                                      "second_series_rpm": second, "sweep_phase_matching": True}
     return fh4_audio.mapping_entry(media.name, event, native_bank, native_assets, packs), files, details

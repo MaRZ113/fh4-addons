@@ -1030,6 +1030,11 @@ def make_models(root, ir, identity, library):
             if side:
                 grouped["exterior"][key] = draws
                 exterior_sides[key] = side
+    # Exterior surfaces sheltered inside the cabin (FM3 Cayman: the body's `frame` floor and chrome strip under
+    # the rear hatch glass) take the cabin material: exterior shaders carry the weather layer, so snow settled
+    # inside the car (owner, phase 14). EXPANDED_GARAGE_SHELTERED=keep: exterior materials everywhere.
+    if os.environ.get("EXPANDED_GARAGE_SHELTERED") != "keep":
+        sheltered_cabin_surfaces(grouped)
     # Per-vertex COLOR0 (dirt by height, exposure) on the opaque exterior, like native carPaint meshes.
     # EXPANDED_GARAGE_DIRT=off keeps one median colour per material (visual-42).
     if os.environ.get("EXPANDED_GARAGE_DIRT") != "off" and corners:
@@ -1038,9 +1043,13 @@ def make_models(root, ir, identity, library):
         from .fh4_material_contract import COCKPIT_EXTERIOR_PARTS
         cabin = {name.casefold() for name in grouped["cockpit"]   # cabin parts also drawn in the exterior view
                  if not name.casefold().startswith(COCKPIT_EXTERIOR_PARTS)}
-        for section, draws in grouped["exterior"].items():
-            if section.casefold() in cabin:
-                continue
+        targets = [(s, d) for s, d in grouped["exterior"].items() if s.casefold() not in cabin]
+        # The cockpit copies of body parts (FM hood LOD0, mirrors, pillars) are what the exterior view draws up
+        # close: without the weather colours the Cayman and RUF hoods never took dirt (owner, phase 14).
+        if os.environ.get("EXPANDED_GARAGE_COCKPIT_BODY_DIRT") != "off":
+            targets += [(s, d) for s, d in grouped["cockpit"].items()
+                        if s.casefold().startswith(COCKPIT_EXTERIOR_PARTS)]
+        for section, draws in targets:
             draws[:] = [d if d.transparent or fh4_model.glass_family(d.target_material)
                         or d.target_material.startswith("interior_") else
                         replace(d, color=fh4_dirt.vertex_colors(d.positions, d.normals, wheels, ground))
@@ -1454,6 +1463,71 @@ def plate_omitted(rows):
 
 STRIPE_OFFSET_M = 0.001
 STRIPE_MIN_SHARE = 0.02    # FM4 road bodies: 0-1 % of body triangles over atlas alpha (SX4 0, BMW 0, Apollo 1)
+
+
+SHELTER_CELL_M = 0.04
+SHELTER_GAP_M = (0.05, 0.6)
+
+
+def sheltered_cabin_surfaces(grouped):
+    """Move upward-facing exterior triangles that lie under the car's own glass or roof, inside the cabin
+    footprint, into separate draws bound to the cabin material of the same FM technique (LOD0/1)."""
+    lamp_glass = re.compile(r"hl|tl|fog|marker|light|lamp", re.I)
+    finest = [d for key, draws in grouped["exterior"].items() for d in draws
+              if d.lod == 0 and key.casefold().startswith("glass") and not lamp_glass.search(key[5:])
+              and (d.transparent or fh4_model.glass_family(d.target_material))]
+    if not finest:
+        return 0
+    def roof_like(d):   # glass sloped like a roof or hatch, not side windows or upright rear screens
+        tri = d.positions[d.indices]
+        n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+        return tri[np.abs(n[:, 1]) > 0.75 * np.maximum(np.linalg.norm(n, axis=1), 1e-12)]
+    shelters = [t for t in map(roof_like, finest) if len(t)]
+    if not shelters:
+        return 0
+    points = np.concatenate([t.reshape(-1, 3) for t in shelters] + [t.mean(axis=1) for t in shelters])
+    lo = points[:, [0, 2]].min(axis=0)
+    cells = np.floor((points[:, [0, 2]] - lo) / SHELTER_CELL_M).astype(int)
+    shape = cells.max(axis=0) + 3
+    top = np.full(shape, -np.inf)
+    np.maximum.at(top, (cells[:, 0] + 1, cells[:, 1] + 1), points[:, 1])
+    # One-cell dilation closes gaps between sparse vertices of large roof and glass triangles.
+    padded = np.pad(top, 1, constant_values=-np.inf)
+    top = np.max([padded[1 + dx:shape[0] + 1 + dx, 1 + dz:shape[1] + 1 + dz]
+                  for dx in (-1, 0, 1) for dz in (-1, 0, 1)], axis=0)
+    half_width = np.abs(points[:, 0]).max() / 0.75   # the glass itself bounds the cabin across
+    moved = 0
+    skipped = ("head", "tail", "fog", "bumper", "wing", "undercarriage", "glass", "exhaust", "spoiler", "diffuser")
+    for section, draws in grouped["exterior"].items():
+        if section.casefold().startswith(skipped):
+            continue
+        out = []
+        for d in draws:
+            if (d.lod > 1 or d.transparent or fh4_model.glass_family(d.target_material)
+                    or d.source_material.casefold() == "black_glass"
+                    or d.target_material.startswith("interior_")):
+                out.append(d)
+                continue
+            tri = d.positions[d.indices]
+            centre = tri.mean(axis=1)
+            normal = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+            normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
+            cell = np.floor((centre[:, [0, 2]] - lo) / SHELTER_CELL_M).astype(int) + 1
+            inside = np.all((cell >= 0) & (cell < np.array(shape)), axis=1)
+            cell = np.clip(cell, 0, np.array(shape) - 1)
+            gap = np.where(inside, top[cell[:, 0], cell[:, 1]] - centre[:, 1], -np.inf)
+            covered = ((normal[:, 1] > 0.3) & (gap > SHELTER_GAP_M[0]) & (gap < SHELTER_GAP_M[1])
+                       & (np.abs(centre[:, 0]) < 0.75 * half_width))
+            binding = surface_binding(d.source_material, "cockpit", section)
+            if covered.sum() < 8 or binding.member.startswith("exterior_") or binding.transparent:
+                out.append(d)
+                continue
+            out.append(replace(d, indices=d.indices[~covered]))
+            out.append(replace(d, name=d.name + "_cabin", target_material=binding.member,
+                               indices=d.indices[covered]))
+            moved += int(covered.sum())
+        draws[:] = [d for d in out if len(d.indices)]
+    return moved
 
 
 def atlas_stripe_overlays(root, ir, draws, cache={}):

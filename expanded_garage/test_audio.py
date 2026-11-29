@@ -90,3 +90,22 @@ class MappingTests(unittest.TestCase):
         self.assertTrue(text.startswith(self.STOCK.decode("utf-8-sig")[:-len("</Engines>\r\n")]))
         with self.assertRaises(ValueError):
             A.patched_mapping(out, [A.mapping_entry("EG_X_00", "a", "b", "c", packs)])
+
+
+class SecondSeriesTests(unittest.TestCase):
+    def test_interleaved_bright_series_is_dropped(self):
+        import numpy as np
+        from . import fm7_audio
+        t = np.arange(4800) / 48000
+        main = [(rpm, np.sin(2 * np.pi * (rpm / 30) * t)) for rpm in range(1000, 7001, 500)]
+        bright = [(rpm + 120, np.sin(2 * np.pi * (rpm / 30) * 4 * t)) for rpm in range(2500, 6001, 500)]
+        kept, dropped = fm7_audio.main_recording_series(sorted(main + bright))
+        self.assertEqual([r for r, _ in kept], [r for r, _ in main])
+        self.assertEqual(dropped, [r for r, _ in bright])
+
+    def test_single_series_is_kept(self):
+        import numpy as np
+        from . import fm7_audio
+        t = np.arange(4800) / 48000
+        main = [(rpm, np.sin(2 * np.pi * (rpm / 30) * t)) for rpm in range(1000, 7001, 500)]
+        self.assertEqual(fm7_audio.main_recording_series(main), (main, []))

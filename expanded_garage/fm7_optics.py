@@ -143,6 +143,59 @@ def masked_tail_functions(raw):
             if {role for _, role in group} == {1, 69} for ident, role in group}
 
 
+NORMAL_SLOT = 0xe8fe3b1c
+
+
+def _texture_path(record, at):
+    length, offset = fh4_mtpr._varint(record, at)
+    return record[offset:offset + length].decode("ascii")
+
+
+def diffuse_in_normal_slot(members):
+    """Swap colour textures out of the glass normal slot for the lamp's own normal.
+
+    The FM7 Lincoln brake layer (`gls_clear` on gls_ml_ch11withch1mask, all three tail glasses) carries
+    `rotorglow_diff` in parameter 0xe8fe3b1c, which every other layer and every native lamp glass fills with a
+    `*_nrml` map. FH4 reads it as normals: broken refraction in the light and yellow debris under braking
+    (owner). The slot takes the most common normal map of the same model."""
+    if os.environ.get("EXPANDED_GARAGE_NORMAL_SLOT") == "source":
+        return 0
+    fixed = 0
+    for path, raw in list(members.items()):
+        if not path.endswith(".modelbin") or b"_diff" not in raw:
+            continue
+        chunks = list(fm7_assets.chunks(raw))
+        normals, wrong = Counter(), []
+        for i, chunk in enumerate(chunks):
+            if chunk.name != "MatI" or not chunk.data.startswith(b"burG"):
+                continue
+            inner = list(fm7_assets.chunks(chunk.data))
+            at = next((j for j, c in enumerate(inner) if c.name == "MTPR"), None)
+            if at is None:
+                continue
+            records, _ = fh4_mtpr.parse(inner[at].data, inner[at].version)
+            for key, kind, offset, record in records:
+                if key == NORMAL_SLOT and kind == fh4_mtpr.TEXTURE:
+                    texture = _texture_path(record, offset)
+                    leafname = texture.replace("\\", "/").rsplit("/", 1)[-1].lower()
+                    if "_nrml" in leafname:
+                        normals[texture] += 1
+                    elif "_diff" in leafname:
+                        wrong.append((i, inner, at))
+        if not wrong or not normals:
+            continue
+        replacement = normals.most_common(1)[0][0]
+        for i, inner, at in wrong:
+            mtpr = inner[at]
+            inner[at] = fh4_model.Chunk("MTPR", mtpr.version,
+                                        fh4_mtpr.set_textures(mtpr.data, {NORMAL_SLOT: replacement}, mtpr.version),
+                                        mtpr.meta)
+            chunks[i] = fh4_model.Chunk(chunks[i].name, chunks[i].version, fh4_model.bundle(inner), chunks[i].meta)
+            fixed += 1
+        members[path] = fh4_model.bundle(chunks)
+    return fixed
+
+
 def remap_masked_tail_glass(members):
     reverse_variants = set()
     for path, raw in members.items():
@@ -186,6 +239,8 @@ def convert_materials(members, source_rig, split_head, turn_flares):
         if BODY_REPEATER.match(name):
             repeaters.append(path)
     report = Counter()
+    if count := diffuse_in_normal_slot(members):
+        report["diffuse_in_normal_slot"] += count
     if count := remap_masked_tail_glass(members):
         report["masked_tail_lens_roles"] += count
     for path, data in members.items():
