@@ -87,8 +87,13 @@ def unpack_rgb(value):
     return ((value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF)
 
 
-def manufacturer_colors(colors, available, stripes=None):
-    """colors: Combo_Colors rows (Sequence, RGB, Metallic). Returns (bytes, receipt)."""
+LIVERY_MATERIAL = "exterior_misc/carpaint_livery.materialbin"
+
+
+def manufacturer_colors(colors, available, stripes=None, livery=False):
+    """colors: Combo_Colors rows (Sequence, RGB, Metallic). Returns (bytes, receipt). `livery`: every colour also
+    carries the race livery in slot 2 (flag 2, the paint RGB, exterior_misc/carpaint_livery), as native race
+    cars do; the game draws the carbin's livery models (material flag 2) only for such a colour."""
     rows = sorted(colors, key=lambda r: r["Sequence"])
     if not 0 < len(rows) < 256:
         raise ValueError("Manufacturer colour count must be 1..255")
@@ -105,6 +110,9 @@ def manufacturer_colors(colors, available, stripes=None):
             stripe_member = nearest_material(stripe, False, available)
             slots.append((2, stripe, stripe_member))
             entry["stripe"] = {"rgb": stripe, "material": stripe_member, "source": row["BaseTexture"]}
+        elif livery:
+            slots.append((2, rgb, LIVERY_MATERIAL))
+            entry["livery"] = LIVERY_MATERIAL
         payload.append(len(slots))
         for flag, colour, art in slots:
             path = (LIBRARY_PREFIX + art.replace("/", "\\")).encode("ascii")

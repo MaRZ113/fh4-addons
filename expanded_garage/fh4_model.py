@@ -307,8 +307,10 @@ def pack_streams(draw):
     # race liveries, mesh grilles) are paint-side surfaces whose TEXCOORD2 is the AO ramp; with the pane layout
     # the ramp read a planar 0..1 coordinate, so a logo or grille came out black on one side of the car and
     # white on the other (Gumpert, Prius, owner). EXPANDED_GARAGE_DECAL_AO=off: every transparent draw as a pane.
+    # specificuse/ (wheel_blur, wheel_blurlip) reads the pane layout too: as a decal the blur disc drew opaque
+    # white over every rim at rest (all cars, owner, fleet-ao-02).
     see_through = draw.target_material.casefold().startswith(
-        ("exterior_glass/", "interior_glass/", "exterior_litglass/", "exterior_lights/"))
+        ("exterior_glass/", "interior_glass/", "exterior_litglass/", "exterior_lights/", "specificuse/"))
     decal = draw.transparent and not see_through and os.environ.get("EXPANDED_GARAGE_DECAL_AO") != "off"
     glass = (draw.transparent and not decal) or glass_family(draw.target_material)
     # Glass keeps the pre-visual-29 layout: FM4's UV1 (or the planar pane) and TANGENT1 = TANGENT0.
@@ -319,7 +321,12 @@ def pack_streams(draw):
         # Glass-family shaders (also the opaque blackglass frit) read wiper/dirt masks through TEXCOORD2-3:
         # the pane in 0..1 and a small atlas window. The livery atlas there smeared dirt over the frit and
         # made it look matte (owner, visual-35).
-        channels = [draw.uv0, *glass_channels(p, draw.uv1, tri)]
+        # Lamp lenses: the native lamp families or the FM4 lens techniques (detail_glass_*, lights_glass*,
+        # bound to exterior_glass/gls_clear and gls_colored on the M3 GTR trunk inserts).
+        lens = ((draw.target_material.casefold().startswith(("exterior_lights/", "exterior_litglass/"))
+                 or draw.source_material.casefold().startswith(("detail_glass", "lights_glass")))
+                and os.environ.get("EXPANDED_GARAGE_LENS_MIRROR") != "off")
+        channels = [draw.uv0, *glass_channels(p, draw.uv1, tri, mirror=lens)]
         if (draw.target_material.casefold() == GAUGE_COVER
                 and os.environ.get("EXPANDED_GARAGE_GAUGE_GLASS_UV") != "pane"):
             # Native gauge covers (ACU_RSXTypeS_02 glassGaugePod: TEXCOORD2 only, 0.52-0.62 x 0.39-0.42) keep the
@@ -459,12 +466,17 @@ def uv_density(positions, uv, indices):
     return float(np.sqrt(area / surface)) if surface > 1e-12 else 0.0
 
 
-def glass_channels(positions, uv1, indices=None):
+def glass_channels(positions, uv1, indices=None, mirror=False):
     """TEXCOORD1-3 for translucent panes and lenses. Native glass fills them (ACU_RSXTypeS_02 windscreen:
     TEXCOORD1 a metric-scale unwrap 2.0 x 2.7 units across the pane, TEXCOORD2 the pane in 0..1,
     TEXCOORD3 a small atlas window); the car_windsheild and car_window shaders sample their shatter,
     wiper and dirt masks through them. FM4 glass carries no second UV, so project the pane on its two
-    widest axes."""
+    widest axes. `mirror` (lamp lenses): a mesh with lenses on both sides of the car (M3 GTR trunk inserts)
+    takes |x|, so the two lamps read the same mask values; spread across the car the left insert sat at the
+    dark end and the right one at the bright end (right brighter, owner)."""
+    if mirror and positions[:, 0].min() < -0.05 and positions[:, 0].max() > 0.05:
+        positions = positions.copy()
+        positions[:, 0] = np.abs(positions[:, 0])
     span = positions.max(axis=0) - positions.min(axis=0)
     axes = np.argsort(span)[::-1][:2]
     planar = positions[:, axes] - positions[:, axes].min(axis=0)

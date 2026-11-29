@@ -1331,7 +1331,11 @@ def make_models(root, ir, identity, library):
             if source_game == "fh1":
                 from .fh1_effects import factory_stripes
                 stripes = factory_stripes(root, ir, aliases, grouped["exterior"], colors)
-            payloads["ManufacturerColors.bin"], paint = fh4_paint.manufacturer_colors(colors, set(available), stripes)
+            # Race liveries: each colour's slot 2 names exterior_misc/carpaint_livery (KOE_CCGT_08, PEU_207Super2000_07);
+            # without it the livery models never drew, in Autoshow or the garage (owner, livery-03).
+            livery = race_livery(ir) and os.environ.get("EXPANDED_GARAGE_LIVERY_SLOT") != "off"
+            payloads["ManufacturerColors.bin"], paint = fh4_paint.manufacturer_colors(colors, set(available), stripes,
+                                                                                      livery=livery)
         wheel = [d for draws in grouped["wheel"].values() for d in draws]
         wheel_model = None
         if wheel and os.environ.get("EXPANDED_GARAGE_WHEELS", "native") == "carbin":
