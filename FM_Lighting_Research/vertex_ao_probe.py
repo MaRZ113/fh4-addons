@@ -8,7 +8,9 @@ Every vertex of the opaque exterior draws takes that value (times FM4's own per-
 crease detail) in TEXCOORD2.U with V = 0.5, and the models' AO path points at one 256x256 ramp (value = column).
 No charts, so no seams between parts, chart borders or mip bleed.
 
-usage (PYTHONPATH=.;FM_Lighting_Research;tools): vertex_ao_probe.py stage <out dir> [--no-fm4] [--strength S]
+usage (PYTHONPATH=.;FM_Lighting_Research;tools): vertex_ao_probe.py stage <out dir> [--strength S] [--sigma S]
+    [--floor F] [--parts body,lamp,cabin]
+Lamps take the outside field, the cabin its own field (CABIN_FIT, glass fully open).
 """
 
 import argparse
@@ -23,7 +25,7 @@ import numpy as np
 
 from expanded_garage import fh4_ao_volume, fh4_archive, fh4_part_ao as P
 from fh4_modelbin_geometry import blobs, buffer_info, layout_elements, maps, mesh_info
-from transfer_ao import OPEN_LEVEL, SOURCE, ao_path_edits, match, source_points
+from transfer_ao import ao_path_edits
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = ROOT / "game/ForzaHorizon4"
@@ -32,7 +34,16 @@ CAR = f"media/cars/{ALIAS}.zip"
 RAMP_MEMBER = "Textures/AO/ext_vertex_ao_ramp.swatchbin"
 RAMP_PATH = f"game:\\media\\cars\\{ALIAS.lower()}\\textures\\ao\\ext_vertex_ao_ramp.swatchbin"
 FIT = (0.208, 0.129, 0.703)
-SKIP_MODELS = ("glass", "headlight", "taillight", "plate", "interior", "seat", "steering", "gauge")
+SKIP_MODELS = ("glass", "plate", "gauge")
+# Lamp housings: native FH4 maps put them at 110-180 R8 (inner reflectors/bulbs 7-95); ours were white. They take the
+# outside field on every non-glass draw (lamp shaders read t3 .x through TEXCOORD2 as well).
+LAMP_MODELS = ("headlight", "taillight")
+# Cabin seen from inside (cockpit/*) and from outside (exterior interior/seat/steering LODs).
+CABIN_MODELS = ("interior", "seat", "steering")
+# Native cabin AO (ACU_RSXTypeS_02 / FOR_FiestaST_14 interiors, occluders without glass, 3 cm smoothing):
+# ao = 0.115 - 0.094 v + 0.859 v (1 + n_y) / 2, r 0.53 / 0.71, median 35-39 vs native 33.
+CABIN_FIT = (0.115, -0.094, 0.859)
+CABIN_SIGMA = 0.05
 SKIP_MATERIALS = ("glass", "window", "light", "lens", "emissive", "gauge", "mirror", "defrost", "reflector",
                   "shadow", "blur")
 KEEP_MATERIALS = ("black_glass",)
@@ -85,7 +96,11 @@ def records(carbin, bones):
         bl, = struct.unpack_from("<I", carbin, m.end() + 66)
         bone = carbin[m.end() + 70:m.end() + 70 + bl].decode(errors="replace")
         member = m.group().decode().lower().replace("\\", "/").split(f"media/cars/{ALIAS.lower()}/", 1)[-1]
-        out.setdefault(member, xf @ bones.get(bone, np.eye(4)))
+        # The converter writes the bone's world transform into the record itself (steering wheel on
+        # boneSteeringWheelSpindle: xf = bone world), so the bone is not applied again (vertex-ao-05 found the wheel
+        # floating at roof height).
+        world = bones.get(bone, np.eye(4))
+        out.setdefault(member, xf if np.allclose(xf[3, :3], world[3, :3], atol=1e-3) else xf @ world)
     return out
 
 
@@ -206,7 +221,56 @@ def field_at(cells_p, cells_n, cells_v, points, point_n, sigma=SIGMA, depth=0.00
     return value, normal / np.maximum(length, 1e-9), length[:, 0] > 1e-6
 
 
-def stage(out, use_fm4=False, strength=1.0, sigma=SIGMA, floor=FLOOR):
+def cell_field(points, normals, occluders, sigma, fit, floor):
+    """Visibility per 2 cm surface cell, smoothed over the surface, read back at every vertex through `fit`;
+    with floor < 1 no vertex is more than `floor` below the broad panel field."""
+    keys, _, _ = P._cell_keys(points, normals, CELL)
+    _, inverse = np.unique(keys, return_inverse=True)
+    count = np.bincount(inverse).astype(float)
+    centres = np.stack([np.bincount(inverse, points[:, k]) for k in range(3)], 1) / count[:, None]
+    cell_n = np.stack([np.bincount(inverse, normals[:, k]) for k in range(3)], 1)
+    cell_n /= np.maximum(np.linalg.norm(cell_n, axis=1, keepdims=True), 1e-9)
+    print("cells", len(centres), "vertices", len(points), flush=True)
+    vis = np.clip(occluders.visibility(centres, cell_n), 0, 1)
+    vis = P._smooth_cells(centres, cell_n, vis, sigma)
+    value, smooth_n, ok = field_at(centres, cell_n, vis, points, normals, sigma)
+    ny = np.where(ok, smooth_n[:, 1], normals[:, 1])
+    a, b, c = fit
+    ao = a + b * value + c * value * (1 + ny) / 2
+    if floor < 1:
+        broad, broad_n, bok = field_at(centres, cell_n, vis, points, normals, BROAD, 0.02, 0)
+        bny = np.where(bok, broad_n[:, 1], normals[:, 1])
+        broad = a + b * broad + c * broad * (1 + bny) / 2
+        print("seam floor lifts", int((ao < broad - floor).sum()), "of", len(ao), flush=True)
+        ao = np.maximum(ao, broad - floor)
+    return np.clip(ao, 0, 1), dict(centres=centres, vis=vis)
+
+
+def group(side, stem):
+    """'body' (exterior paint field), 'lamp' (exterior field on every non-glass lamp draw), 'cabin' (cabin field)
+    or None (untouched)."""
+    if side == "cockpit":
+        if stem.startswith(COCKPIT_BODY):
+            return "body"
+        if stem.startswith(("glass", "speed_min", "tach_min", "fuel_min")) and not stem.endswith("_housing"):
+            return None   # panes; animated needles keep their own look
+        return "cabin"
+    if stem.startswith(CABIN_MODELS):
+        return "cabin"
+    if stem.startswith(LAMP_MODELS):
+        return "lamp"
+    if stem.startswith(SKIP_MODELS):
+        return None
+    return "body"
+
+
+def eligible(kind, mesh):
+    if kind == "body":
+        return eligible_material(mesh.material)
+    return not mesh.glass and not any(k in mesh.material for k in ("glass", "window"))
+
+
+def stage(out, strength=1.0, sigma=SIGMA, floor=FLOOR, parts=("body", "lamp", "cabin")):
     with ZipFile(HOST / CAR) as z:
         bundle = {n: z.read(n) for n in z.namelist()}
     low = {n.lower(): n for n in bundle}
@@ -222,7 +286,6 @@ def stage(out, use_fm4=False, strength=1.0, sigma=SIGMA, floor=FLOOR):
         side = member.split("/")[1]
         if side not in ("exterior", "cockpit"):
             continue
-        cockpit_body = side == "cockpit" and stem.startswith(COCKPIT_BODY)
         found = list(meshes(bundle[low[member]], place))
         if not found:
             continue
@@ -230,81 +293,57 @@ def stage(out, use_fm4=False, strength=1.0, sigma=SIGMA, floor=FLOOR):
             finest = min(x.lod for x in found)
             occluding += [x.positions[x.indices] for x in found if x.lod == finest and not x.glass]
             glass += [x.positions[x.indices] for x in found if x.lod == finest and x.glass]
-        if side == "cockpit" and not cockpit_body:
-            continue
-        if not stem.startswith(SKIP_MODELS):
-            targets[member] = (side, stem, found)
+        kind = group(side, stem)
+        if kind in parts:
+            targets[member] = (kind, found)
     tyres = [fh4_ao_volume.tyre(np.array(c), RADIUS, WIDTH) for c in CORNERS.values()]
     ground_y = min(c[1] for c in CORNERS.values()) - RADIUS
     tris = np.concatenate(occluding + tyres)
     flat = tris.reshape(-1, 3)
     ground = P.ground_tiles(flat[:, [0, 2]].min(0) - 1.5, flat[:, [0, 2]].max(0) + 1.5, ground_y)
-    occluders = P.Occluders(np.concatenate([tris, ground]), np.concatenate(glass) if glass else None)
-    # Cells over every eligible vertex of every target (all LODs, so far LODs read the same field).
-    draws = [(member, m) for member, (_, _, found) in targets.items() for m in found if eligible_material(m.material)]
-    points = np.concatenate([m.positions for _, m in draws])
-    normals = np.concatenate([m.normals for _, m in draws])
-    keys, _, _ = P._cell_keys(points, normals, CELL)
-    _, inverse = np.unique(keys, return_inverse=True)
-    count = np.bincount(inverse).astype(float)
-    centres = np.stack([np.bincount(inverse, points[:, k]) for k in range(3)], 1) / count[:, None]
-    cell_n = np.stack([np.bincount(inverse, normals[:, k]) for k in range(3)], 1)
-    cell_n /= np.maximum(np.linalg.norm(cell_n, axis=1, keepdims=True), 1e-9)
-    print("cells", len(centres), "vertices", len(points), flush=True)
-    vis = np.clip(occluders.visibility(centres, cell_n), 0, 1)
-    vis = P._smooth_cells(centres, cell_n, vis, sigma)
-    value, smooth_n, ok = field_at(centres, cell_n, vis, points, normals, sigma)
-    ny = np.where(ok, smooth_n[:, 1], normals[:, 1])
-    a, b, c = FIT
-    ao = a + b * value + c * value * (1 + ny) / 2
-    if floor < 1:
-        broad, broad_n, bok = field_at(centres, cell_n, vis, points, normals, BROAD, 0.02, 0)
-        bny = np.where(bok, broad_n[:, 1], normals[:, 1])
-        broad = a + b * broad + c * broad * (1 + bny) / 2
-        lifted = ao < broad - floor
-        print("seam floor lifts", int(lifted.sum()), "of", len(ao), flush=True)
-        ao = np.maximum(ao, broad - floor)
-    ao = 1 - strength * (1 - np.clip(ao, 0, 1))
-    authored = source_points(SOURCE) if use_fm4 else {}
-    report = {"fit": FIT, "strength": strength, "fm4_detail": use_fm4, "sigma": sigma, "floor": floor, "models": {}}
-    at = 0
-    changed = {}
-    for member, m in draws:
-        n = len(m.positions)
-        v = ao[at:at + n]
-        at += n
-        side, stem, _ = targets[member]
-        source = authored.get((side, stem, m.lod, m.material))
-        matched = 0
-        if source is not None:
-            scalar, error = match(type("D", (), {"positions": m.local, "normals": m.local_normals})(), source)
-            good = error < 0.001
-            detail = np.clip(scalar / OPEN_LEVEL, 0, 1)
-            v = np.where(good, v * (1 - 0.5 * (1 - detail)), v)
-            matched = int(good.sum())
-        r8 = np.clip(v * 255, 5, 255)
-        raw = bytearray(changed.get(member, bundle[low[member]]))
-        write_u(raw, m, r8)
-        changed[member] = bytes(raw)
-        entry = report["models"].setdefault(member, {})
-        entry[f"lod{m.lod}:{m.material}"] = {"vertices": n, "fm4_matched": matched,
-                                             "r8_p10_p50_p90": np.percentile(r8, [10, 50, 90]).round(1).tolist()}
-    for member, (_, _, found) in targets.items():
+    solid = np.concatenate([tris, ground])
+    # Outside: panes pass half the sky. Cabin: native cabin maps match full transmission through the windows.
+    fields = {"outside": (P.Occluders(solid, np.concatenate(glass) if glass else None), sigma, FIT, floor),
+              "cabin": (P.Occluders(solid), CABIN_SIGMA, CABIN_FIT, 1.0)}
+    report = {"fit": FIT, "cabin_fit": CABIN_FIT, "strength": strength, "sigma": sigma, "cabin_sigma": CABIN_SIGMA,
+              "floor": floor, "models": {}}
+    changed, saved = {}, {}
+    for name, (occluders, s, fit, fl) in fields.items():
+        draws = [(member, m) for member, (kind, found) in targets.items() for m in found
+                 if (kind == "cabin") == (name == "cabin") and eligible(kind, m)]
+        if not draws:
+            continue
+        points = np.concatenate([m.positions for _, m in draws])
+        normals = np.concatenate([m.normals for _, m in draws])
+        ao, extra = cell_field(points, normals, occluders, s, fit, fl)
+        ao = 1 - strength * (1 - ao)
+        saved[name] = dict(points=points, ao=ao, **extra)
+        at = 0
+        for member, m in draws:
+            n = len(m.positions)
+            r8 = np.clip(ao[at:at + n] * 255, 5, 255)
+            at += n
+            raw = bytearray(changed.get(member, bundle[low[member]]))
+            write_u(raw, m, r8)
+            changed[member] = bytes(raw)
+            report["models"].setdefault(member, {})[f"lod{m.lod}:{m.material}"] = {
+                "vertices": n, "field": name, "r8_p10_p50_p90": np.percentile(r8, [10, 50, 90]).round(1).tolist()}
+    for member, (kind, found) in targets.items():
         if member not in changed:
             continue
         raw = bytearray(changed[member])
-        white, glass = set(), set()
+        white, panes = set(), set()
         for m in found:
-            if eligible_material(m.material):
+            if eligible(kind, m):
                 continue
             if m.glass:
-                glass.add(m.material)
+                panes.add(m.material)
             else:
                 write_u(raw, m, 255)
                 white.add(m.material)
         changed[member] = bytes(raw)
-        if white or glass:
-            report["models"].setdefault(member, {})["skipped"] = {"white": sorted(white), "glass_untouched": sorted(glass)}
+        if white or panes:
+            report["models"].setdefault(member, {})["skipped"] = {"white": sorted(white), "glass_untouched": sorted(panes)}
     for member, raw in changed.items():
         bundle[low[member]] = raw
     ramp = np.tile(np.arange(256, dtype=np.uint8), (256, 1))
@@ -323,7 +362,7 @@ def stage(out, use_fm4=False, strength=1.0, sigma=SIGMA, floor=FLOOR):
     (out / f"{ALIAS}.zip").write_bytes(payload)
     report["changed_models"] = sorted(changed)
     (out / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
-    np.savez(out / "field.npz", points=points, ao=ao, centres=centres, vis=vis)
+    np.savez(out / "field.npz", **{f"{k}_{name}": v for name, d in saved.items() for k, v in d.items()})
     print("models", len(changed), "->", out / f"{ALIAS}.zip")
 
 
@@ -331,9 +370,9 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("action", choices=["stage"])
     ap.add_argument("out", type=Path)
-    ap.add_argument("--fm4", action="store_true", help="FM4 per-vertex scalar as half-strength detail")
     ap.add_argument("--sigma", type=float, default=SIGMA)
     ap.add_argument("--strength", type=float, default=1.0)
     ap.add_argument("--floor", type=float, default=FLOOR, help="max darkening below the broad panel field (1 = off)")
+    ap.add_argument("--parts", default="body,lamp,cabin")
     args = ap.parse_args()
-    stage(args.out, args.fm4, args.strength, args.sigma, args.floor)
+    stage(args.out, args.strength, args.sigma, args.floor, tuple(args.parts.split(",")))

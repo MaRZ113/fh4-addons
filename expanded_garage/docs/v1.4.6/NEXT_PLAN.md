@@ -1298,3 +1298,23 @@ Draw'ы `_cabin` (`sheltered_cabin_surfaces`) несут салонную при
   `FM_Lighting_Research/mirror_cabin_light.py` (x −0.36 → +0.36).
 - Coverage: the ramp AO is on exterior paint/trim and the cockpit hood/mirror/a_pillar copies. Wheels and brakes keep
   their earlier probe maps, the cockpit its interior/seat/steering maps; lamps, glass and plates carry no AO.
+
+### vertex-ao-05 (Integra): lamps and cabin on the per-vertex field, wheels kept
+
+- Owner on vertex-ao-04: body AO "perfect"; next wheels, optics and cabin (wheels stay if already FM4-like).
+- Native reference (`FM_Lighting_Research/part_ao_stats.py`, AO as the shader reads it, LOD0):
+  - wheels ACU rim p50 100, barrels/lip ~0; ours (earlier probe map) rim 90, barrels 13-38, rotors 74 vs Fiesta rotor
+    map mean 63 → kept as they are;
+  - lamps ACU headlight housing 109-205, inner reflector/bulbs 50-95, taillight 52-184; ours were white (no AO path);
+  - cabin ACU/Fiesta 14-103 per model, overall p50 33; ours (old interior/seat maps) 80-100.
+- Cabin fit (`cabin_calib` in the scratchpad: native interior vertices, occluders = all stock LOD0 opaque models without
+  glass + ground): `0.115 - 0.094 v + 0.859 v (1+n_y)/2`, ACU r 0.53, Fiesta r 0.71, median 35/39 vs 33. Native cabin
+  maps carry texture-level detail a visibility field cannot, hence the lower r than paint.
+- `vertex_ao_probe.py` groups: body (as before), lamp (headlight*/taillight*: the outside field on every non-glass draw),
+  cabin (cockpit/* except panes/needles, exterior interior/seat/steering LODs: own field, σ 5 cm, glass fully open,
+  no seam floor). Result: lamps 104-157, cabin 27-57, steering wheel 45-69 (native ~47); body unchanged; taillight vs
+  body coincident spots |dR8| 131 → 43.
+- Bug: `records()` applied the record's bone on top of its transform, but the converter already writes the bone's
+  world transform into the record (xf = boneSteeringWheelSpindle), so the steering wheel sat at roof height
+  (y 1.11-1.37) — as a target and, since vertex-ao-02, as an occluder above the cowl. Fixed (bone skipped when the
+  record already carries it).
