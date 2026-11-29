@@ -376,14 +376,16 @@ WHEEL_PAINT_SCALE = {"rim": 0.75, "outer_rim": 1.0, "wheel_emblem": 1.0}
 RIM_LEVEL = 138.0   # sRGB median of the rim face after PaintScale: Integra 136, SX4 141 read as grey (owner)
 
 
-def rim_level_scale(pixels, grouped):
+def rim_level_scale(pixels, grouped, name="rim", far=False):
     """Linear PaintScale that brings the median atlas texel under the rim face down to RIM_LEVEL. FM4 tints rims
     with a rim paint we do not carry; the Prius and RUF atlases are lighter (median 211, 198 against 155) and at
     0.75 the face came out white instead of silver (owner). Never brightens. EXPANDED_GARAGE_RIM_LEVEL=off."""
     if pixels is None or os.environ.get("EXPANDED_GARAGE_RIM_LEVEL") == "off":
         return 1.0
+    # The draws of this material at the LODs that sample `pixels` (LOD0 atlas or the far one); the RUF lip
+    # (outer_rim) samples a white atlas patch (201) where the other cars' lips are dark.
     uv = [d.uv0 for draws in grouped.get("wheel", {}).values() for d in draws
-          if d.source_material.casefold() == "rim" and d.lod == 0]
+          if d.source_material.casefold() == name and (d.lod > 0) == far]
     if not uv:
         return 1.0
     uv = np.concatenate(uv) % 1
@@ -443,8 +445,8 @@ def parameters(root, ir, alias, library, grouped):
         else:
             suffix = GRILLE_SOURCES[source]
         scale = wheel_scales.get(name, 1.0) if source == "wheel" else 1.0
-        if source == "wheel" and name == "rim":
-            scale = min(scale, rim_level_scale(textures.pixels(suffix), grouped))
+        if source == "wheel" and name in ("rim", "outer_rim"):
+            scale = min(scale, rim_level_scale(textures.pixels(suffix), grouped, name, far))
         key = (far_name(label) if far else label, member)
         if library_member == STRIPE_PAINT and name in ("race_livery", "race_livery_badge"):
             # Body shells: the opaque atlas. Decal stickers: the atlas cut by its alpha.
