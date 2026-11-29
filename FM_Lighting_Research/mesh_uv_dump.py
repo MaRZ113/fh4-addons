@@ -13,7 +13,10 @@ path, leaf, matsub = sys.argv[1:4]
 z = ZipFile(path)
 for member in [n for n in z.namelist() if leaf.lower() in n.lower() and n.lower().endswith(".modelbin")]:
     raw = z.read(member)
-    items, materials, streams, indices, layouts = maps(raw)
+    try:
+        items, materials, streams, indices, layouts = maps(raw)
+    except ValueError:
+        continue
     for blob in items:
         if blob["tag"] != "Mesh":
             continue

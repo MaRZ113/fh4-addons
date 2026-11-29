@@ -1362,3 +1362,15 @@ Draw'ы `_cabin` (`sheltered_cabin_surfaces`) несут салонную при
   0.097..0.933 × 0.361..0.621 на Prius); vertex AO и part AO этот канал не трогают.
 - Установлено оверлеем live-dash-01: Prius (21 UI-файл), Leaf (2), M3 GTR (22, вместе с гоночной ливреей).
 - В игре не проверено. Отключение: `EXPANDED_GARAGE_LIVE_DASH=off`.
+
+## fleet-ao-02 (installed)
+
+- M3 GTR race livery: separate `<part>livery.modelbin` models (native pattern), PEU_207 carpaint_livery MTPR donor
+  (one diffuse record, BC7), full body coverage (FM4 colour class 24 = the livery itself); liveryBadge decals on the
+  same livery path so a repaint drops them. Needs in-game check: factory colour vs repaint.
+- Decal AO: transparent non-glass draws (badges, emblems, grilles, stickers) keep the source detail UV instead of
+  the glass pane layout; pane-layout AO on badges/grilles 101 -> 0 meshes.
+- Reflectors get vertex AO (white 41 -> 0); brake rotors/calipers get the running-AO profile by default
+  (zero 102 -> 8, the 8 left are tiny caliper badges).
+- Rim levelling: median rim-face texel brought down to sRGB 138 (Integra/SX4 level), never brightens;
+  Prius ~0.39, RUF ~0.45 linear. EXPANDED_GARAGE_RIM_LEVEL=off disables.

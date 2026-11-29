@@ -35,8 +35,10 @@ COCKPIT_BODY = ("hood", "mirror", "a_pillar")
 LAMPS = ("headlight", "taillight")
 CABIN = ("interior", "seat", "steering")
 SKIP = ("glass", "plate", "gauge")
-SKIP_MATERIALS = ("glass", "window", "light", "lens", "emissive", "gauge", "mirror", "defrost", "reflector",
-                  "shadow", "blur")
+# Reflectors take the field: fog lamps sit in the bumper models (body group), and their reflectors read 255
+# next to the lamp-model reflectors (Prius, owner). EXPANDED_GARAGE_REFLECTOR_AO=off: skipped as before.
+SKIP_MATERIALS = ("glass", "window", "light", "lens", "emissive", "gauge", "mirror", "defrost", "shadow", "blur") + (
+    ("reflector",) if os.environ.get("EXPANDED_GARAGE_REFLECTOR_AO") == "off" else ())
 KEEP_MATERIALS = ("black_glass",)
 
 

@@ -216,13 +216,6 @@ class Textures:
             return None
         from .fh4_presentation import swatch_bc7
         image = pixels.copy()
-        if role in ("livery", "livery_mask"):
-            from .fh4 import livery_alpha
-            alpha = livery_alpha(pixels)
-            if role == "livery_mask":
-                image[..., :3] = alpha[..., None]
-            else:
-                image[..., 3] = alpha
         if role == "opac":
             image[..., :3] = pixels[..., 3:4]
         elif role == "outline":
@@ -303,6 +296,24 @@ def badge_parameters(library, diffuse, opacity, gloss=STICKER_GLOSS):
         {DIFFUSE:diffuse, OPACITY:opacity})
 
 
+def race_livery_block(library, diffuse):
+    """The native PEU_207Super2000_07 hoodLivery_a carpaint_livery parameters (one record: the livery diffuse)
+    on our atlas. The library defaults plus a mask (live-dash-01) never showed in game (owner)."""
+    from zipfile import ZipFile
+    from .fh4 import previous_readers
+
+    donor = library.parent.parent / "PEU_207Super2000_07.zip"
+    with ZipFile(donor) as archive:
+        path = next(n for n in archive.namelist() if n.casefold() == "scene/exterior/hood/hoodlivery_a.modelbin")
+        data = archive.read(path)
+    _, geometry = previous_readers()
+    matt = next(b for b in geometry.blobs(data) if b["tag"] == "MatI" and b["name"] == "carpaint_livery")
+    inner = data[matt["offset"]:matt["offset"] + matt["size"]]
+    parameter = next(b for b in geometry.blobs(inner) if b["tag"] == "MTPR")
+    block = inner[parameter["offset"]:parameter["offset"] + parameter["size"]]
+    return tuple(parameter["version"]), fh4_mtpr.set_textures(block, {LIVERY_DIFFUSE: diffuse}, parameter["version"])
+
+
 def stripe_block(library, opacity):
     """Take the native 2005 Ford GT stripe's render parameters and bind the GTX1 mask."""
     from zipfile import ZipFile
@@ -362,6 +373,27 @@ def lens_tints(grouped, textures):
 WHEEL_PAINT_SCALE = {"rim": 0.75, "outer_rim": 1.0, "wheel_emblem": 1.0}
 
 
+RIM_LEVEL = 138.0   # sRGB median of the rim face after PaintScale: Integra 136, SX4 141 read as grey (owner)
+
+
+def rim_level_scale(pixels, grouped):
+    """Linear PaintScale that brings the median atlas texel under the rim face down to RIM_LEVEL. FM4 tints rims
+    with a rim paint we do not carry; the Prius and RUF atlases are lighter (median 211, 198 against 155) and at
+    0.75 the face came out white instead of silver (owner). Never brightens. EXPANDED_GARAGE_RIM_LEVEL=off."""
+    if pixels is None or os.environ.get("EXPANDED_GARAGE_RIM_LEVEL") == "off":
+        return 1.0
+    uv = [d.uv0 for draws in grouped.get("wheel", {}).values() for d in draws
+          if d.source_material.casefold() == "rim" and d.lod == 0]
+    if not uv:
+        return 1.0
+    uv = np.concatenate(uv) % 1
+    height, width = pixels.shape[:2]
+    rgb = pixels[np.clip((uv[:, 1] * height).astype(int), 0, height - 1),
+                 np.clip((uv[:, 0] * width).astype(int), 0, width - 1), :3].astype(np.float32)
+    median = float(np.median(rgb @ np.array([0.299, 0.587, 0.114], np.float32)))
+    return 1.0 if median <= RIM_LEVEL else (RIM_LEVEL / median) ** 2.2
+
+
 def wheel_paint_scales(root, ir):
     import re
     scales = dict(WHEEL_PAINT_SCALE)
@@ -411,11 +443,14 @@ def parameters(root, ir, alias, library, grouped):
         else:
             suffix = GRILLE_SOURCES[source]
         scale = wheel_scales.get(name, 1.0) if source == "wheel" else 1.0
+        if source == "wheel" and name == "rim":
+            scale = min(scale, rim_level_scale(textures.pixels(suffix), grouped))
         key = (far_name(label) if far else label, member)
-        if library_member == STRIPE_PAINT and name == "race_livery":
-            diffuse, mask = textures.swatch(suffix, "livery"), textures.swatch(suffix, "livery_mask")
-            if diffuse and mask:
-                out[key] = _block(library, STRIPE_PAINT, {}, {LIVERY_DIFFUSE: diffuse, LIVERY_MASK: mask})
+        if library_member == STRIPE_PAINT and name in ("race_livery", "race_livery_badge"):
+            # Body shells: the opaque atlas. Decal stickers: the atlas cut by its alpha.
+            diffuse = textures.swatch(suffix, "diff" if name == "race_livery" else "livery")
+            if diffuse:
+                out[key] = race_livery_block(library, diffuse)
             continue
         if library_member == STRIPE_PAINT:
             opacity = textures.swatch(suffix, "opac")

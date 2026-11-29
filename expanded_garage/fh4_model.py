@@ -303,9 +303,16 @@ def pack_streams(draw):
     attrs = np.zeros((len(p), 36), dtype=np.uint8)
     attrs[:, 0:4] = np.rint(np.clip(n[:, 1:], -1, 1) * 32767).astype("<i2").view(np.uint8)
     transforms = []
-    glass = draw.transparent or glass_family(draw.target_material)
+    # Only glass and lamp shaders read pane masks through TEXCOORD2-3. Other see-through draws (stickers, stripes,
+    # race liveries, mesh grilles) are paint-side surfaces whose TEXCOORD2 is the AO ramp; with the pane layout
+    # the ramp read a planar 0..1 coordinate, so a logo or grille came out black on one side of the car and
+    # white on the other (Gumpert, Prius, owner). EXPANDED_GARAGE_DECAL_AO=off: every transparent draw as a pane.
+    see_through = draw.target_material.casefold().startswith(
+        ("exterior_glass/", "interior_glass/", "exterior_litglass/", "exterior_lights/"))
+    decal = draw.transparent and not see_through and os.environ.get("EXPANDED_GARAGE_DECAL_AO") != "off"
+    glass = (draw.transparent and not decal) or glass_family(draw.target_material)
     # Glass keeps the pre-visual-29 layout: FM4's UV1 (or the planar pane) and TANGENT1 = TANGENT0.
-    source_detail = os.environ.get("EXPANDED_GARAGE_DETAIL_UV") == "source" or glass
+    source_detail = os.environ.get("EXPANDED_GARAGE_DETAIL_UV") == "source" or glass or decal
     detail = draw.uv1 if source_detail else detail_uv(p, n, draw.uv1, draw.target_material)
     channels = [draw.uv0, detail]
     if glass:

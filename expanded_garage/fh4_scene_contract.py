@@ -102,7 +102,8 @@ class NativeCarSceneContract:
         groups = {}
         for part in self.parts:
             owned = [m for m in models if m.kind in ("exterior", "cockpit") and m.component in part.components]
-            if sum(m.kind == "exterior" for m in owned) != len(part.components):
+            # A part may own a second exterior model, its race livery (fh4.livery_draws).
+            if len({m.component for m in owned if m.kind == "exterior"}) != len(part.components):
                 raise ValueError(f"Unbuilt source variants {part.components}")
             groups.setdefault(part.family.part_type, []).append((part, owned))
         for kind, entries in groups.items():

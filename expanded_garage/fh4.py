@@ -1034,6 +1034,7 @@ def make_models(root, ir, identity, library):
             for key, draws in grouped[kind].items():
                 if kind == "exterior" or key.casefold().startswith("hood"):
                     draws.extend(atlas_stripe_overlays(root, ir, draws))
+        race_livery_badges(ir, grouped)
     # Live digital dash (fh4_live_dash): the FM4 scene as the car's native UI page, shown through
     # specificuse/digitalgauge, which reads the page via TEXCOORD2 (here the display's frame UV).
     from . import fh4_live_dash
@@ -1222,9 +1223,14 @@ def make_models(root, ir, identity, library):
             return 39 if near == "both_views" else 0
 
         def emit(kind, key, draws, bone=0, translation=(0.0, 0.0, 0.0), attachment=None, component=None,
-                 path=None, rig=None, mesh_bone=False, rotation=(0.,0.,0.,1.)):
-            if running_ao and kind in ("wheel", "brake"):
-                role = "wheel" if kind=="wheel" else key.casefold()[:-2]
+                 path=None, rig=None, mesh_bone=False, rotation=(0.,0.,0.,1.), view_key=None):
+            # view_key: the part a split model (race livery) shares camera masks, AO and parameters with.
+            part_key = view_key or key
+            role = "wheel" if kind=="wheel" else key.casefold()[:-2]
+            # Brakes without source AO read a white corner texel (Gumpert discs far too bright, owner; no car of
+            # fleet-ao-01 had rotor or caliper AO): the geometric profile is on for them by default.
+            # EXPANDED_GARAGE_RUNNING_AO=off skips it.
+            if (running_ao and kind in ("wheel", "brake")) or (kind == "brake" and running_mode != "off"):
                 if role in fh4_running_ao.LABELS and not ao_paths.get((kind,key)):
                     # Brake coordinates use the outward-facing left-wheel frame.
                     unturned_right = (kind == "brake" and key[-2:].upper().startswith("R")
@@ -1239,7 +1245,7 @@ def make_models(root, ir, identity, library):
             for draw in draws:
                 # Sheltered `_cabin` splits of exterior parts carry the cockpit binding of the same section.
                 sheltered = kind == "exterior" and draw.name.endswith("_cabin")
-                mat = surface_binding(draw.source_material,"cockpit" if sheltered else kind,key)
+                mat = surface_binding(draw.source_material,"cockpit" if sheltered else kind,part_key)
                 if mat.member != draw.target_material:
                     raise ValueError("Inconsistent material semantics during scene emission")
                 materials[(kind,key,draw.source_material)] = {"role":kind,"component":key,"source":draw.source_material,
@@ -1281,14 +1287,14 @@ def make_models(root, ir, identity, library):
                 # bone, vertices in that bone's frame; the GSF pose reaches meshes, not Carbin attachments.
                 component_rig, rigid_bone = bones, attachment.index
                 bone, translation, rotation = 0, (0.0, 0.0, 0.0), (0., 0., 0., 1.)
-            near = view_split(kind, key)
-            parameters = {**car_parameters, **component_parameters.get((kind, key.casefold()), {})}
+            near = view_split(kind, part_key)
+            parameters = {**car_parameters, **component_parameters.get((kind, part_key.casefold()), {})}
             payloads[path], mask = fh4_model.assemble(draws, component_rig, rigid_bone, shadows=kind != "cockpit",
                                                       fill_near=near == "fill", parameters=parameters,
                                                       weather=kind == "exterior"
                                                       and os.environ.get("EXPANDED_GARAGE_MESH_WEATHER") != "off")
             models.append(Model(path, kind, mask, bone, translation, component or key.casefold(), rotation,
-                                draw=view_mask(kind, key, near), ao=ao_paths.get((kind, key), "")))
+                                draw=view_mask(kind, part_key, near), ao=ao_paths.get((kind, part_key), "")))
 
         for kind in ("exterior", "cockpit"):
             for key, draws in sorted(grouped[kind].items()):
@@ -1311,7 +1317,12 @@ def make_models(root, ir, identity, library):
                         # Dial faces also live in the cabin body (FM4 `interior`: gauge_emissive, digital_gauge).
                         faces = [d for d in draws if d.source_material.casefold() in GAUGE_FACES]
                         draws = draws + gauge_backing(faces, kind, key)
-                    emit(kind, key, draws,attachment=attachments.get(key))
+                    draws, livery = livery_draws(draws)
+                    if draws:
+                        emit(kind, key, draws,attachment=attachments.get(key))
+                    if livery:
+                        emit(kind, key + LIVERY_MODEL, livery, attachment=attachments.get(key),
+                             component=key.casefold(), view_key=key)
         paint = None
         colors = rows_for(rows, "Combo_Colors") if "Combo_Colors" in rows else []
         if colors:
@@ -1566,6 +1577,8 @@ def plate_omitted(rows):
 STRIPE_OFFSET_M = 0.001
 STRIPE_MIN_SHARE = 0.02    # FM4 road bodies: 0-1 % of body triangles over atlas alpha (SX4 0, BMW 0, Apollo 1)
 RACE_LIVERY = "race_livery"
+RACE_LIVERY_BADGE = "race_livery_badge"
+LIVERY_MODEL = "livery"
 
 
 def race_livery(ir):
@@ -1695,11 +1708,6 @@ def atlas_stripe_overlays(root, ir, draws, cache={}):
         return cache[key]
 
     out = []
-    if race:
-        binding = bind_surface(RACE_LIVERY, "exterior", "body")
-        draws[:] = [replace(d, source_material=RACE_LIVERY, target_material=binding.member,
-                            transparent=binding.transparent)
-                    if d.source_material.casefold() == "liverybadge" else d for d in draws]
     for d in draws:
         if d.source_material.casefold() not in ("body", "body_2"):
             continue
@@ -1711,12 +1719,18 @@ def atlas_stripe_overlays(root, ir, draws, cache={}):
         alpha = atlas_alpha("/nodamage_lod0.xds" if d.lod == 0 else "/nodamage.xds")
         if alpha is None:
             continue
-        height, width = alpha.shape
-        uv = d.uv0[d.indices] % 1                                     # (n, 3, 2)
-        samples = np.concatenate([uv, uv.mean(axis=1, keepdims=True)], axis=1)
-        a = alpha[np.clip((samples[..., 1] * height).astype(int), 0, height - 1),
-                  np.clip((samples[..., 0] * width).astype(int), 0, width - 1)]
-        hit = (a > 16).any(axis=1)
+        if race:
+            # FM4 race cars carry one stock colour of class 24 ("Odd", BMW_6_M3GTR_01): the colour stands for the
+            # livery, and the whole painted body is the atlas, white included. The shell covers every body
+            # triangle with the opaque atlas; a repaint hides it and leaves the plain paint (owner).
+            hit = np.ones(len(d.indices), bool)
+        else:
+            height, width = alpha.shape
+            uv = d.uv0[d.indices] % 1                                     # (n, 3, 2)
+            samples = np.concatenate([uv, uv.mean(axis=1, keepdims=True)], axis=1)
+            a = alpha[np.clip((samples[..., 1] * height).astype(int), 0, height - 1),
+                      np.clip((samples[..., 0] * width).astype(int), 0, width - 1)]
+            hit = (a > 16).any(axis=1)
         if not hit.any() or (not race and hit.mean() < STRIPE_MIN_SHARE):
             continue
         tri = d.indices[hit]
@@ -1730,6 +1744,34 @@ def atlas_stripe_overlays(root, ir, draws, cache={}):
                            indices=remap.reshape(-1, 3).astype(d.indices.dtype),
                            **({"color": d.color[used]} if getattr(d, "color", None) is not None else {})))
     return out
+
+
+def race_livery_badges(ir, grouped):
+    """FM4 liveryBadge decal shells of a race car (sponsor stickers, the A-pillar stars) join the factory livery
+    as `race_livery_badge` (atlas colour cut by the atlas alpha), so a repaint removes them with the livery."""
+    from .fh4_material_contract import surface_binding as bind_surface
+    if not race_livery(ir):
+        return 0
+    moved = 0
+    for kind in ("exterior", "cockpit"):
+        for key, draws in grouped[kind].items():
+            for i, d in enumerate(draws):
+                if d.source_material.casefold() == "liverybadge":
+                    binding = bind_surface(RACE_LIVERY_BADGE, kind, key)
+                    draws[i] = replace(d, source_material=RACE_LIVERY_BADGE, target_material=binding.member,
+                                       transparent=binding.transparent)
+                    moved += 1
+    return moved
+
+
+def livery_draws(draws):
+    """(rest, livery) split of a section: native race cars draw the livery as separate models next to the part
+    (PEU_207Super2000_07 hood_a + hoodLivery_a, material flag 2). Inside the part model our shells never
+    showed in game (owner, live-dash-01). EXPANDED_GARAGE_LIVERY_MODELS=off: keep them in the part model."""
+    if os.environ.get("EXPANDED_GARAGE_LIVERY_MODELS") == "off":
+        return draws, []
+    livery = [d for d in draws if d.source_material.casefold() in (RACE_LIVERY, RACE_LIVERY_BADGE)]
+    return [d for d in draws if d.source_material.casefold() not in (RACE_LIVERY, RACE_LIVERY_BADGE)], livery
 
 
 def brake_mounts(brakes):
