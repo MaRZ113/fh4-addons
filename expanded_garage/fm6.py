@@ -156,14 +156,20 @@ def adapt_material_shaders(members, media, target):
 
 
 FM6_PAINT_TILING = 0x3f770dfc
+# FM6 detail tiling float, normal and opacity texture hashes (same GUIDs as FH4's mask textures, other names).
+FM6_PAINT_DETAIL = {FM6_PAINT_TILING, 0x5bb7da76, 0x66e53f62}
 
 
 def native_paint_parameters(members):
-    """Drop FM6-only detail records from MatIs on the FH4 library car paint.
+    """Turn FM6 detail car paint MatIs into the plain native FH4 car paint.
 
-    Native FH4 car paint MatIs (558 sampled on 40 cars) never carry the float 0x3f770dfc or a texture
-    record; FM6 gives some painted panels a screw/keyhole normal with tiling 8.0. The Aztek front bumper
-    (one of them) went black with a custom colour while the plain body repainted (owner)."""
+    FM6 gives some painted panels a screw/keyhole detail: float 0x3f770dfc (tiling 8.0), normal and opacity
+    textures under FM6 parameter hashes, two enabling bools and ATST 1 (masked). Native masked car paint
+    (ATST 1: 150 of 3614 carpaint MatIs on 200 cars) always carries its opacity texture under FH4 hashes, so
+    the FM6 textures were not read and the Aztek front bumper went black with a custom colour (owner); once
+    only the textures were dropped, the mask read empty and the bumper vanished (owner). Such MatIs (and an
+    ATST 1 one left without any texture) become unmasked car paint: ATST 0, the FM6 records, textures and
+    mask bools dropped, other floats kept (zero trailer when nothing is left, as on the native body)."""
     if os.environ.get("EXPANDED_GARAGE_FM6_PAINT_DETAIL") == "keep":
         return {}
     changed = {}
@@ -179,16 +185,21 @@ def native_paint_parameters(members):
                 continue
             inner = list(assets.chunks(chunk.data))
             at = next((j for j, c in enumerate(inner) if c.name == "MTPR"), None)
-            if at is None:
+            head = next((j for j, c in enumerate(inner) if c.name == "MATI"), None)
+            if at is None or head is None:
                 continue
             records, trailer = fh4_mtpr.parse(inner[at].data, inner[at].version)
-            if not any(r[0] == FM6_PAINT_TILING and r[1] == fh4_mtpr.FLOAT for r in records):
+            masked = any(tag == "ATST" and value[:1] != b"\0" for tag, _, value in inner[head].meta)
+            detail = any(r[0] in FM6_PAINT_DETAIL for r in records)
+            if not (detail or masked and not any(r[1] == fh4_mtpr.TEXTURE for r in records)):
                 continue
-            kept = [r for r in records if not (r[0] == FM6_PAINT_TILING or r[1] == fh4_mtpr.TEXTURE)]
-            if len(kept) == len(records):
-                continue
+            kept = [r for r in records if r[0] not in FM6_PAINT_DETAIL and r[1] not in (fh4_mtpr.TEXTURE, fh4_mtpr.BOOL)]
             inner[at] = fh4_model.Chunk("MTPR", inner[at].version,
-                                        fh4_mtpr.build(kept, trailer, inner[at].version), inner[at].meta)
+                                        fh4_mtpr.build(kept, trailer if kept else bytes(len(trailer)),
+                                                       inner[at].version), inner[at].meta)
+            inner[head] = fh4_model.Chunk("MATI", inner[head].version, inner[head].data,
+                                          tuple((tag, flags, bytes(len(value))) if tag == "ATST"
+                                                else (tag, flags, value) for tag, flags, value in inner[head].meta))
             chunks[i] = fh4_model.Chunk(chunk.name, chunk.version, fh4_model.bundle(inner), chunk.meta)
             changed[path] = changed.get(path, 0) + len(records) - len(kept)
             dirty = True

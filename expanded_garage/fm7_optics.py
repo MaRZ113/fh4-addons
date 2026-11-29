@@ -196,6 +196,94 @@ def diffuse_in_normal_slot(members):
     return fixed
 
 
+LITE_GLASS = b"gls_ml_ch11withch1mask.materialbin"
+LITE_TEXTURE, LITE_INTENSITY, LITE_TILING, LITE_COLOR, BASE_COLOR = (
+    0x44ec5833, 0x6f45c5f1, 0x2d8102b4, 0x9bced46e, 0x1925d9bf)
+
+
+def _lite_sections(raw):
+    """(chunk index, MatI name, inner chunks, MTPR index, records) of lit lamp layers on LITE_GLASS."""
+    for i, chunk in enumerate(fm7_assets.chunks(raw)):
+        if chunk.name != "MatI" or not chunk.data.startswith(b"burG") or LITE_GLASS not in chunk.data.lower():
+            continue
+        inner = list(fm7_assets.chunks(chunk.data))
+        at = next((j for j, c in enumerate(inner) if c.name == "MTPR"), None)
+        if at is None:
+            continue
+        records = fh4_mtpr.parse(inner[at].data, inner[at].version)[0]
+        name = next(value for tag, _, value in chunk.meta if tag == "Name")
+        yield i, name, inner, at, records
+
+
+def lit_glass_lite_defaults(members):
+    """Give lit layers of the masked lamp glass their emissive-pattern parameters.
+
+    On gls_ml_ch11withch1mask the emissive pattern defaults to the `ch1_normao_diffopac_lite` placeholder
+    (the letters "CH1") at intensity 1.0, tiled 5x5, tinted orange (1, .665, .418). Native lit layers set
+    intensity (0.035 on 212 of 302 sampled MatIs), and the FM7 Lincoln left/centre brake layers do too, but
+    its right brake layer and every reverse layer do not: "CH1" debris and orange light in the right tail
+    lamp (owner). A layer with a light function and none of texture/intensity takes the records its mirrored
+    twin (same MatI name, glass l<->r) has, else intensity 0.035, tiling 1x1 and its own base colour.
+    EXPANDED_GARAGE_LITE_DEFAULTS=source keeps the source."""
+    if os.environ.get("EXPANDED_GARAGE_LITE_DEFAULTS") == "source":
+        return 0
+    lamps = {path: list(_lite_sections(raw)) for path, raw in members.items()
+             if path.endswith(".modelbin") and LITE_GLASS in raw.lower()}
+    templates = {}
+    for sections in lamps.values():
+        for *_, records in sections:
+            for record in records:
+                templates.setdefault(record[0], record)
+    if not all(key in templates for key in (LITE_INTENSITY, LITE_TILING, LITE_COLOR)):
+        return 0
+    fixed = 0
+    for path, sections in lamps.items():
+        name = leaf(path)
+        twin_name = re.sub(r"^glass([lr])", lambda m: "glass" + "rl"["lr".index(m[1])], name)
+        twin = next((p for p in lamps if p != path and leaf(p) == twin_name), None)
+        raw = members[path]
+        chunks = list(fm7_assets.chunks(raw))
+        dirty = False
+        for i, mati, inner, at, records in sections:
+            values = {key: (kind, offset, record) for key, kind, offset, record in records}
+            function = values.get(FUNCTIONS[0])
+            if (function is None or not struct.unpack_from("<i", function[2], function[1])[0]
+                    or LITE_TEXTURE in values or LITE_INTENSITY in values):
+                continue
+            donor = next(({k: r for k, *_, r in recs} for _, other, _, _, recs in lamps.get(twin, ())
+                          if other == mati and any(k == LITE_INTENSITY for k, *_ in recs)), None)
+            added = []
+            for key in (LITE_INTENSITY, LITE_TILING, LITE_COLOR):
+                if key in values:
+                    continue
+                if donor is not None and key in donor:
+                    added.append(donor[key])
+                    continue
+                _, _, offset, record = templates[key]
+                if key == LITE_INTENSITY:
+                    value = struct.pack("<f", 0.035)
+                elif key == LITE_TILING:
+                    value = struct.pack("<2f", 1.0, 1.0)
+                elif BASE_COLOR in values:
+                    _, base_at, base = values[BASE_COLOR]
+                    value = base[base_at:base_at + 16]
+                else:
+                    value = struct.pack("<4f", 1.0, 1.0, 1.0, 1.0)
+                added.append(record[:offset] + value + record[offset + len(value):])
+            if not added:
+                continue
+            kept, trailer = fh4_mtpr.parse(inner[at].data, inner[at].version)
+            rebuilt = [(0, 0, 0, record) for *_, record in kept] + [(0, 0, 0, record) for record in added]
+            inner[at] = fh4_model.Chunk("MTPR", inner[at].version,
+                                        fh4_mtpr.build(rebuilt, trailer, inner[at].version), inner[at].meta)
+            chunks[i] = fh4_model.Chunk(chunks[i].name, chunks[i].version, fh4_model.bundle(inner), chunks[i].meta)
+            fixed += 1
+            dirty = True
+        if dirty:
+            members[path] = fh4_model.bundle(chunks)
+    return fixed
+
+
 def remap_masked_tail_glass(members):
     reverse_variants = set()
     for path, raw in members.items():
@@ -243,6 +331,8 @@ def convert_materials(members, source_rig, split_head, turn_flares):
         report["diffuse_in_normal_slot"] += count
     if count := remap_masked_tail_glass(members):
         report["masked_tail_lens_roles"] += count
+    if count := lit_glass_lite_defaults(members):
+        report["lit_glass_lite_defaults"] += count
     for path, data in members.items():
         name = leaf(path)
         if ("/exterior/bumperr/" not in path or not REAR_MARKER_GLASS.fullmatch(name)

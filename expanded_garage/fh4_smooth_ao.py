@@ -154,7 +154,7 @@ def mixed_glass_shell(draws):
 
 
 def borders_body_shell(component):
-    return component.casefold().startswith(('bumperf','bumperr','skirt'))
+    return component.casefold().startswith(('bumperf','bumperr','skirt','trunk','hood'))
 
 
 def parts(alias, grouped, nonstock):
@@ -168,8 +168,14 @@ def parts(alias, grouped, nonstock):
         return {},{}
     fields = []
     stock_inputs = [(d.positions,d.normals,d.indices) for d in stock]
-    neutral_shell = any(mixed_glass_shell(grouped[key]) for key in parts
-                        if key.casefold().startswith('body') and key.casefold() not in nonstock)
+    # The body shell stays unbaked (white) on every car: its many small charts showed light polygons in the
+    # showroom close-ups (FM4 ports, owner-accepted `sky-smooth-white-body`; Cayman front fender, phase 16).
+    # Panels meeting the shell (bumpers, skirts, trunk, hood) stay unbaked too, so no seam against it; the rest
+    # are weakened (NEUTRAL_SHELL_STRENGTH). EXPANDED_GARAGE_SMOOTH_AO_BODY=bake: shell baked unless
+    # it carries a black glass frit (the previous rule).
+    neutral_shell = (os.environ.get("EXPANDED_GARAGE_SMOOTH_AO_BODY") != "bake"
+                     or any(mixed_glass_shell(grouped[key]) for key in parts
+                            if key.casefold().startswith('body') and key.casefold() not in nonstock))
 
     def shared_field():
         if not fields:
@@ -181,7 +187,8 @@ def parts(alias, grouped, nonstock):
         original = grouped[key]
         # Some old body meshes combine the painted shell with glass frit that has independent UV conventions.
         # Preserve the owner-verified neutral shell treatment for such a model.
-        if mixed_glass_shell(original) or (neutral_shell and borders_body_shell(key)):
+        if mixed_glass_shell(original) or (neutral_shell and (key.casefold().startswith('body')
+                                                               or borders_body_shell(key))):
             continue
         draws, side = fh4_part_ao.unwrap(parts[key])
         if not side:

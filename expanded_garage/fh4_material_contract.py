@@ -295,6 +295,13 @@ def surface_binding(label, component_kind="", component=""):
         return bind("exterior_misc/rubbertrim")
     if name.startswith("grille"):
         return bind("exterior_metal/metal_radiator",fidelity="missing_grille_mask")
+    # FM `black` is the void behind vents and grilles that fakes depth. On the glossy exterior plastic it shone
+    # and took the weather layer: snow settled inside the Cayman side intakes (owner, phase 16). Native cars use
+    # specificuse/zeroblack (simplediffuse shader: no gloss, normals or weather) on 814 exterior models
+    # (engine and trunk bays). EXPANDED_GARAGE_VOID_BLACK=plastic: the glossy plastic binding.
+    if (name == "black" and component_kind in ("exterior", "wheel", "brake")
+            and os.environ.get("EXPANDED_GARAGE_VOID_BLACK") != "plastic"):
+        return bind("specificuse/zeroblack", fidelity="source_void_black")
     if name in {"black","interior","plastic","plastic2","bump_plastic","bump_plastic2"}:
         return bind("interior_plastic/plastic" if component_kind=="cockpit" else "exterior_plastic/plastic_smooth")
     if name in {"wood","mottled"}:
