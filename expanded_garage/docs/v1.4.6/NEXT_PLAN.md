@@ -1213,3 +1213,8 @@ Draw'ы `_cabin` (`sheltered_cabin_surfaces`) несут салонную при
 - У нативных машин есть машинные файлы, которых у нас нет: `Textures/Damage/impactMask.swatchbin` (грузится по имени),
   `Textures/ground_AO.swatchbin`, `Textures/ProxyLOD.swatchbin`, анимации дворников. Проба `rain-test-01`: EG Prius с
   этими тремя текстурами от ACU (`.scratch/fm7-to-fh4/donor_textures_patch.py`). Ждёт проверки под дождём.
+- `rain-test-01` (impactMask/ground_AO/ProxyLOD от ACU) капель не дал. У FM6/FM7/FH3-машин капли есть — значит, дело
+  в данных. Найдено отличие заголовка Mesh: байты 18–19 у нативных и FM6/FM7 наружных мешей = `01 01` (маски LOD 3–32,
+  и тени; на маске 64 — `00 00`), у FM4-конвертера — `00 00` везде (байт 18 — роль колёсного меша). У MRZ без капель
+  именно заменённые капот и багажник (`00 00`). Проба `rain-test-02`: EG Prius, `01 01` на 1989 наружных мешах
+  (`.scratch/fm7-to-fh4/mesh_weather_bytes_patch.py`, поверх rain-test-01).
