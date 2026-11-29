@@ -45,6 +45,10 @@ GLASS_PATHS = (b"exterior_glass", b"interior_glass", b"blackglass")
 CELL = 0.02
 # 3 cm left ray/voxel noise and FM4-scalar detail as patches on the doors and trunk (owner, vertex-ao-02).
 SIGMA = 0.08
+# Panel edges rolling into the door/panel gaps stayed visibly dark at 8 and 11 cm alike (owner, vertex-ao-03): a vertex
+# may be at most FLOOR darker than the broad (BROAD, no normal agreement, 2 cm depth) field of its panel.
+FLOOR = 0.08
+BROAD = 0.15
 # Ground and tyres (HON_IntegraR_00 IR corners: hub y 0.182, radius 0.298, width 0.195).
 CORNERS = {"LF": (-0.754, 0.182, 1.290), "RF": (0.754, 0.182, 1.289),
            "LR": (-0.754, 0.181, -1.254), "RR": (0.754, 0.182, -1.256)}
@@ -166,7 +170,7 @@ def stock(stem):
     return m is None or m.group(2) in ("", "a")
 
 
-def field_at(cells_p, cells_n, cells_v, points, point_n, sigma=SIGMA, depth=0.004):
+def field_at(cells_p, cells_n, cells_v, points, point_n, sigma=SIGMA, depth=0.004, agree_power=2):
     """Gaussian surface average of cell values (and normals) at arbitrary points (same weights as _smooth_cells)."""
     reach = 2 * sigma
     h = np.floor(cells_p / reach).astype(np.int64)
@@ -192,7 +196,7 @@ def field_at(cells_p, cells_n, cells_v, points, point_n, sigma=SIGMA, depth=0.00
         cn = cells_n[cand]
         dn = np.einsum("ijk,jk->ij", d, cn)
         dt2 = np.maximum(np.einsum("ijk,ijk->ij", d, d) - dn * dn, 0)
-        agree = np.clip(point_n[rows] @ cn.T, 0, 1) ** 2   # an inner face never averages the outer skin
+        agree = np.clip(point_n[rows] @ cn.T, 0, 1) ** agree_power   # an inner face never averages the outer skin
         w = agree * np.exp(-dt2 / (2 * sigma * sigma) - dn * dn / (2 * depth * depth))
         total = w.sum(1)
         ok = total > 1e-6
@@ -202,7 +206,7 @@ def field_at(cells_p, cells_n, cells_v, points, point_n, sigma=SIGMA, depth=0.00
     return value, normal / np.maximum(length, 1e-9), length[:, 0] > 1e-6
 
 
-def stage(out, use_fm4=False, strength=1.0, sigma=SIGMA):
+def stage(out, use_fm4=False, strength=1.0, sigma=SIGMA, floor=FLOOR):
     with ZipFile(HOST / CAR) as z:
         bundle = {n: z.read(n) for n in z.namelist()}
     low = {n.lower(): n for n in bundle}
@@ -253,9 +257,16 @@ def stage(out, use_fm4=False, strength=1.0, sigma=SIGMA):
     ny = np.where(ok, smooth_n[:, 1], normals[:, 1])
     a, b, c = FIT
     ao = a + b * value + c * value * (1 + ny) / 2
+    if floor < 1:
+        broad, broad_n, bok = field_at(centres, cell_n, vis, points, normals, BROAD, 0.02, 0)
+        bny = np.where(bok, broad_n[:, 1], normals[:, 1])
+        broad = a + b * broad + c * broad * (1 + bny) / 2
+        lifted = ao < broad - floor
+        print("seam floor lifts", int(lifted.sum()), "of", len(ao), flush=True)
+        ao = np.maximum(ao, broad - floor)
     ao = 1 - strength * (1 - np.clip(ao, 0, 1))
     authored = source_points(SOURCE) if use_fm4 else {}
-    report = {"fit": FIT, "strength": strength, "fm4_detail": use_fm4, "sigma": sigma, "models": {}}
+    report = {"fit": FIT, "strength": strength, "fm4_detail": use_fm4, "sigma": sigma, "floor": floor, "models": {}}
     at = 0
     changed = {}
     for member, m in draws:
@@ -323,5 +334,6 @@ if __name__ == "__main__":
     ap.add_argument("--fm4", action="store_true", help="FM4 per-vertex scalar as half-strength detail")
     ap.add_argument("--sigma", type=float, default=SIGMA)
     ap.add_argument("--strength", type=float, default=1.0)
+    ap.add_argument("--floor", type=float, default=FLOOR, help="max darkening below the broad panel field (1 = off)")
     args = ap.parse_args()
-    stage(args.out, args.fm4, args.strength, args.sigma)
+    stage(args.out, args.fm4, args.strength, args.sigma, args.floor)

@@ -1282,3 +1282,19 @@ Draw'ы `_cabin` (`sheltered_cabin_surfaces`) несут салонную при
   полупрозрачный окклюдер, салон — окклюдер, a_pillar — цель (то же поле, совпадающие грани равны). Кузов p50 176
   (ACU 178), юбки ~110 (102), багажник 153, капот ~240 (222). Боковая полоса: отклонение 10-см ячеек 17 (было 21,
   ACU 20). Швы: медиана −7…+1. Остаток совпадений: 3 треугольника у задних фонарей, 7 у основания зеркала.
+
+### vertex-ao-04 (Integra): seam floor, cabin light on the driver's side
+
+- Owner on vertex-ao-03: AO "much better", door joints still slightly visible. Wider smoothing (11 cm) changed nothing
+  (side-band deviation 16.9 → 16.6): the dark line is the panel edge rolling into the gap, which normal-agreement
+  weighting rightly keeps apart from the skin. Fix: a vertex may be at most 0.08 (≈20 R8) darker than the broad field of
+  its panel (15 cm, no normal agreement, 2 cm depth). Lifts 20 % of vertices; body short-edge steps p95 24.6 → 18.1,
+  trunk 18.2 → 15.2, cockpit hood copy 45 → 30; medians (body 177, skirts 109/118, trunk 153) unchanged; overlap audit
+  unchanged (a_pillar vs body |dR8| 0).
+- Cabin light: `light_rig` placed the donor's (ACU, left-hand drive) interior light at its normalised position, so every
+  right-hand-drive port was lit from the passenger side. 174 of 755 native cars carry it at +x (AST_*, UK/AU Fords).
+  `light_rig(..., driver_side)` now mirrors the interior light (u → 1 − u, quaternion (x, −y, −z, w)) for driver side R;
+  `EXPANDED_GARAGE_CABIN_LIGHT_MIRROR=off` keeps the donor side. The installed Integra gets the same fix through
+  `FM_Lighting_Research/mirror_cabin_light.py` (x −0.36 → +0.36).
+- Coverage: the ramp AO is on exterior paint/trim and the cockpit hood/mirror/a_pillar copies. Wheels and brakes keep
+  their earlier probe maps, the cockpit its interior/seat/steering maps; lamps, glass and plates carry no AO.

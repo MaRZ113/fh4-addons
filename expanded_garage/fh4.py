@@ -210,10 +210,14 @@ def light_role(model):
     return None
 
 
-def light_rig(alias, models, payloads):
+def light_rig(alias, models, payloads, driver_side="L"):
     """(Lights.bin, LightPresets.bin) from the donor rig (fh4-light-rig-v1.json): each donor light is
     placed at its normalised position inside the bounding box of our models of the same role and hangs
-    on the role's housing model. Roles our car lacks are left out. None without any lamp model."""
+    on the role's housing model. Roles our car lacks are left out. None without any lamp model.
+    The donor (ACU_RSXTypeS_02) is left-hand drive; its cabin light sits over the driver, so a right-hand
+    drive car gets it mirrored across the cabin (174 of 755 native cars, e.g. AST_*, FOR_FocusRS_09, carry it
+    at +x; owner saw the Integra's cabin lit from the left).
+    EXPANDED_GARAGE_CABIN_LIGHT_MIRROR=off keeps the donor side."""
     table = light_rig_table()
     groups = {}
     for model in models:
@@ -236,6 +240,13 @@ def light_rig(alias, models, payloads):
         return tuple(float(l + u * (h - l)) for u, l, h in zip(point, low, high))
 
     lights = [light for light in table["lights"] if light["role"] in groups]
+    if driver_side == "R" and os.environ.get("EXPANDED_GARAGE_CABIN_LIGHT_MIRROR") != "off":
+        def mirrored(light):
+            q = lambda r: [r[0], -r[1], -r[2], r[3]]
+            flip = lambda p: [1 - p[0], *p[1:]]
+            return dict(light, pos=flip(light["pos"]), dpos=flip(light["dpos"]), rot=q(light["rot"]),
+                        drot=q(light["drot"]))
+        lights = [mirrored(light) if light["role"] == "interior" else light for light in lights]
     out = bytearray(struct.pack("<III", 0xDEADBEEF, 1, len(paths)))
     for path in paths:
         out += fh4_model.string(path) + struct.pack("<H", 1)
@@ -1350,7 +1361,7 @@ def make_models(root, ir, identity, library):
     payloads.update(fh4_livery.livery_members(livery_sources(root, ir)))
     # EXPANDED_GARAGE_LIGHT_RIG=off leaves the car without light sources (bisection switch).
     if os.environ.get("EXPANDED_GARAGE_LIGHT_RIG") != "off":
-        rig_files = light_rig(aliases, models, payloads)
+        rig_files = light_rig(aliases, models, payloads, driver_side)
         if rig_files:
             payloads["Lights.bin"], payloads["LightPresets.bin"] = rig_files
     # Native scene/ProxyLOD.modelbin (convention-loaded): coarsest LOD of every stock exterior part.
