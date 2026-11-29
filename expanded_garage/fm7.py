@@ -71,6 +71,13 @@ class Source:
 
     def normalize_lights(self, data):
         return data, []
+
+    def adapt_scene_assets(self, members, scene, wheel_media):
+        return {}
+
+    def adapt_turn_materials(self, members):
+        return 0
+
     def __init__(self, stack, root, reader):
         self.root, self.stack, self.reader = root, stack, reader
         self.base, self.pc = (root / "media" / part for part in ("base", "pcfamily"))
@@ -115,6 +122,9 @@ class Source:
         return assets.Archive(self.stack, self.pc / "cars" / (name.casefold() + ".zip"), self.reader)
 
     def prepare_dependencies(self, archive, members):
+        return {}
+
+    def adapt_material_shaders(self, members, media, target):
         return {}
 
     def car_members(self, archive):
@@ -273,6 +283,9 @@ def convert_car(archive, source, target, work, records, bridge, studio, scratch,
     dependency_adaptations = source.prepare_dependencies(archive, members)
     _, converted = prepare_models(members, bridge, studio, scratch, work / "conversion.log")
     name = records.name.casefold()
+    shader_adaptations = source.adapt_material_shaders(members, name, target)
+    local_shaders = {f"game:/media/cars/{name}/{path}": target.material_shader_inputs(members[path])
+                     for path in shader_adaptations}
     scenes = [n for n in members if n.endswith(".carbin")]
     if scenes != [name + ".carbin"]:
         raise ValueError(f"Unexpected Carbin inventory {scenes}")
@@ -302,7 +315,7 @@ def convert_car(archive, source, target, work, records, bridge, studio, scratch,
     for member in list(members):
         if member.endswith(".modelbin"):
             before, after = members[member], (converted / member).read_bytes()
-            after, additions = assets.fm7_vertex_inputs(before, after, assets.material_inputs(after, target))
+            after, additions = assets.fm7_vertex_inputs(before, after, assets.material_inputs(after, target, local_shaders))
             vertex_inputs.update(additions)
             matrices = attachments.get(member, set())
             if len(matrices) == 1:
@@ -318,6 +331,9 @@ def convert_car(archive, source, target, work, records, bridge, studio, scratch,
             members[member] = after
             models += 1
     scene, model_paths, missing_ao = scene_with_catalogue(converted_scene, records, members)
+    stock_wheels = records.rows.get("List_Wheels", [])
+    wheel_media = stock_wheels[0]["MediaName"] if len(stock_wheels) == 1 else records.name
+    scene_adaptations = source.adapt_scene_assets(members, scene, wheel_media)
     plate_fallback = None
     if records.car["CarTypeID"] == 1:
         scene, plate_fallback = assets.restore_road_plate(scene, members, target.cars)
@@ -347,6 +363,8 @@ def convert_car(archive, source, target, work, records, bridge, studio, scratch,
     split_head, turn_flares = set(), set()
     lamp_functions = fm7_optics.convert_materials(
         members, assets.source_lights(members["lights.bin"]), split_head, turn_flares)
+    if count := source.adapt_turn_materials(members):
+        lamp_functions["named_amber_front_turn_sections"] = count
     members["lights.bin"], members["lightpresets.bin"], lights = assets.convert_lights(
         members["lights.bin"], source.presets, members, materials.prefix, target,
         split_head=split_head, turn_flares=turn_flares)
@@ -372,6 +390,7 @@ def convert_car(archive, source, target, work, records, bridge, studio, scratch,
                    not (ref.startswith(materials.prefix) and ref[len(materials.prefix):] in members)}
     unresolved = sorted(materials.unresolved | unavailable)
     animations = [n for n in members if n.endswith((".gr2", ".gsf"))]
+    adapted_rig = scene_adaptations.get("steering_basis", {}).get("member")
     if f"scene/{name}_skeleton.gr2" not in members or not any(n.endswith(".gsf") for n in animations):
         raise ValueError(f"FM7 animation graph or rig missing: {records.name}")
     for filename in animations:
@@ -389,10 +408,14 @@ def convert_car(archive, source, target, work, records, bridge, studio, scratch,
                                 "weather_colors": weather,
                                 "fh4_ui_sprites": sprites,
                                 "fh4_plate_materials": plates, "plate_fallback": plate_fallback,
-                                "animations_preserved": animations, "lights": lights, "collision": collision,
+                                "animations_preserved": [n for n in animations if n != adapted_rig],
+                                "animations_adapted": [adapted_rig] if adapted_rig else [],
+                                "lights": lights, "collision": collision,
                                 "neutral_missing_ao": sorted(missing_ao), "copied_shared_textures": materials.copied,
                                 "missing_texture_fallbacks": materials.fallbacks,
-                                "unresolved_dependencies": unresolved, **dependency_adaptations}
+                                "unresolved_dependencies": unresolved, **dependency_adaptations,
+                                **({"native_local_shader_bindings": shader_adaptations} if shader_adaptations else {}),
+                                **scene_adaptations}
 
 def add_event(existing, records, ordinal, name):
     original = next((n for n in existing if n.get("ordinal") == str(records.donor["Id"])), None)
@@ -508,7 +531,8 @@ def check_package(files, stock, archives, manifest):
             if z.testzip() is not None:
                 raise ValueError(f"ZIP readback failed for {media}")
             current = set(z.namelist())
-            if not set(report["animations_preserved"]) <= current or "physicsdefinition.bin" not in current:
+            animations = set(report["animations_preserved"]) | set(report.get("animations_adapted", ()))
+            if not animations <= current or "physicsdefinition.bin" not in current:
                 raise ValueError(f"Broken native resource readback for {media}")
         if (stock / relative).exists():
             raise ValueError(f"Target car archive already exists: {relative}")

@@ -296,6 +296,9 @@ def preflight(host, package):
         raise ValueError("Deployment is missing audited vehicle archives")
     supplied_thumbnails = {item["path"]:item["after"] for item in files if THUMBNAIL.fullmatch(item["path"])}
     for car in validation["cars"]:
+        for path, digest in car.get("inherited_artwork", {}).items():
+            if not PRESENTATION.fullmatch(path) or current(host / path) != digest:
+                raise ValueError(f"Installed manufacturer artwork differs from its audited input: {path}")
         if "native_load_contract" not in car:
             continue
         wheel = car["native_load_contract"]["stock_wheel"]

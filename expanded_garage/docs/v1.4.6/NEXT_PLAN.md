@@ -829,6 +829,28 @@ car id 12040, аудит пакета `fidelity-02` проходит. Правк
   --name wraith`. **Порядок при каждой новой сборке флота:** `overlay-rollback wraith` → rollback флота → preflight/install →
   `python -B FH3_Wraith_Pilot/build_wraith.py FH3_Wraith_Pilot/candidate-<след.>` → `overlay-apply`. Сейчас candidate-07.
 
+### visual-65: полосы на капоте GTX1, громкости групп звука, превью Wraith, Tesla Model S (FH3)
+
+Владелец (visual-64): полосы GTX1 появились, но обрываются у воздухозаборников; звук ровнее, но «разносит»; Wraith
+адаптирован идеально, нет превью в автосалоне, руль крутится странно; следующей FH3-машиной — Tesla Model S.
+
+- **Полосы на капоте.** Передняя крышка GTX1 (`hooda`) — деталь салонной группы (видна с места водителя), а полосы
+  накладывались только на наружную группу. Теперь и на `hood*` салонной группы.
+- **Звук: громкости групп излучения.** В тюнинге FM4/FH1 (`_et.xml` `HarmonicTunings/EmissionGroup0-2/Volume/Gain`,
+  на полном газу) группы EngineAmbient/EngineIntake/Exhaust смешиваются со своими уровнями; мы нормировали каждый пакет
+  на полную шкалу. У GTX1 выхлоп 0.35 против 0.8 (записи выхлопа ещё и упираются в 0 дБ) — играл в 2.3 раза громче
+  нужного. Теперь пакет = пик × gain/max: GTX1 1/0.87/0.44, RUF 1/0.83/0.64, Integra 1/0.77/0.45, SX4 1/0.76/0.94.
+  Меняет звук всех FM4-машин (ближе к оригиналу). `EXPANDED_GARAGE_EMISSION_GAINS=off`.
+- **Превью FH3-машин.** У нативных `RC<n>.zip` и `RC<n>HiRes.zip` в обоих лежат Big и Small (HiRes вдвое крупнее);
+  FH3 разложил Small в обычный, Big в HiRes — плитка пустая. `fh4_thumbnail.horizon_archives` декодирует FH3 Big
+  (BC7) и собирает обе пары; логотипы марки — в обоих архивах.
+- **Tesla Model S P85D (FH3 `TES_ModelS_14`, id 2101).** Пилот FH3 обобщён: `build_wraith.py --car` из `CARS`
+  (ordinal, машина сравнения FH4, марка, звук). Tesla: сравнение Jaguar I-PACE (3164), звук `RIM_Concept2_19`,
+  Data_Motor/List_UpgradeMotor из FH3 как есть. Ставится вторым наложением `tesla` поверх `wraith`; снимать в обратном
+  порядке (`overlay-rollback tesla`, затем `wraith`), собирать заново после каждой установки флота.
+- **Руль Wraith** — открыто: нужно описание («не в ту сторону», «по другой оси», «слишком много»). Руль FH3 встроен
+  в carbin (`steeringWheel_a`), отдельного modelbin нет; в архиве лежат FH3-анимации водителя `scene/drivers/*`.
+
 ## Что осталось до вида FM4 (по заметности, 2026-11-24)
 
 1. **Зазор шина–арка** (виден подкрылок, «чёрная полоса»): в FM4 шина почти касается арки, у нас ~5–8 см.
@@ -894,3 +916,27 @@ car id 12040, аудит пакета `fidelity-02` проходит. Правк
 
 P0.1 → P0.2 (одна сборка, тест владельца) → по результату P0.3/P0.4 → P3.1 (гейт, чтобы такие пропуски
 больше не доходили до игры) → P1 по одному пункту на сборку → P2.
+
+## Installed FM4 fleet audit (2026-11-26)
+
+Scope: eight FM4 ports and the native FH4 ACU RSX Type-S and Fiesta ST as controls. The
+[audit script](../../../FM_Lighting_Research/audit_fm4_fidelity.py) writes `fm4-fidelity-audit-01.json`
+under `FM_Lighting_Research/work`, with archive hashes, AO bindings, material routes and source coverage.
+Evidence is from archives and source data. FH4 was not launched.
+
+| Area | Installed state and source evidence |
+|---|---|
+| AO | SX4 and CTR2 have neutral bumper and sill panels alongside their neutral body shells. CTR2's front stock and race bumpers and rear stock bumper were corrected. Five other neutral FM4 archives already satisfy this condition, while Integra has body AO. Each of the eight has four wheel and eight brake AO bindings. |
+| Optics | The source lamp atlas already supplies bindings on some draws. All eight still have lens draws without a binding to that atlas, 376 draw records across parts and LODs. On SX4, `textured_reflector` has a local lamp `_lite_` texture route. In Apollo, the carbon pieces use the library's `carbonfiber_flat` and its grilles have a transferred cutout texture. Source colour/detail coverage and shader response deserve separate checks. |
+| Damage | All eight sources contain distinct 2048² body and 1024² lamp damage atlases and nonzero four-byte exterior morph records. Installed ports carry `splatterMask`, with no `impactMask` or body-panel `MBuf`. Wheel and plate `MBuf` are separate. Several source texture pairs differ over most pixels, so raw nonzero difference is only a data check, not an impact mask. |
+| Interior | BMW, Leaf, Prius and SX4 bind static DIFF/LITE dashboard frames. CTR2's `digital_gauge_unlit` binds plain plastic and its captured source IR has no dedicated dashboard scene. FM4 `CarAttribs` has three fuel calibration marks for SX4 and Apollo, and zero for the other six. SX4's `wood.xds` is present in IR while the installed wood draw uses library plastic. Its `plastic2_nrm.xds` also has no source material binding. |
+| Motion | Seven FM4 IRs contain separate hood and trunk parts across LODs. Apollo uses different part organisation. None of the eight has door, hood, trunk or wiper animation clips or matching moving bones, though the two native controls have some of those systems. All eight have the wiper gradient but lack the native control's swept masks and separate wiper model. All eight have AVPins, including the RHD Integra. |
+| Livery and wheels | All eight pass the seven-file LiveryMasks check. All eight bind source wheel textures on rim draws. FM4 sidewall/tread textures are in tire archives such as `tirea.zip`; the converter uses shared FH4 tire models. All 32 hub Y positions match FM4 hardpoints at float precision, including SX4. Loaded ride height, tire outer profile and wheel-arch clearance still require a matched runtime comparison. |
+| Audio | Six bind converted engine packages. Leaf and Saleen select native donors. No FM4 port ordinal has a stock-style entry in `CarEventMapping.xml`, so Vista-specific audio remains unverified. |
+
+Suggested implementation order: correct optical detail binding without changing lens opacity or emissive
+routing, then add source material channels for the eligible surfaces and a damage resource probe. Keep
+the live dashboard, ForzaVista and wiper checks independent of appearance comparisons.
+
+The converter's smooth AO mode was also smoke-tested with the exterior bake returning zero swatches.
+The generated CTR2 archive passed validation with four wheel and eight brake AO references.

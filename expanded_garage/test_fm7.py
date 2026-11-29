@@ -190,6 +190,14 @@ class AssetTests(unittest.TestCase):
         for before, after in zip(source, signals, strict=True):
             np.testing.assert_allclose(before / np.std(before), after / np.std(after))
 
+    def test_xma2_grid_keeps_source_endpoints_and_cleaner_nearby_recording(self):
+        signal = np.sin(2 * np.pi * np.arange(128) / 128)
+        rough = signal.copy()
+        rough[-1] = 0.8
+        points = [(900, signal), (923, signal), (2000, rough), (2030, signal),
+                  (3950, signal), (4000, signal)]
+        self.assertEqual([rpm for rpm, _ in fm7_audio.xma2_loop_grid(points)], [900, 2030, 4000])
+
     def test_secondary_vertex_stream_gets_native_paint_inputs_and_keeps_offsets(self):
         def layout(ident, fields, flags):
             names = list(dict.fromkeys(name for name, *_ in fields))

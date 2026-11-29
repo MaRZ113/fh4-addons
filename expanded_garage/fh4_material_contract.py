@@ -24,7 +24,8 @@ class SurfaceBinding:
 
 LAMP_SURFACES = {"head_light", "head_light_lod0", "tail_light", "tail_light_lod0", "brake_light",
                  "reverse_light", "reverse_light_lod0", "turn_light", "hidhead", "fogwhite",
-                 "slinlorange", "slinrorange", "taillight2s", "numplate"}
+                 "slinlorange", "slinrorange", "taillight2s", "numplate", "indicator_left", "indicator_right",
+                 "fullbeam", "oldhead", "fogred", "taillightst"}
 
 
 # FM4 cockpit surfaces take their colour (and printed labels, patterns, baked shading) from the car's
@@ -80,7 +81,7 @@ WHEEL_ATLAS_SURFACES = {"rim", "outer_rim", "wheel_emblem"}
 # FM4 lens techniques (detail_glass_*, lights_glass) colour the lens from the lamp atlas (LightsSampler):
 # amber indicators, red tail lenses (RUF rear bar, Integra side repeater were clear).
 TINTED_LENSES = {"detail_glass_red", "detail_glass_amber", "lights_glass", "lights_gls_taillightst"}
-COCKPIT_BODY_PARTS = ("hood", "mirror", "a_pillar", "cage")
+COCKPIT_BODY_PARTS = ("hood", "mirror", "a_pillar", "cage", "headlight", "taillight")
 MIRROR_SURFACES = {"mirrorleft": "specificuse/mirrorleft", "mirrorright": "specificuse/mirrorright",
                    "mirrormiddle": "specificuse/mirrorcenter", "mirrorcenter": "specificuse/mirrorcenter"}
 
@@ -103,6 +104,8 @@ def atlas_source(label, component_kind="", component=""):
     if os.environ.get("EXPANDED_GARAGE_SOURCE_ATLAS") == "off":
         return None
     name = label.casefold()
+    if component_kind == "brake" and name in ("badge", "emblem"):
+        return "body"
     if component_kind == "brake" and name in BRAKE_ATLAS_GLOSS:
         return "body"
     if name == CABIN_BADGE:

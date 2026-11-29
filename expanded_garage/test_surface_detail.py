@@ -212,6 +212,12 @@ class ReflectorTests(unittest.TestCase):
 
 
 class SourceAtlasTests(unittest.TestCase):
+    def test_caliper_badge_binds_source_alpha_sticker(self):
+        for label in ("badge", "emblem"):
+            material = surface_binding(label, "brake", "caliperLF")
+            self.assertEqual(material.member, "exterior_misc/sticker_mfr_cutsom.materialbin")
+            self.assertTrue(material.transparent)
+
     def test_fm4_base_sampler_classes_take_the_car_atlas(self):
         plastic = "exterior_plastic/plastic_ch1_custom_diffusemap.materialbin"
         self.assertEqual(surface_binding("matte_colors", "exterior", "bumperFa").member, plastic)

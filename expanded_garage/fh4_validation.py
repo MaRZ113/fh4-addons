@@ -474,8 +474,16 @@ def integrated_report(baseline, baseline_manifest, library, output, mount, build
                 artwork = [car["Thumbnail"]]
             if report["make_id"] >= 20000:
                 artwork.extend((make["IconPath"], make["IconPathLarge"]))
-            report["missing_artwork"] = [path for path in artwork
-                                         if path.casefold().removeprefix("game:\\").replace("\\", "/") not in art]
+            report["missing_artwork"] = []
+            for path in artwork:
+                relative = path.removeprefix("game:\\").replace("\\", "/")
+                if relative.casefold() in art:
+                    continue
+                installed = library.parent.parent.parent.parent / relative
+                if (relative.startswith("media/expanded_garage/manufacturers/") and installed.is_file()):
+                    report.setdefault("inherited_artwork", {})[relative] = sha256(installed)
+                else:
+                    report["missing_artwork"].append(path)
             if native is not None:
                 report["native_rig"] = receipt["render"]["runtime_rig"]
                 report["materials_with_diagnostic_fallback"] = receipt["render"]["materials_with_diagnostic_fallback"]

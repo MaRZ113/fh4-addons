@@ -155,14 +155,15 @@ class Libraries:
 
     def shader_inputs(self, material):
         if material not in self._shader_inputs:
-            flags = 0
-            if material in self:
-                paths = path_refs(self.read(material), ("shaderbin",))
-                for shader in sorted(paths):
-                    if shader in self:
-                        flags |= draw_input_flags(self.read(shader))
-            self._shader_inputs[material] = flags
+            self._shader_inputs[material] = self.material_shader_inputs(self.read(material)) if material in self else 0
         return self._shader_inputs[material]
+
+    def material_shader_inputs(self, data):
+        flags = 0
+        for shader in path_refs(data, ("shaderbin",)):
+            if shader in self:
+                flags |= draw_input_flags(self.read(shader))
+        return flags
 
     @cached_property
     def headlight_projectors(self):
@@ -285,7 +286,7 @@ def material_parents(bundle):
     return parents
 
 
-def material_inputs(raw, target):
+def material_inputs(raw, target, local_shaders=None):
     """Return the declared shader input flags for every material-bound FH4 layout."""
     bundle = list(chunks(raw))
     parents = material_parents(bundle)
@@ -296,7 +297,8 @@ def material_inputs(raw, target):
             layout, = struct.unpack_from("<i", chunk.data, 55)
             material = parents.get(ident)
             if material is not None:
-                required[layout] |= target.shader_inputs(material)
+                required[layout] |= (local_shaders[material] if local_shaders and material in local_shaders
+                                     else target.shader_inputs(material))
     return required
 
 

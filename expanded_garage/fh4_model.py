@@ -177,7 +177,15 @@ LAMP_FUNCTIONS = {"head_light": (71, WARM_WHITE), "head_light_lod0": (71, WARM_W
                   "reverse_light": (1, WHITE), "reverse_light_lod0": (1, WHITE), "turn_light": (70, AMBER),
                   "hidhead": (71, (1.0, 0.8, 0.8, 1.0)), "fogwhite": (71, WHITE),
                   "slinlorange": (70, AMBER), "slinrorange": (70, AMBER),
+                  "indicator_left": (70, AMBER), "indicator_right": (70, AMBER),
+                  "fullbeam": (71, WHITE), "oldhead": (71, WARM_WHITE),
+                  "fogred": (69, RED), "taillightst": (69, RED),
                   "taillight2s": (69, RED), "numplate": (71, WHITE)}
+FH1_LAMP_FUNCTIONS = {"indicator_left": (21, AMBER), "indicator_right": (20, AMBER),
+                      "taillightst": (32, RED), "fogred": (48, RED)}
+LAMP_DIFFUSE_COLOR = 0x938926b0
+LAMP_USE_METAL = 0x989b026f
+FH1_AMBER_DIFFUSE = (0.25, 0.11, 0.027, 1.0)
 
 
 @lru_cache(maxsize=1)
@@ -185,17 +193,23 @@ def lamp_donor():
     return json.loads(files(__package__).joinpath("fh4-lamp-parameters-v1.json").read_text(encoding="utf-8"))
 
 
-def lamp_parameters(name, library_path):
+def lamp_parameters(name, library_path, *, source_game=None):
     """Donor lit-reflector MTPR with the light function and colour of the FM4 lamp technique, or None.
     The donor's light map is switched off: FM4 lamp UVs address its own atlas, not the donor pattern."""
-    if library_path.lower() != LAMP_MATERIAL or name.casefold() not in LAMP_FUNCTIONS:
+    technique = name.casefold()
+    if library_path.lower() != LAMP_MATERIAL or technique not in LAMP_FUNCTIONS:
         return None
     from . import fh4_mtpr
     donor = lamp_donor()
     hashes = donor["hashes"]
-    function, color = LAMP_FUNCTIONS[name.casefold()]
-    return fh4_mtpr.patch(bytes.fromhex(donor["mtpr"]), {hashes["function"]: function, hashes["color"]: color,
-                                                         hashes["light_map"]: 0}, tuple(donor["version"]))
+    function, color = LAMP_FUNCTIONS[technique]
+    if source_game == "fh1":
+        function, color = FH1_LAMP_FUNCTIONS.get(technique, (function, color))
+    values = {hashes["function"]: function, hashes["color"]: color, hashes["light_map"]: 0}
+    if source_game == "fh1" and technique in {"indicator_left", "indicator_right"}:
+        # The metal path has zero diffuse. Colour the existing signal surface in its diffuse path.
+        values.update({LAMP_USE_METAL: 0, LAMP_DIFFUSE_COLOR: FH1_AMBER_DIFFUSE})
+    return fh4_mtpr.patch(bytes.fromhex(donor["mtpr"]), values, tuple(donor["version"]))
 
 
 def material(index, name, library_path, transparent=False, override=None):
@@ -510,6 +524,8 @@ def material_key(draw):
     # EXPANDED_GARAGE_PAINT_MATI=source keeps one MatI per source name (bisection switch).
     if draw.target_material.lower() == PAINT and os.environ.get("EXPANDED_GARAGE_PAINT_MATI") != "source":
         return ("carpaint", draw.target_material)
+    if draw.target_material.lower() == LAMP_MATERIAL and draw.source_material.casefold() in LAMP_FUNCTIONS:
+        return (draw.source_material.casefold(), draw.target_material)
     return (draw.source_material, draw.target_material)
 
 

@@ -13,6 +13,7 @@ from . import fh4_audio
 
 MAX_LEVEL_SLOPE = 4.0 / 500  # dB per rpm
 PACK_PEAK = 0.74
+XMA2_MIN_RPM_SPACING = 65
 
 
 def balance_loop_levels(points):
@@ -82,6 +83,24 @@ def engine_samples(names, *, max_rpm=10500):
     return result if {"eng", "exh", "int"} <= result.keys() else {}
 
 
+def xma2_loop_grid(points):
+    """Remove crowded control points, preferring the recording with the cleaner seam."""
+    def seam(signal):
+        return abs(signal[-1] - signal[0]) / max(np.sqrt(np.mean(np.diff(signal) ** 2)), 1e-12)
+
+    selected = [points[0]]  # idle
+    for rpm, signal in points[1:-1]:
+        previous, old = selected[-1]
+        if rpm - previous >= XMA2_MIN_RPM_SPACING:
+            selected.append((rpm, signal))
+        elif len(selected) > 1 and seam(signal) < seam(old):
+            selected[-1] = rpm, signal
+    end = points[-1]
+    if end[0] - selected[-1][0] < XMA2_MIN_RPM_SPACING:
+        selected.pop()
+    return [*selected, end]  # keep the high end of the source range
+
+
 def compile_bank(bank_path, media, event, mix, *, codec_id=16, max_rpm=10500):
     """Use native FH4 event/mixer metadata and source RPM samples. Return None for unknown banks."""
     if not bank_path.is_file() or os.environ.get("EXPANDED_GARAGE_SOUND") == "off":
@@ -98,7 +117,7 @@ def compile_bank(bank_path, media, event, mix, *, codec_id=16, max_rpm=10500):
     # FM7 PC engine tracks in this bank family are FADPCM at 48 kHz. Get explicit
     # WAV rates from the decoder so the pack is also correct for other source rates.
     samples = fh4_audio.decode_bank_waves(bank, sorted({i for rows in tracks.values() for _, i in rows}), decoder)
-    loops = {}
+    loops, omitted = {}, {}
     for role, rows in tracks.items():
         points = []
         for rpm, index in rows:
@@ -108,7 +127,11 @@ def compile_bank(bank_path, media, event, mix, *, codec_id=16, max_rpm=10500):
             if not np.isfinite(peak) or peak < 0.001:
                 raise ValueError(f"Silent or invalid FM7 audio recording: {names[index]}")
             points.append((rpm, signal))
+        if codec_id == 10:
+            points = xma2_loop_grid(points)
         loops[role] = balance_loop_levels(points)
+        selected = {rpm for rpm, _ in points}
+        omitted[role] = [rpm for rpm, _ in rows if rpm not in selected]
     roles = {"Eng": "eng", "Exh": "exh", "Int": "int", "InL": "eng", "InR": "int"}
     stem = f"EG_{media.name}"
     packs, files = {}, {}
@@ -116,7 +139,8 @@ def compile_bank(bank_path, media, event, mix, *, codec_id=16, max_rpm=10500):
         pack_name = f"{stem}_{emitter}"
         packs[emitter] = pack_name
         files[fh4_audio.PACK_FOLDER + pack_name + ".zip"] = fh4_audio.pack(
-            emitter, stem, loops[role], max_rpm=max(10000, max(r for r, _ in loops[role]) + 500) if codec_id == 10 else 10000)
+            emitter, stem, loops[role], max_rpm=max(10000, loops[role][-1][0] + 500) if codec_id == 10 else 10000,
+            match_phase=codec_id == 10)
     details = {
         "granular_bank": native_bank, "granular_assets": native_assets,
         "source_fsb5_sha256": sha256(bank).hexdigest(), "packs": packs,
@@ -127,4 +151,6 @@ def compile_bank(bank_path, media, event, mix, *, codec_id=16, max_rpm=10500):
     }
     if codec_id == 10:
         details["source_codec"] = "XMA2"
+        details["rpm_transitions"] = {"min_spacing_rpm": XMA2_MIN_RPM_SPACING, "omitted_rpm": omitted,
+                                      "sweep_phase_matching": True}
     return fh4_audio.mapping_entry(media.name, event, native_bank, native_assets, packs), files, details

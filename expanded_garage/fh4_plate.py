@@ -7,8 +7,8 @@ bound in the Carbin with an identity transform (FOR_FiestaST_14: body group, dra
 Plate). The owner's ACU_IntegraR_01 port (car 3477) shows one with a lit plate lamp; ours had none.
 
 The recess is found on the rear of the stock exterior: the rearmost rear-facing surface is rasterised into a
-5 mm depth map and plate-sized rectangles centred on the car's axis are fitted with a plane; the flattest one
-wins (EU 520x110 mm or US 305x152 mm, picking the donor model). The donor models are moved there by shifting
+5 mm depth map and plate-sized rectangles centred on the car's axis are fitted with a plane. A matching source
+lamp guides the choice of recess (EU 520x110 mm or US 305x152 mm). The donor models are moved there by shifting
 each mesh's quantisation centre and the boxes (vertex data and normals stay byte for byte), so the light rig
 role `plate` (fh4-light-rig-v1.json, `^platelight`) places the plate lamp light inside the moved lamp model.
 """
@@ -37,6 +37,7 @@ PLATE_WIDTH, PLATE_HEIGHT = (0.28, 0.70), (0.09, 0.24)
 HOLDS_PLATE = (0.33, 0.13)
 EU_MIN_WIDTH = 0.48    # a recess this wide takes the 520 mm EU plate, narrower ones the 305 mm US plate
 MAX_SLOPE = 0.6        # dz/dy of an accepted recess (about 31 degrees from vertical)
+MAX_PLATE_LAMP_GAP = 0.12  # from the top edge of the recess to the lens
 STANDOFF_M = 0.004     # plate centre in front of the recess plane
 # dz/dy of the donor plate faces (plane fit of the LODS0 base mesh: Fiesta normal 0, 0.319, -0.948; ACU 0, 0.091, -0.996)
 DONOR_SLOPE = {"EU": 0.336, "US": 0.091}
@@ -84,15 +85,33 @@ def grow(mask, seed):
         region = grown
 
 
+def rear_plate_lamps(draws, rear_z):
+    """Centred clear units aimed down, close to the tail and small enough to light a plate."""
+    lamps = []
+    for draw in draws:
+        if draw.source_material.casefold() != "detail_glass_clear":
+            continue
+        points = draw.positions
+        width, height, depth = np.ptp(points, axis=0)
+        centre = (points.min(axis=0) + points.max(axis=0)) / 2
+        if (0.02 <= width <= 0.24 and height <= 0.04 and depth <= 0.06
+                and abs(centre[0]) <= 0.12 and centre[2] <= rear_z + 0.25
+                and draw.normals[:, 1].mean() < -0.30):
+            lamps.append(centre)
+    return lamps
+
+
 def find_recess(draws):
     """{'kind', 'centre' (x, y, z), 'slope' dz/dy, 'rms', 'size_m', 'recess_depth_m'} of the plate recess, or None.
 
     A probe smaller than any plate slides up the car's axis; each flat probe position is grown into the
     connected surface within 3 mm of its plane, and that region (its box) is the candidate recess, compared
-    with the body in a 3 cm ring around it. Recessed candidates of plate size win (flattest first), then the
-    largest flat panel that holds a plate."""
+    with the body in a 3 cm ring around it. A fitted region under a source plate lamp wins, followed by a
+    recessed candidate of plate size (flattest first), then the largest flat panel that holds a plate."""
     triangles = []
     for d in draws:
+        if d.transparent:
+            continue
         t = d.positions[d.indices].astype(np.float64)
         n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
         n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
@@ -102,9 +121,11 @@ def find_recess(draws):
     triangles = np.concatenate(triangles)
     if not len(triangles):
         return None
+    rear_z = triangles[:, :, 2].min()
+    lamps = rear_plate_lamps(draws, rear_z)
     # Only the tail of the car: rear-facing surfaces further forward (the inside of the front bumper) would
     # fill cells the rear leaves open.
-    rear = triangles[:, :, 2].mean(axis=1) < triangles[:, :, 2].min() + REAR_DEPTH_M
+    rear = triangles[:, :, 2].mean(axis=1) < rear_z + REAR_DEPTH_M
     xs, ys, depth = depth_map(triangles[rear])
     finite = np.isfinite(depth)
     gy, gx = np.mgrid[0:depth.shape[0], 0:depth.shape[1]]
@@ -154,12 +175,18 @@ def find_recess(draws):
         candidate = {"kind": kind, "centre": (0.0, y, z), "slope": slope, "rms": rms,
                      "size_m": (width, height), "recess_depth_m": sunk}
         holds = width >= HOLDS_PLATE[0] and height >= HOLDS_PLATE[1]
-        if plate_sized and sunk > MIN_RECESS_M:
+        plate_width, plate_height = SIZES[kind]
+        if (plate_sized and width >= plate_width and height / np.hypot(1.0, DONOR_SLOPE[kind]) >= plate_height
+                and any(abs(lx) <= width / 2 and 0 <= ly - (y + height / 2) <= MAX_PLATE_LAMP_GAP
+                        and -0.10 <= lz - z <= 0.015 for lx, ly, lz in lamps)):
             rank = (0, rms)
+            candidate["source_plate_lamp"] = True
+        elif plate_sized and sunk > MIN_RECESS_M:
+            rank = (1, rms)
         elif holds:
             # No recess (SX4: the plate panel between the tail lamps is one flat pressing): the largest flat
             # panel on the axis that holds a plate.
-            rank = (1, -width * height)
+            rank = (2, -width * height)
         else:
             continue
         if best is None or rank < best[0]:
@@ -250,16 +277,19 @@ def plate_models(cars_folder, draws, *, require_recess=False):
     receipt = {"generated": True, "donor": car, "kind": recess["kind"], "recess_centre_m": recess["centre"],
                "recess_slope": slope, "flatness_rms_m": recess["rms"], "shift_m": delta.tolist(),
                "models": sorted(payloads)}
+    if recess.get("source_plate_lamp"):
+        receipt["source_plate_lamp"] = True
     return payloads, receipt
 
 
 def plate_draws(grouped_exterior, nonstock):
-    """Finest-LOD opaque stock exterior draws the recess search looks at (no wheels, glass, exhausts)."""
+    """Finest-LOD stock body surfaces and clear detail lenses for the rear plate search."""
     out = []
     for component, draws in grouped_exterior.items():
         name = component.casefold()
         if name in nonstock or name.startswith(("wheel", "glass", "exhaust", "undercarriage")):
             continue
         finest = min(d.lod for d in draws)
-        out += [d for d in draws if d.lod == finest and not d.transparent]
+        out += [d for d in draws if d.lod == finest and
+                (not d.transparent or d.source_material.casefold() == "detail_glass_clear")]
     return out

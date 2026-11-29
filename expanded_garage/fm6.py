@@ -14,11 +14,15 @@ import zlib
 
 from PIL import Image
 
-from . import fh4_archive, fh4_model, fh4_presentation, fh4_thumbnail, fm7, fm7_assets as assets, fm7_audio, fm7_catalogue
+from . import fh4, fh4_archive, fh4_model, fh4_mtpr, fh4_presentation, fh4_thumbnail, fm6_motion
+from . import fm7, fm7_assets as assets, fm7_audio, fm7_catalogue, fm7_optics
 
 
 GRANNY_LE32 = bytes.fromhex("29de6cc0baa4532b25f5b7a5f666e2ee")
 PILOTS = ("PON_Aztek_05", "TOY_CelicaSSI_03", "TES_ModelS_14", "CAP_T1_13", "LOT_8_E23_15")
+FRONT_TURN = re.compile(rb"(?:^|_)(?:turn|turnsignal)(?:_|$)", re.I)
+NATIVE_SHADER_FAMILIES = {"int_gauges": "int_gauges", "int_symbols": "int_symbols",
+                          "carpaint_noscrape": "carpaint_standard"}
 
 
 def target_defaults(db, table, missing, src, donor):
@@ -50,6 +54,98 @@ def disable_deprecated_lights(raw):
             out += struct.pack("<III", 0xffffffff, flags, att) + pose + fh4_model.string(name)
     return bytes(out) + bytes(4), [{"path": attachments[att][0], "flags": flags, "preset": name}
                                    for flags, att, _, name in obsolete]
+
+
+def adapt_front_turns(members):
+    """Map explicitly named amber sections even when the source has no turn flare."""
+    count = 0
+    for path, raw in members.items():
+        if "/exterior/primarylights/" not in path or not path.endswith(".modelbin"):
+            continue
+        changes = {}
+        for chunk in assets.chunks(raw):
+            if chunk.name != "MatI" or not any(tag == "Name" and FRONT_TURN.search(name)
+                                               for tag, _, name in chunk.meta):
+                continue
+            params = next((c for c in assets.chunks(chunk.data) if c.name == "MTPR"), None)
+            if params is None:
+                continue
+            values = fh4_mtpr.values(params.data, params.version)
+            color = values.get(0x9bced46e)
+            if not isinstance(color, tuple) or len(color) != 4:
+                continue
+            red, green, blue, _ = color
+            if not red > .2 or not red * .1 < green < red * .65 or not 0 <= blue < green * .25:
+                continue
+            functions = {key: 70 for key in fm7_optics.FUNCTIONS if values.get(key) in (13, 17, 71, 72)}
+            if functions:
+                ident, = [struct.unpack("<I", value)[0] for tag, _, value in chunk.meta if tag == "Id  "]
+                changes[ident] = functions, None
+        if changes:
+            members[path] = fm7_optics.patch_sections(raw, changes)
+            count += len(changes)
+    return count
+
+
+def stock_wheel_aliases(members, scene, wheel_media):
+    """Supply FH4's stock rim lookup from the exact Carbin-bound wheel models."""
+    reader, _ = fh4.previous_readers()
+    binding = reader(scene).scene()
+    prefix = f"game:/media/cars/{binding['media_name'].casefold()}/"
+    wheel_paths = [assets.key(model["path"]).removeprefix(prefix) for part in binding["fixed"]
+                   for model in part["models"] if "/wheels/" in assets.key(model["path"])
+                   and model["draw"] in (5, 15)]
+    if len(wheel_paths) != 4 or any(path not in members for path in wheel_paths):
+        return {}
+    unique = set(wheel_paths)
+    aliases = {}
+    for axle in ("lf", "lr"):
+        expected = f"scene/_library/scene/wheels/{wheel_media.casefold()}_wheel{axle}.modelbin"
+        if expected in members or axle == "lr" and len(unique) == 1:
+            continue
+        matches = sorted(path for path in unique if path.endswith(f"_wheel{axle}.modelbin"))
+        if len(unique) == 1:
+            matches = list(unique)
+        if len(matches) == 1:
+            members[expected] = members[matches[0]]
+            aliases[expected] = matches[0]
+    return aliases
+
+
+def adapt_material_shaders(members, media, target):
+    """Bind recognized FM6 material families to FH4 shader scenarios and vertex declarations."""
+    prefix = f"game:/media/cars/{media}/"
+    adapted = {}
+    for member, raw in members.items():
+        if not member.endswith(".materialbin"):
+            continue
+        paths = {path for path in assets.path_refs(raw, ("shaderbin",)) if path.startswith(prefix + "shaders/")}
+        if not paths:
+            continue
+        original, = paths
+        family = Path(original).stem
+        if family not in NATIVE_SHADER_FAMILIES:
+            raise ValueError(f"Unclassified FM6 local shader: {original}")
+        native = NATIVE_SHADER_FAMILIES[family]
+        path = f"game:/media/_library/shaders/{native}/{native}.shaderbin"
+        if path not in target:
+            raise ValueError(f"Missing FH4 shader for {original}")
+        chunks = list(assets.chunks(raw))
+        index, = [i for i, chunk in enumerate(chunks) if chunk.name == "MATL"]
+        mat = chunks[index]
+        length, at = fh4_mtpr._varint(mat.data, 0)
+        if assets.key(mat.data[at:at + length].decode("ascii")) != original:
+            raise ValueError(f"Unexpected FM6 material shader binding: {member}")
+        metadata = tuple((tag, 2, value + b"\0") if (tag, flags, len(value)) == ("ATST", 1, 1)
+                         else (tag, flags, native.encode("ascii") if tag == "Name" else value)
+                         for tag, flags, value in mat.meta)
+        canonical = path.replace("/", "\\")
+        suffix = mat.data[at + length:]
+        chunks[index] = fh4_model.Chunk(mat.name, mat.version,
+                                        assets.variable_string(canonical) + (suffix or b"\0"), metadata)
+        members[member] = fh4_model.bundle(chunks)
+        adapted[member] = {"from": original, "to": path, "same_family": family == native}
+    return adapted
 
 
 def xbox_header(raw):
@@ -111,6 +207,8 @@ class Source(fm7.Source):
     granny_magics = (*fm7.Source.granny_magics, GRANNY_LE32)
     prefer_recordings = True
     normalize_lights = staticmethod(disable_deprecated_lights)
+    adapt_turn_materials = staticmethod(adapt_front_turns)
+    adapt_material_shaders = staticmethod(adapt_material_shaders)
     collision = staticmethod(partial(assets.collision, source_version=13))
     compile_audio = staticmethod(partial(fm7_audio.compile_bank, codec_id=10, max_rpm=16000))
     import_catalogue = staticmethod(partial(fm7_catalogue.import_rows, normalize_defaults=target_defaults))
@@ -175,6 +273,12 @@ class Source(fm7.Source):
     def prepare_dependencies(self, archive, members):
         prefix = f"game:/media/cars/{archive.file.stem.casefold()}/"
         return {"unused_incomplete_materials": unused_incomplete_materials(members, prefix)}
+
+    def adapt_scene_assets(self, members, scene, wheel_media):
+        reader, _ = fh4.previous_readers()
+        media = reader(scene).scene()["media_name"].casefold()
+        return {"stock_wheel_aliases": stock_wheel_aliases(members, scene, wheel_media),
+                "steering_basis": fm6_motion.adapt_steering(members, media)}
 
     def decode_art(self, raw):
         with Image.open(BytesIO(self.textures({"art": raw})["art"])) as decoded:
@@ -245,6 +349,17 @@ def verify_command(args):
             shape_count, = struct.unpack_from("<I", physics, 136)
             if (version, shape_count) != (car["collision"]["version"], car["collision"]["output_shapes"]):
                 raise ValueError(f"Wrong FH4 physics readback: {name}")
+            for alias, original in car.get("stock_wheel_aliases", {}).items():
+                if archive.read(alias) != archive.read(original):
+                    raise ValueError(f"Stock wheel alias differs from its bound model: {name}/{alias}")
+            steering = car.get("steering_basis", {}).get("member")
+            if steering:
+                rows = list(fm6_motion.skeleton_rows(fm6_motion.load_granny(archive.read(steering))))
+                spindle = next(row[-1] for row in rows if row[0] == fm6_motion.SPINDLE)
+                model = archive.read(f"scene/{name.casefold()}_skeleton.modelbin")
+                original = dict(assets.skeleton_world(model))[fm6_motion.SPINDLE]
+                if not fm6_motion.steering_basis_matches(spindle, original):
+                    raise ValueError(f"Wrong FM6 steering basis readback: {name}")
             for member in archive.namelist():
                 if member.endswith(".swatchbin"):
                     validate_pc_swatch(archive.read(member))

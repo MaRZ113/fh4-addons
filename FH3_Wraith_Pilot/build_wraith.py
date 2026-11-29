@@ -1,4 +1,4 @@
-"""Build an isolated Wraith file payload from local FH3 and FH4 data."""
+"""Build an isolated FH3 car payload (overlay) from local FH3 and FH4 data: `--car` names one of CARS."""
 
 import argparse
 from collections import Counter
@@ -20,14 +20,20 @@ from audit_fh3 import Installation, collision_v27_probe, file_hash, mesh_materia
 from expanded_garage import fh4_archive
 from expanded_garage.fh4_db import snapshot
 from expanded_garage.fh4_model import BLOB, HEADER
+from expanded_garage.fh4_thumbnail import horizon_archives
 from expanded_garage.fh4_presentation import EN_PATH, NativeLocalization, presentation_mount, strings_part
 from expanded_garage.fm4 import collect_rows
 from fh4_carbin import Reader
 from fh4_modelbin_geometry import blobs
 
+# media name: (FH3 ordinal = FH4 car id, FH4 comparison car for missing fields/ForzaVista events, make code,
+#              FH4 engine sound). The FH4 EVs borrow the Rimac's sound (expanded_garage.fh4_audio.EV_SOUND).
+CARS = {
+    'ROL_Wraith_14': (2044, 2041, 'ROL', 'BEN_ContinentalGTS_13'),   # Bentley Continental GTS: GT catalog, W12
+    'TES_ModelS_14': (2101, 3164, 'TES', 'RIM_Concept2_19'),         # Jaguar I-PACE: AWD electric
+}
 CAR = 'ROL_Wraith_14'
-ORDINAL = 2044
-COMPARISON = 2041  # Bentley Continental GTS, FH4 GT catalog and W12 audio reference.
+ORDINAL, COMPARISON, MAKE, ENGINE = CARS[CAR]
 DB = 'media/stripped/gamedbRC.slt'
 MANIFEST = 'media/zipmanifest.xml'
 AUDIO = 'media/audio/cars/CarEngineEventMapping.xml'
@@ -117,7 +123,7 @@ def db_rows(source, target, locale, game):
     make, = rows['List_CarMake']
     car, = rows['Data_Car']
     for field in ('DisplayName', 'Profile'):
-        make[field] = locale.encode('List_CarMake', field, 'ROL', source_text(game, 'list_carmake', make[field]))
+        make[field] = locale.encode('List_CarMake', field, MAKE, source_text(game, 'list_carmake', make[field]))
     for field in ('DisplayName', 'ModelShort'):
         car[field] = locale.encode('Data_Car', field, CAR, source_text(game, 'data_car', car[field]))
     for field in ('IconPath', 'IconPathLarge'):
@@ -133,7 +139,7 @@ def db_rows(source, target, locale, game):
             old = row[key]
             if target.execute(f'SELECT 1 FROM {quote(table)} WHERE {quote(pk)}=?', (old,)).fetchone():
                 if table not in REFERENCES.values() and table != 'Combo_Colors':
-                    raise ValueError(f'Occupied Wraith identity {table}.{pk}={old}')
+                    raise ValueError(f'Occupied {CAR} identity {table}.{pk}={old}')
                 new = target.execute(f'SELECT coalesce(max({quote(pk)}), 0) FROM {quote(table)}').fetchone()[0] + 1
                 used = {n for (t, _), n in remap.items() if t == table}
                 source_ids = {r[key] for r in references}
@@ -242,7 +248,7 @@ def append_xml(base, ending, entry):
 def build(args):
     out = args.output.resolve()
     if not out.is_relative_to(Path(__file__).resolve().parent) or out.exists():
-        raise ValueError('Expected a new output directory in the isolated Wraith pilot')
+        raise ValueError('Expected a new output directory in the isolated FH3 pilot')
     work, files = out / 'work', out / 'files'
     work.mkdir(parents=True)
     fh3 = Installation(args.fh3, True)
@@ -295,12 +301,12 @@ def build(args):
     art = []
     with ZipFile(fh3.media / fh3.physical('stripped/rc0.zip')) as archive:
         original = fh3.members(archive)
-        variants = ((False, ('Manu_Logo_ROL.swatchbin', 'L_Manu_Logo_ROL.swatchbin', f'Thumbnail_{ORDINAL}_Small.swatchbin')),
-                    (True, (f'Thumbnail_{ORDINAL}_Big.swatchbin',)))
-        for hires, names in variants:
-            content = {name: archive.read(original[name.lower()]) for name in names}
-            relative = f'media/stripped/RC{ORDINAL}{"HiRes" if hires else ""}.zip'
-            data, layout = fh4_archive.pack(content)
+        logos = {name: archive.read(original[name.lower()]) for name in (f'Manu_Logo_{MAKE}.swatchbin', f'L_Manu_Logo_{MAKE}.swatchbin')}
+        big = archive.read(original[f'Thumbnail_{ORDINAL}_Big.swatchbin'.lower()])
+        # Native RC<n>.zip and RC<n>HiRes.zip both hold Big and Small (HiRes twice the size); FH3's split left the
+        # FH4 autoshow tile empty (owner, candidate-07).
+        for (relative, hires), thumbs in horizon_archives(ORDINAL, big).items():
+            data, layout = fh4_archive.pack({**logos, **thumbs})
             write(files / relative, data)
             art.append({'kind': 'thumbnail_archive', 'hires': hires, 'path': relative, 'directory': vars(layout)})
     mounted = presentation_mount(mounted, {'english': english, 'art': art})
@@ -314,19 +320,22 @@ def build(args):
         if file_hash(plain) != file_hash(check):
             raise ValueError(f'Wrapped {relative} failed roundtrip')
     write(files / AUDIO, append_xml((fh4 / AUDIO).read_bytes(), b'</Engines>',
-                                   b'<Engine mediaName="ROL_Wraith_14" engineName="BEN_ContinentalGTS_13" />'))
+                                   f'<Engine mediaName="{CAR}" engineName="{ENGINE}" />'.encode()))
     existing = ET.parse(fh4 / EVENTS).getroot()
     event, = [e for e in existing if e.get('ordinal') == str(COMPARISON)]
     event.attrib.update(friendlyName=CAR, ordinal=str(ORDINAL))
     write(files / EVENTS, append_xml((fh4 / EVENTS).read_bytes(), b'</CarEvents>',
                                     ET.tostring(event, encoding='ascii', xml_declaration=False)))
-    source_bank = fh3.media / fh3.physical(f'audio/fmodopus/x64/PG_{CAR}.bank')
-    write(out / 'source-only' / f'PG_{CAR}.bank', source_bank.read_bytes())
+    try:
+        source_bank = fh3.media / fh3.physical(f'audio/fmodopus/x64/PG_{CAR}.bank')
+        write(out / 'source-only' / f'PG_{CAR}.bank', source_bank.read_bytes())
+    except (KeyError, FileNotFoundError):
+        pass   # electric cars have no engine bank
     if any(file_hash(fh4 / name) != digest for name, digest in preimages.items()):
         raise ValueError('FH4 inputs changed while building')
     if any((fh4 / p.relative_to(files)).exists() for p in files.rglob('*')
            if p.is_file() and p.relative_to(files).as_posix() not in preimages):
-        raise ValueError('A new Wraith file path is already occupied in FH4')
+        raise ValueError(f'A new {CAR} file path is already occupied in FH4')
     receipt = {'state': 'offline candidate', 'source_archive': file_hash(car_zip), 'car_id': ORDINAL,
                'archive_members': len(members), 'converted_records': dict(converted), 'record_counts': {t: len(r) for t, r in rows.items()},
                'serialized_swatch_paths_resolved': texture_paths,
@@ -340,11 +349,16 @@ def build(args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('output', type=Path)
+    ap.add_argument('--car', choices=sorted(CARS), default='ROL_Wraith_14')
     ap.add_argument('--fh3', type=Path, default=Path(r'G:\!Games\Forza Horizon 3'))
     ap.add_argument('--fh4', type=Path, default=WORKSPACE / 'game/ForzaHorizon4')
     ap.add_argument('--fh3-db', type=Path, default=WORKSPACE / '.scratch/fh3-format/fh3.sqlite')
     ap.add_argument('--crypto', type=Path, default=WORKSPACE / '.scratch/phase1/ForzaCryptoTool.exe')
-    build(ap.parse_args())
+    args = ap.parse_args()
+    global CAR, ORDINAL, COMPARISON, MAKE, ENGINE
+    CAR = args.car
+    ORDINAL, COMPARISON, MAKE, ENGINE = CARS[CAR]
+    build(args)
 
 
 if __name__ == '__main__':

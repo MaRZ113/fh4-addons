@@ -12,7 +12,7 @@ recorded rpm, `Acc_…` for throttle, `Dec_…` off throttle, `Idle_Dec_<rpm>`; 
 and `_Dec_` (`Loop,<rpm>,<file>,<engine cycles in the loop>` after common synth settings, CRLF), and a sweep per
 config (`<config stem>_Acc_Sweep_GS.dat_ADPCM.wav`).
 
-FM4 (IR `audio` section): the engine tuning `<car>_et.xml` names three harmonic tunings (EngineAmbient,
+FM4 (IR `audio` section): the stock engine tuning `<engine>_et.xml` names three harmonic tunings (EngineAmbient,
 EngineIntake, Exhaust at upgrade L0); each `_ht.xml` lists loops (`wavebankindex`, `rpm_sample`, `volume`) in an
 FSB4 bank of whole-sample XMA loops at 36 kHz. FM4 has no off-throttle recordings: Dec reuses the loops,
 low-passed and quieter. Emitters: Eng <- EngineAmbient, Int <- EngineIntake, Exh <- Exhaust (left), InL <- Engine,
@@ -27,6 +27,7 @@ import struct
 import subprocess
 import tempfile
 import zipfile
+from contextlib import closing
 from pathlib import Path
 
 import numpy as np
@@ -141,13 +142,22 @@ def to_pcm(x):
     return np.clip(np.round(x * 32767), -32768, 32767).astype(np.int16)
 
 
-def sweep(loops, descending):
+def sweep(loops, descending, *, match_phase=False):
     """A continuous run through the loops in rpm order (ascending for Acc, descending for Dec)."""
     chunk, fade = int(SWEEP_CHUNK * RATE), int(SWEEP_FADE * RATE)
     order = sorted(loops, key=lambda item: item[0], reverse=descending)
     out = np.zeros(0)
     ramp = np.linspace(0, 1, fade)
     for _, x in order:
+        if match_phase and len(out) >= fade:
+            # Search a periodic window of the new recording. Linear fading
+            # across opposite phases can mute a strong harmonic at the join.
+            shifts = min(len(x), fade)
+            window = np.resize(x, fade + shifts - 1)
+            target = out[-fade:] * np.sin(np.pi * ramp) ** 2
+            energies = np.convolve(window ** 2, np.ones(fade), mode="valid")
+            scores = np.correlate(window, target, mode="valid") / np.sqrt(np.maximum(energies, 1e-12))
+            x = np.roll(x, -int(scores.argmax()))
         piece = np.resize(x, chunk + fade)
         if len(out) < fade:
             out = piece
@@ -192,6 +202,41 @@ def fm4_tunings(root, ir):
     return out
 
 
+def _curve_end(node):
+    """y2 (full throttle / top of range) of the first ThreePointCurve under node, or None."""
+    for child in node.get("children", ()):
+        if child.get("tag") == "ThreePointCurve":
+            return float(child["attributes"].get("y2", 0))
+        found = _curve_end(child)
+        if found is not None:
+            return found
+    return None
+
+
+def emission_gains(ir):
+    """{FM4 emission: mix gain relative to the loudest} from the engine tuning's HarmonicTunings EmissionGroup0-2
+    (EngineAmbient, EngineIntake, Exhaust) Volume/Gain at full throttle. FM4/FH1 mix the three emissions at these
+    levels; FH4 plays every pack at its own level, so a pack normalised to full scale needs this gain
+    (FOR_GTX1_06 exhaust 0.35 against ambient 0.8: played at full scale it was harsh). Empty when absent or
+    EXPANDED_GARAGE_EMISSION_GAINS=off."""
+    if os.environ.get("EXPANDED_GARAGE_EMISSION_GAINS") == "off":
+        return {}
+    records = ir["sections"]["audio"]["data"]["records"]
+    et = next((r for r in records if r["name"].casefold().endswith("_et.xml")), None)
+    tunings = _children(et["xml"], "HarmonicTunings") if et else []
+    if not tunings:
+        return {}
+    gains = {}
+    for number, emission in enumerate(("EngineAmbient", "EngineIntake", "Exhaust")):
+        group = _children(tunings[0], f"EmissionGroup{number}")
+        volume = _children(group[0], "Volume") if group else []
+        value = _curve_end(volume[0]) if volume else None
+        if value is not None and value > 0:
+            gains[emission] = value
+    top = max(gains.values(), default=0)
+    return {k: v / top for k, v in gains.items()} if top > 0 else {}
+
+
 def decode_bank(data, indices, vgmstream):
     """{subsong index: float mono samples at the bank rate} through vgmstream-cli (XMA needs its FFmpeg build)."""
     return {index: frames for index, (frames, _) in decode_bank_waves(data, indices, vgmstream).items()}
@@ -215,8 +260,8 @@ def decode_bank_waves(data, indices, vgmstream):
     return out
 
 
-def emission_loops(data, loops, subsongs, vgmstream):
-    """[(rpm, float loop at 48 kHz)] with FM4's per-loop volume, normalised to PEAK."""
+def emission_loops(data, loops, subsongs, vgmstream, gain=1.0):
+    """[(rpm, float loop at 48 kHz)] with FM4's per-loop volume, normalised to PEAK times the emission's mix gain."""
     decoded = decode_bank(data, sorted({i for _, i, _ in loops if i in subsongs}), vgmstream)
     top = max(v for _, _, v in loops) or 1.0
     out = []
@@ -228,7 +273,7 @@ def emission_loops(data, loops, subsongs, vgmstream):
         rate = subsongs[index]["sample_rate_hz"]
         out.append((rpm, resample_loop(decoded[index], rate) * (volume / top)))
     peak = max((np.abs(x).max() for _, x in out), default=0) or 1.0
-    return [(rpm, x * (PEAK / peak)) for rpm, x in out]
+    return [(rpm, x * (PEAK * gain / peak)) for rpm, x in out]
 
 
 # --- pack --------------------------------------------------------------------------------------------------------
@@ -244,7 +289,7 @@ def config(emitter, throttle, rows, minimum, *, max_rpm=10000):
     return ("\r\n".join(text) + "\r\n").encode("ascii")
 
 
-def pack(emitter, stem, loops, *, max_rpm=10000):
+def pack(emitter, stem, loops, *, max_rpm=10000, match_phase=False):
     """Zip bytes of one emitter pack from [(rpm, float loop)] (rpm ascending, lowest = idle)."""
     files, acc_rows, dec_rows = {}, [], []
     idle_rpm = loops[0][0]
@@ -268,7 +313,8 @@ def pack(emitter, stem, loops, *, max_rpm=10000):
                                                ("Dec", dec_rows, dec_loops, True)):
         config_name = f"{emitter}_{throttle}_{stem}"
         files[config_name + ".txt"] = config(emitter, throttle, rows, idle_rpm, max_rpm=max_rpm)
-        files[f"{config_name}_{throttle}_Sweep_GS.dat_ADPCM.wav"] = wav(to_pcm(sweep(source, descending)))
+        files[f"{config_name}_{throttle}_Sweep_GS.dat_ADPCM.wav"] = wav(
+            to_pcm(sweep(source, descending, match_phase=match_phase)))
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
         for name in sorted(files):
@@ -350,8 +396,8 @@ def compile_fleet(build, vehicles, baseline_db, compiled_db, mapping_path, vgmst
     mapping_text = original.decode("utf-8-sig")
     entries, files, cars = [], [], []
     excluded = open_cars(Path(os.environ.get("EXPANDED_GARAGE_AUDIO_GLOBALS") or AUDIO_GLOBALS))
-    with sqlite3.connect(f"file:{baseline_db}?mode=ro", uri=True) as base, \
-            sqlite3.connect(f"file:{compiled_db}?mode=ro", uri=True) as compiled:
+    with closing(sqlite3.connect(f"file:{baseline_db}?mode=ro", uri=True)) as base, \
+            closing(sqlite3.connect(f"file:{compiled_db}?mode=ro", uri=True)) as compiled:
         for vehicle in vehicles:
             media = vehicle.identity["media_name"]
             tunings = fm4_tunings(vehicle.root, vehicle.ir)
@@ -365,21 +411,23 @@ def compile_fleet(build, vehicles, baseline_db, compiled_db, mapping_path, vgmst
                 continue
             engine, bank, assets = donor(mapping_text, base, *engine_row, excluded=excluded)
             if not tunings:
-                # No FM4 engine tuning for this car (SAL_S281_06 played no engine at all): the donor's own sound.
+                # The source has no usable harmonic tuning. Use the donor's own sound.
                 entries.append(f'    <Engine mediaName="{media}" engineName="{engine}" />' + CRLF)
                 cars.append({"media_name": media, "engine_donor": engine, "granular_bank": bank,
                              "granular_assets": assets, "packs": {}, "source_tuning": None})
                 continue
             packs = {}
+            gains = emission_gains(vehicle.ir)
             for emitter, emission in EMITTERS:
-                source = tunings.get(emission) or next(iter(tunings.values()))
+                used = emission if emission in tunings else next(iter(tunings))
                 stem = media if media.startswith("EG_") else f"EG_{media}"
                 name = f"{stem}_{emitter}"
-                data, loops, subsongs = source
-                key = (data, loops, emitter, stem, tool.name)
+                data, loops, subsongs = tunings[used]
+                gain = gains.get(used, 1.0)
+                key = (data, loops, emitter, stem, tool.name) + ((gain,) if gain != 1.0 else ())
                 payload = fh4_cache.cached_bytes(
                     "fm4-engine-pack", (__name__,), key,
-                    lambda: pack(emitter, stem, emission_loops(data, loops, subsongs, tool)))
+                    lambda: pack(emitter, stem, emission_loops(data, loops, subsongs, tool, gain)))
                 relative = PACK_FOLDER + name + ".zip"
                 target = build / relative
                 target.parent.mkdir(parents=True, exist_ok=True)

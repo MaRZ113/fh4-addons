@@ -59,6 +59,18 @@ class PackTests(unittest.TestCase):
     def test_cycles_match_the_community_pack(self):
         self.assertEqual(A.cycles(3311, int(2.608 * A.RATE)), 72)
 
+    def test_phase_matched_sweep_does_not_cancel_at_the_join(self):
+        signal = np.sin(2 * np.pi * np.arange(4800) / 240)
+        fade = int(A.SWEEP_FADE * A.RATE)
+        chunk = int(A.SWEEP_CHUNK * A.RATE)
+        # The outgoing chunk starts its fade on a period boundary.
+        points = [(1000, signal), (2000, -signal)]
+        center = slice(chunk + fade // 2 - 120, chunk + fade // 2 + 120)
+        unmatched = np.std(A.sweep(points, False)[center])
+        matched = np.std(A.sweep(points, False, match_phase=True)[center])
+        self.assertLess(unmatched, 0.1)
+        self.assertGreater(matched, 0.65)
+
 
 class MappingTests(unittest.TestCase):
     STOCK = ('﻿<?xml version="1.0" encoding="utf-8"?>\r\n<Engines version="1">\r\n'

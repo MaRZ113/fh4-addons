@@ -189,6 +189,22 @@ class LampParameterTest(unittest.TestCase):
         self.assertIsNone(lamp_parameters("chrome", LAMP_MATERIAL))
         self.assertIsNone(lamp_parameters("head_light", "exterior_glass/gls_clear.materialbin"))
 
+    def test_fh1_segmented_lamps_keep_distinct_controllers_and_normalized_keys(self):
+        from types import SimpleNamespace
+        from . import fh4_model, fh4_mtpr
+
+        donor = fh4_model.lamp_donor()
+        for name, function in (("taillight2S", 69), ("taillightst", 32), ("fogred", 48),
+                               ("indicator_left", 21), ("indicator_right", 20)):
+            draw = SimpleNamespace(source_material=name, target_material=fh4_model.LAMP_MATERIAL)
+            self.assertEqual(fh4_model.material_key(draw), (name.casefold(), draw.target_material))
+            params = fh4_model.lamp_parameters(name, draw.target_material, source_game="fh1")
+            values = fh4_mtpr.values(params, tuple(donor["version"]))
+            self.assertEqual(values[donor["hashes"]["function"]], function)
+            if name.startswith("indicator_"):
+                self.assertEqual(values[fh4_model.LAMP_USE_METAL], 0)
+                self.assertGreater(values[fh4_model.LAMP_DIFFUSE_COLOR][0], values[fh4_model.LAMP_DIFFUSE_COLOR][1])
+
 
 
 class AoVolumeTest(unittest.TestCase):

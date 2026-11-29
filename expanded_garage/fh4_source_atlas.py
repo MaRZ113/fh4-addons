@@ -7,6 +7,7 @@ technique name; draws on LOD1-5 get a MatI named `<technique>_lod15` with the fa
 """
 
 import os
+import xml.etree.ElementTree as ET
 import uuid
 
 import numpy as np
@@ -33,6 +34,145 @@ BADGE_EDGE_TEXELS = 2
 # Matte: at 0.7 the slightly tilted horn-pad quad caught the windscreen in its upper strokes only and the outline
 # read in two tones (owner, visual-55).
 CABIN_BADGE_GLOSS = 0.15
+FM4_PAINT_SCALES = {'plastic':.75,'plastic2':.75,'misc':.25,'reflector':.75,'textured_reflector':.30}
+F0_A, F0_B = 0x1f9b6488, 0x9114636b
+REFLECTORS = frozenset(("reflector", "textured_reflector"))
+CARBON_FLAT = "exterior_misc/carbonfiber_flat.materialbin"
+CARBON_WEAVE = "exterior_misc/carbonfiber_005.materialbin"
+CARBON_NORMAL = 0xf9e8078d
+
+
+def reflector_template(library):
+    from .fh4 import REFLECTOR_GLOSS, library_mtpr
+
+    block, version = library_mtpr(library, EXTERIOR_ATLAS_MATERIAL + ".materialbin")
+    values = {"CH1DiffColTextureSwitchBool": 1, "CH1OpacityMaskSwitchBool": 0,
+              "DiffuseColorGroupColorParam": (1.0, 1.0, 1.0, 1.0), "GlossA_floatVal": REFLECTOR_GLOSS}
+    return fh4_mtpr.patch(block, values, version), tuple(version)
+
+
+def reflector_parameters(textures, label, far, block, version, settings):
+    """Replace the opaque reflector's premultiplied glow texture with straight RGB."""
+    suffixes = ATLASES["lights"][::-1] if far else ATLASES["lights"]
+    suffix = next((name for name in suffixes if textures.pixels(name) is not None), None)
+    if suffix is None:
+        return None
+    diffuse = textures.swatch(suffix, "diff")
+    member = EXTERIOR_ATLAS_MATERIAL + ".materialbin"
+    block = source_finish(block, version, label, member, settings)
+    return tuple(version), fh4_mtpr.set_textures(block, {DIFFUSE: diffuse}, version)
+
+
+def aero_carbon(label, kind, component):
+    """Select exterior aero surfaces independently of optical housings."""
+    return (kind == "exterior" and label.casefold() in ("carbon_fiber", "carbon_fiber2", "carbon_fiber3")
+            and component.casefold().startswith(("bumperf", "bumperr", "skirt", "wing", "diffuser", "splitter")))
+
+
+def bumper_plastic(label, kind, component):
+    return (kind == "exterior" and label.casefold().removesuffix(FAR) == "plastic2"
+            and component.casefold().startswith(("bumperf", "bumperr")))
+
+
+def matte_bumper_plastic(block, version):
+    """Reduce the narrow highlight on dark, diffuse-textured bumper plastic."""
+    return tuple(version), fh4_mtpr.patch(block, {"GlossA_floatVal": 0.20}, version)
+
+
+def detached_reflectors(kind, component, draws):
+    """Limit the reflector experiment to bumper parts without a lamp or lens layer."""
+    from .fh4_material_contract import LAMP_SURFACES
+
+    return (kind == "exterior" and component.casefold().startswith(("bumperf", "bumperr"))
+            and all(not d.source_material.casefold().startswith(("detail_glass", "lights_gls"))
+                    and d.source_material.casefold() not in LAMP_SURFACES | {"glass", "lights_glass", "red_glass"}
+                    for d in draws))
+
+
+def carbon_parameters(library):
+    """Use the native aero weave in the existing opaque carbon shader family."""
+    from . import fh4, fh4_model
+
+    if (fh4_model.render_bucket(CARBON_FLAT, False) != fh4_model.render_bucket(CARBON_WEAVE, False)
+            or fh4_model.atst(CARBON_FLAT, False) != fh4_model.atst(CARBON_WEAVE, False)
+            or fh4.material_flags()[CARBON_FLAT] != fh4.material_flags()[CARBON_WEAVE]):
+        raise ValueError("Native carbon materials differ in render state")
+    block, version = fh4.library_mtpr(library, CARBON_WEAVE)
+    return tuple(version), block
+
+
+def carbon_normal_parameters(library, textures):
+    """Use the authored DXN X/Y weave with the native FH4 constant finish and render state."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    from . import fh4, fh4_model
+    from .fh4_presentation import mip_header
+
+    raw = textures.raw_member(textures.root, textures.ir, "/shared/carbonfibernormal.xds")
+    if raw is None or textures.codec is None:
+        return None
+    # The convenience XDS preview decoder treats ATI2 as DXT5. DDS preserves both normal channels.
+    from dsfforza.formats import xds
+
+    blocks, width, height, fourcc = xds.untile(raw)
+    if fourcc != b"ATI2" or width != height or width < 4 or width & (width - 1):
+        raise ValueError("Expected a square power-of-two FM4 carbon DXN map")
+    with Image.open(BytesIO(xds.dds_bytes(blocks, width, height, fourcc))) as image:
+        xy = image.convert("RGB")
+    mips = []
+    while True:
+        axes = np.asarray(xy)[..., :2]
+        centered = axes.astype(np.float32) * (2 / 255) - 1
+        z = np.sqrt(np.maximum(0, 1 - np.sum(centered * centered, axis=2)))
+        rgba = np.empty((*axes.shape[:2], 4), dtype=np.uint8)
+        rgba[..., :2] = axes
+        rgba[..., 2] = np.rint((z + 1) * 127.5).astype(np.uint8)
+        rgba[..., 3] = 255
+        mips.append(rgba.tobytes())
+        if xy.width == 1:
+            break
+        xy = xy.resize((xy.width // 2, xy.height // 2), Image.Resampling.BOX)
+    ident = uuid.uuid5(uuid.NAMESPACE_URL, f"urn:fh4-expanded-garage:{textures.alias}:fm4-carbon-normal")
+    member = FOLDER + f"{textures.alias}_carbonfiber_nrml_{ident}.swatchbin"
+    header = mip_header(ident.bytes_le, width, height, 13, [len(mip) for mip in mips])
+    textures.payloads[member] = fh4_model.bundle([fh4_model.Chunk("TXCB", (0, 0), b"".join(mips),
+        (fh4_model.metadata("TXCH", header, 0),))])
+    version, block = carbon_parameters(library)
+    return version, fh4_mtpr.set_textures(block, {CARBON_NORMAL: fh4.virtual(textures.alias, member)}, version)
+
+
+def source_finish(block, version, label, member, settings=None):
+    """Map supported FM4 technique settings to FH4 without changing its texture slots."""
+    name = label.casefold().removesuffix(FAR)
+    if (name in FM4_PAINT_SCALES and member in
+            {EXTERIOR_ATLAS_PLASTIC+'.materialbin',EXTERIOR_ATLAS_MATERIAL+'.materialbin'}):
+        scale = FM4_PAINT_SCALES[name]
+        override = settings.find(f'{name}/PaintScale') if settings is not None else None
+        if override is not None:
+            scale = float(override.get('value'))
+        if not np.isfinite(scale) or scale<0:
+            raise ValueError(f'Invalid FM4 PaintScale for {name}')
+        values = {'DiffuseColorGroupColorParam':(scale,scale,scale,1.)}
+        if name=='textured_reflector':
+            # FM4 has zero additional SpecularAmount on this technique. Keep a small dielectric response.
+            available = fh4_mtpr.values(block,version)
+            values.update({key:(.045,.045,.045,1.) for key in (F0_A,F0_B) if key in available})
+        return fh4_mtpr.patch(block,values,version)
+    if name.startswith(('grille1','grille2')) and member==GRILLE_MESH+'.materialbin':
+        # The shared FM4 grille technique carries a dark cutout texture, not a polished aluminium surface.
+        # Use the native blend/cutout shader with a dielectric response for this imported material class.
+        return fh4_mtpr.patch(block,{F0_A:(.035,.035,.035,1.),F0_B:(.035,.035,.035,1.),
+                                     0x0e29312a:(.28,.28,.28,1.),
+                                     'GlossA_floatVal':.35,'GlossB_floatVal':.40},version)
+    return block
+
+
+def finish_settings(root, ir):
+    from .fh4 import raw_member
+    raw = raw_member(root,ir,'/shadersettings.xml')
+    return ET.fromstring(raw.decode('utf-8-sig').strip()) if raw else None
 
 
 def far_name(label):
@@ -144,6 +284,13 @@ def _block(library, member, values, textures):
     return tuple(version), fh4_mtpr.set_textures(patched, textures, version)
 
 
+def badge_parameters(library, diffuse, opacity, gloss=STICKER_GLOSS):
+    return _block(library, EXTERIOR_STICKER, {
+        "CH1DiffColTextureSwitchBool": 1, "CH1OpacityMaskSwitchBool": 1,
+        "DiffuseColorGroupColorParam": (1.,1.,1.,1.), "GlossA_floatVal": gloss},
+        {DIFFUSE:diffuse, OPACITY:opacity})
+
+
 def stripe_block(library, opacity):
     """Take the native 2005 Ford GT stripe's render parameters and bind the GTX1 mask."""
     from zipfile import ZipFile
@@ -224,6 +371,14 @@ def parameters(root, ir, alias, library, grouped):
     if library is None or os.environ.get("EXPANDED_GARAGE_SOURCE_ATLAS") == "off":
         return {}, {}, {}
     textures = Textures(root, ir, alias)
+    fm4 = ir["vehicle"]["source_game"] == "fm4"
+    from .fh4_presentation import texconv
+    reflectors = (fm4 and os.environ.get("EXPANDED_GARAGE_FM4_OPTICS") == "reflectors" and texconv() is not None
+                  and os.environ.get("EXPANDED_GARAGE_LAMP_TEXTURE") != "off")
+    carbon_mode = os.environ.get("EXPANDED_GARAGE_FM4_CARBON")
+    aero = fm4 and carbon_mode in ("weave", "source")
+    matte = fm4 and os.environ.get("EXPANDED_GARAGE_FM4_BUMPER_PLASTIC") == "matte"
+    settings = finish_settings(root, ir) if reflectors or matte else None
     wanted = set()
     for kind, components in grouped.items():
         for component, draws in components.items():
@@ -232,6 +387,7 @@ def parameters(root, ir, alias, library, grouped):
                 if source is not None:
                     wanted.add((d.source_material, d.target_material, source, d.lod > 0))
     wheel_scales = wheel_paint_scales(root, ir)
+    reflector = reflector_template(library) if reflectors else None
     out = {}
     for label, member, source, far in sorted(wanted):
         name = label.casefold()
@@ -259,11 +415,8 @@ def parameters(root, ir, alias, library, grouped):
                 "DiffuseColorGroupColorParam": (1.0, 1.0, 1.0, 1.0), "GlossA_floatVal": gloss}, {DIFFUSE: diffuse})
         elif library_member == EXTERIOR_STICKER:
             cabin = source == "cabin_badge"
-            out[key] = _block(library, library_member, {
-                "CH1DiffColTextureSwitchBool": 1, "CH1OpacityMaskSwitchBool": 1,
-                "DiffuseColorGroupColorParam": (1.0, 1.0, 1.0, 1.0),
-                "GlossA_floatVal": CABIN_BADGE_GLOSS if cabin else STICKER_GLOSS},
-                {DIFFUSE: diffuse, OPACITY: textures.swatch(suffix, "edge" if cabin else "opac")})
+            out[key] = badge_parameters(library,diffuse,textures.swatch(suffix,"edge" if cabin else "opac"),
+                                        CABIN_BADGE_GLOSS if cabin else STICKER_GLOSS)
         elif library_member == COCKPIT_ATLAS_MATERIAL:
             out[key] = _block(library, library_member, {
                 "CH1DiffColTextureSwitchBool": 1, "CH1NormalMapSwitchBool": 0, "CH1LocalAOSwitchBool": 0,
@@ -279,6 +432,35 @@ def parameters(root, ir, alias, library, grouped):
                 "CH1DiffColTextureSwitchBool": 1, "CH1OpacityMaskSwitchBool": 0,
                 "DiffuseColorGroupColorParam": (1.0, 1.0, 1.0, 1.0), "GlossA_floatVal": gloss}, {DIFFUSE: diffuse})
     per_component = {}
+    if reflector or matte:
+        reflector_member = EXTERIOR_ATLAS_MATERIAL + ".materialbin"
+        plastic_member = EXTERIOR_ATLAS_PLASTIC + ".materialbin"
+        for component, draws in grouped["exterior"].items():
+            use_reflectors = reflector and detached_reflectors("exterior", component, draws)
+            overrides = {}
+            for label, member, far in {(d.source_material, d.target_material, d.lod > 0)
+                                       for d in draws if not d.transparent}:
+                key = (far_name(label) if far else label, member)
+                if use_reflectors and member == reflector_member and label.casefold() in REFLECTORS:
+                    override = reflector_parameters(textures, label, far, *reflector, settings)
+                    if override is not None:
+                        overrides[key] = override
+                if matte and member == plastic_member and bumper_plastic(label, "exterior", component) and key in out:
+                    version, block = out[key]
+                    finish = source_finish(block, version, label, member, settings)
+                    overrides[key] = matte_bumper_plastic(finish, version)
+            if overrides:
+                per_component["exterior", component.casefold()] = overrides
+    if aero and any(d.target_material == CARBON_FLAT and not d.transparent and aero_carbon(
+            d.source_material, "exterior", component) for component, draws in grouped["exterior"].items()
+            for d in draws):
+        carbon = carbon_normal_parameters(library, textures) if carbon_mode == "source" else carbon_parameters(library)
+        for component, draws in grouped["exterior"].items():
+            for draw in draws:
+                if carbon and draw.target_material == CARBON_FLAT and not draw.transparent and aero_carbon(
+                        draw.source_material, "exterior", component):
+                    key = (draw.source_material, CARBON_FLAT)
+                    per_component.setdefault(("exterior", component.casefold()), {})[key] = carbon
     from .fh4 import library_mtpr
     body, version = library_mtpr(library, "exterior_glass/gls_colored.materialbin")
     for (kind, component, label), tint in lens_tints(grouped, textures).items():

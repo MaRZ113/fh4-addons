@@ -390,7 +390,8 @@ def part_ao(alias, grouped, nonstock=frozenset(), exterior_sides=None, corners=N
     folder = "\\".join(("game:", "media", "cars", alias.casefold(), "textures", "ao", ""))
     exterior = exterior_surface_keys([d for v in grouped["exterior"].values() for d in v if d.lod == 0])
     paths, payloads = {}, {}
-    for key in sorted(grouped["cockpit"]):
+    cabin_keys = () if os.environ.get("EXPANDED_GARAGE_CABIN_AO") == "off" else sorted(grouped["cockpit"])
+    for key in cabin_keys:
         # Gauge needles, panes and the body seen from the cabin (hood, mirrors, pillars, drawn in both views)
         # get no cabin AO: a cabin-dark map on them showed outside (owner, visual-34).
         if key in FH1_GAUGE_POSES or key.casefold().startswith(AO_SKIP_PARTS):
@@ -878,7 +879,7 @@ def lamp_texture_parameters(root, ir, alias, library=None):
     if os.environ.get("EXPANDED_GARAGE_LAMP_TEXTURE") == "off":
         return {}, {}
     from .fh4_presentation import swatch_bc7, xds_codec
-    from .fh4_source_atlas import far_name
+    from .fh4_source_atlas import far_name, reflector_template
     codec = xds_codec(None)
     near = raw_member(root, ir, "/lights_lod0.xds") or raw_member(root, ir, "/lights.xds")
     if near is None or codec is None:
@@ -889,10 +890,7 @@ def lamp_texture_parameters(root, ir, alias, library=None):
     if library is not None:
         from .fh4_material_contract import EXTERIOR_ATLAS_MATERIAL
         member = EXTERIOR_ATLAS_MATERIAL + ".materialbin"
-        body, badge_version = library_mtpr(library, member)
-        reflector = fh4_mtpr.patch(body, {"CH1DiffColTextureSwitchBool": 1, "CH1OpacityMaskSwitchBool": 0,
-                                          "DiffuseColorGroupColorParam": (1.0, 1.0, 1.0, 1.0),
-                                          "GlossA_floatVal": REFLECTOR_GLOSS}, badge_version)
+        reflector, badge_version = reflector_template(library)
     for role, atlas in (("lite", near), ("lite_lod15", far)):
         width, height, rgba = codec[0](atlas)
         pixels = np.frombuffer(bytes(rgba), np.uint8).reshape(height, width, 4)
@@ -901,7 +899,8 @@ def lamp_texture_parameters(root, ir, alias, library=None):
         payloads[LAMP_FOLDER + name + ".swatchbin"] = swatch_bc7(name, width, height, pixels.tobytes())
         named = (lambda label: label) if role == "lite" else far_name
         for label in fh4_model.LAMP_FUNCTIONS:
-            block = fh4_model.lamp_parameters(label, fh4_model.LAMP_MATERIAL)
+            block = fh4_model.lamp_parameters(label, fh4_model.LAMP_MATERIAL,
+                                              source_game=ir["vehicle"]["source_game"])
             version = tuple(fh4_model.lamp_donor()["version"])
             out[(named(label), fh4_model.LAMP_MATERIAL)] = (version, fh4_mtpr.set_textures(block, {LAMP_GLOW_TEXTURE: path}, version))
         if library is not None:
@@ -966,8 +965,11 @@ def make_models(root, ir, identity, library):
     # Stripes painted into the body atlas (FH1 FOR_GTX1_06: nodamage_<scheme> alpha over 14.5% of the body):
     # native FOR_GT_05 draws them as separate livery models over the body (carpaint_livery_stripe, slot flag 2).
     if os.environ.get("EXPANDED_GARAGE_ATLAS_STRIPES") != "off":
-        for key, draws in grouped["exterior"].items():
-            draws.extend(atlas_stripe_overlays(root, ir, draws))
+        # The front lid is a cockpit-role part in FH1/FM4 (`hooda`, seen from the seat): its stripes too.
+        for kind in ("exterior", "cockpit"):
+            for key, draws in grouped[kind].items():
+                if kind == "exterior" or key.casefold().startswith("hood"):
+                    draws.extend(atlas_stripe_overlays(root, ir, draws))
     if ("digital_gauge", GAUGE_MATERIAL) not in car_parameters:
         # No dash scene to draw (or EXPANDED_GARAGE_DIGITAL_DASH=off): a dark, unlit display.
         for kind in ("cockpit", "exterior"):
@@ -991,6 +993,10 @@ def make_models(root, ir, identity, library):
             for key in keys:
                 draws = grouped["exterior"][key]
                 draws[:] = [d for d in (uncovered_lamp_glass(d, group) for d in draws) if d is not None]
+    if source_game == "fm4" and os.environ.get("EXPANDED_GARAGE_FM4_LAMP_CLEARANCE") == "on":
+        from . import fh4_lamp_layers
+
+        fh4_lamp_layers.separate_rear_lamps(grouped["exterior"])
     # Cabin badges get their own MatI label, on the cockpit models and on their exterior-view copies.
     from .fh4_material_contract import CABIN_BADGE, COCKPIT_EXTERIOR_PARTS as _BODY_PARTS
     if os.environ.get("EXPANDED_GARAGE_CABIN_BADGE") != "atlas":
@@ -1007,9 +1013,19 @@ def make_models(root, ir, identity, library):
     # TexCoord2. Ours was zero outside the cabin, and the car never got rain or splash drops (owner, visual-43).
     # Same unwrap as the cabin AO maps (fh4_part_ao.unwrap), no map baked. EXPANDED_GARAGE_EXTERIOR_UV2=off.
     exterior_sides = {}
-    if os.environ.get("EXPANDED_GARAGE_EXTERIOR_UV2") != "off":
+    smooth_paths, smooth_payloads = {}, {}
+    nonstock = {n.casefold() for part in contract.parts if not part.stock for n in part.components}
+    exterior_uv2 = os.environ.get("EXPANDED_GARAGE_EXTERIOR_UV2") != "off"
+    smooth = (exterior_uv2 and os.environ.get("EXPANDED_GARAGE_EXTERIOR_AO") == "smooth"
+              and os.environ.get("EXPANDED_GARAGE_PART_AO") != "off")
+    if exterior_uv2:
+        if smooth:
+            from . import fh4_smooth_ao
+            smooth_paths, smooth_payloads = fh4_smooth_ao.parts(identity["media_name"], grouped["exterior"], nonstock)
         from . import fh4_part_ao
         for key in sorted(grouped["exterior"]):
+            if ("exterior", key) in smooth_paths:
+                continue
             draws, side = fh4_part_ao.unwrap(grouped["exterior"][key])
             if side:
                 grouped["exterior"][key] = draws
@@ -1035,6 +1051,10 @@ def make_models(root, ir, identity, library):
         root, ir, identity["media_name"], library, grouped)
     car_parameters.update(source_parameters)
     texture_payloads.update(source_payloads)
+    if source_game == "fm4" and os.environ.get("EXPANDED_GARAGE_SOURCE_FINISH") == "on":
+        settings = fh4_source_atlas.finish_settings(root,ir)
+        car_parameters = {key:(version,fh4_source_atlas.source_finish(block,version,*key,settings))
+                          for key,(version,block) in car_parameters.items()}
     needle_key = ("gauge_needle", NEEDLE_MATERIAL)
     if needle_key in car_parameters:
         glow = needle_glow(root, ir, [d for draws in grouped["cockpit"].values() for d in draws
@@ -1042,10 +1062,13 @@ def make_models(root, ir, identity, library):
         from . import fh4_mtpr
         version, block = car_parameters[needle_key]
         car_parameters[needle_key] = (version, fh4_mtpr.patch(block, {"EmissiveColorColorParam": (*glow, 1.0)}, version))
-    ao_paths, ao_payloads = part_ao(identity["media_name"], grouped,
-                                    {n.casefold() for part in contract.parts if not part.stock for n in part.components},
-                                    exterior_sides, corners)
+    ao_paths, ao_payloads = part_ao(identity["media_name"], grouped, nonstock, exterior_sides, corners)
+    ao_paths.update(smooth_paths)
+    ao_payloads.update(smooth_payloads)
     aliases = identity["media_name"].lower()
+    from . import fh4_running_ao
+    running_mode = os.environ.get("EXPANDED_GARAGE_RUNNING_AO")
+    running_ao = running_mode != "off" and (running_mode == "on" or smooth)
     attachments, animation_payloads, motion = native_rig.bind_motion(aliases,ir,bones,points,grouped)
     driver_side = driver_side_from(grouped)
     driver_rig = fh4_driver_rig.add_driver_bones(bones, driver_side)
@@ -1100,6 +1123,14 @@ def make_models(root, ir, identity, library):
 
         def emit(kind, key, draws, bone=0, translation=(0.0, 0.0, 0.0), attachment=None, component=None,
                  path=None, rig=None, mesh_bone=False, rotation=(0.,0.,0.,1.)):
+            if running_ao and kind in ("wheel", "brake"):
+                role = "wheel" if kind=="wheel" else key.casefold()[:-2]
+                if role in fh4_running_ao.LABELS and not ao_paths.get((kind,key)):
+                    # Brake coordinates use the outward-facing left-wheel frame.
+                    unturned_right = (kind == "brake" and key[-2:].upper().startswith("R")
+                                      and os.environ.get("EXPANDED_GARAGE_BRAKE_TURN") == "off")
+                    if not unturned_right:
+                        draws, ao_paths[kind,key] = fh4_running_ao.part(aliases,key,role,draws,ao_payloads)
             if attachment:
                 bone, translation, rotation = attachment.index, attachment.point, attachment.rotation
                 axes = fh4_model.transform(translation,rotation)[:3,:3]
@@ -1201,7 +1232,8 @@ def make_models(root, ir, identity, library):
                 point = (hub[0] + (outer if right else -outer), hub[1], hub[2])
                 rotation = (0.0, 1.0, 0.0, 0.0) if right else (0.0, 0.0, 0.0, 1.0)
                 models.append(Model(wheel_model["member"], "wheel", wheel_mask[0], binding["spindle"],
-                                    tuple(map(float, point)), f"wheel{corner}".casefold(), rotation))
+                                    tuple(map(float, point)), f"wheel{corner}".casefold(), rotation,
+                                    ao=ao_paths.get(("wheel","wheelLF"),"")))
                 entries.append({"corner": corner, "bone": bones[binding["spindle"]].name,
                                 "origin_m": [float(v) for v in point]})
             wheel_model["carbin_entries"] = entries

@@ -381,7 +381,7 @@ def presentation_assets(stack, reader, base, overrides, rows, assets):
     return {"strings_en": strings, "textures": info}
 
 
-def audio_entries(stack, reader, fsb_parser, base, overrides, name, assets):
+def audio_entries(stack, reader, fsb_parser, base, overrides, name, assets, engine_name=None):
     cars = child(base, "audio", "cars")
     engine = child(cars, "Engines") if cars else None
     tuning = {}
@@ -397,7 +397,11 @@ def audio_entries(stack, reader, fsb_parser, base, overrides, name, assets):
     banks.update({k.removeprefix(prefix): v for k, v in overrides.items()
                   if k.startswith(prefix) and k.endswith(".fsb")})
     records, missing = [], []
-    requests = [name.lower() + suffix for suffix in ("_cmt.xml", "_et.xml")]
+    model_tuning = name.casefold() + "_cmt.xml"
+    engine_tuning = (engine_name or name).casefold() + "_et.xml"
+    if engine_tuning not in tuning:
+        engine_tuning = name.casefold() + "_et.xml"
+    requests = [model_tuning, engine_tuning]
     visited = set()
     while requests:
         key = requests.pop(0)
@@ -446,7 +450,7 @@ def limits(status, data, *issues):
 
 # Textures of FM4 cars/Shared.zip that car techniques sample by sampler name (carbin-format.md: grille1/grille2
 # and their _alpha variants read Grille1Sampler/Grille2Sampler = grille1_alpha.xds/grille2_alpha.xds).
-SHARED_TEXTURES = ("grille1_alpha.xds", "grille2_alpha.xds")
+SHARED_TEXTURES = ("grille1_alpha.xds", "grille2_alpha.xds", "carbonfiber.xds", "carbonfibernormal.xds")
 SHARED_PREFIX = "media/cars/shared/"
 
 
@@ -580,7 +584,9 @@ def build(base, packs, name, output, checkout, stfs_tool=None, *, source_game="f
                 xmls[key] = parse_xml(assets, entry, "vehicle-xml")[1]
             elif key.endswith((".xds", ".tga")):
                 textures.append({"name": key, "provenance": provenance(digest, entry.name, "encoded texels")})
-        audio = audio_entries(stack, reader, fsb_parser, base, overrides, name, assets)
+        engine_rows = rows_for(rows, "Data_Engine")
+        engine_name = engine_rows[0].get("MediaName") if engine_rows else None
+        audio = audio_entries(stack, reader, fsb_parser, base, overrides, name, assets, engine_name)
         presentation = presentation_assets(stack, reader, base, overrides, rows, assets)
         categories = {
             "geometry": limits("partial" if opaque or any(g["coverage"]["issues"] or

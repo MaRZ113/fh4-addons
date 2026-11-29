@@ -23,7 +23,9 @@ def lookup(db, table, field, value):
 
 def reserve(registry, target, vehicle):
     name = media_name(vehicle["media_name"])
-    alias = media_name(f"EG_{name}")
+    alias = media_name(vehicle.get("fh4_media_name", f"EG_{name}"))
+    if not alias.startswith("EG_"):
+        raise ValueError(f"Expanded Garage media alias must start with EG_: {alias}")
     key = f'{vehicle["source_game"]}:{name.lower()}'
     with closing(snapshot(target)) as base:
         occupied = {r[0] for r in base.execute("SELECT Id FROM Data_Car UNION SELECT ModelId FROM Data_Car")}

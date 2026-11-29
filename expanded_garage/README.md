@@ -46,6 +46,18 @@ To run all three with the same options, use [Build-ControlCars.ps1](Build-Contro
 
 `extract` produces only the IR. `compile --ir <directory>` accepts a saved v1 IR and the same target arguments. As an independent research command, `compare-physics --fm4-db <sqlite> --fh4-db <sqlite> --out <new.json>` computes held-out errors against unchanged source values for variables measured on common models. Fits are recorded for review.
 
+For an FM4 car with missing gauge ticks, `extract` and `import` accept `--fm3-gauge-ir <directory>` pointing to the same car's FM3 IR with decoded cockpit geometry. The converter retains the FM4 needle meshes, takes missing calibration only where all three poses match in the two releases, and records the reference XML and measured pose difference in the output. Stock engine audio extraction resolves the tuning through the stock engine's database media name, with the car media name as a fallback.
+
+For an exterior shading trial, set `$env:EXPANDED_GARAGE_EXTERIOR_AO = 'smooth'` before `compile` or `compile-fleet`. The converter samples upper-hemisphere visibility across the stock exterior and projects the smoothed result into per-part AO swatches. When the stock body mesh also contains black glass frit, its shell, adjacent bumpers and skirts stay neutral, including upgrade variants. The same mode enables fallback AO for generated wheels and brakes even when the exterior emits no AO swatches. Set `EXPANDED_GARAGE_RUNNING_AO=on` to enable that fallback independently or `=off` to disable it.
+
+For the FM4 optical material trial, set `$env:EXPANDED_GARAGE_FM4_OPTICS = 'reflectors'`. With texconv available, source RGB and full BC7 mips feed detached, opaque bumper reflectors. Their component must contain no lens or light-function material. Set `$env:EXPANDED_GARAGE_FM4_CARBON = 'weave'` to apply the native weave to aero draws with an authored carbon material. `$env:EXPANDED_GARAGE_FM4_BUMPER_PLASTIC = 'matte'` lowers the gloss on diffuse-textured bumper `plastic2` while keeping its source atlas. These switches are opt-in pending in-game comparison.
+
+`EXPANDED_GARAGE_FM4_CARBON=source` uses FM4's shared DXN carbon normal on authored aero carbon and keeps the native FH4 finish parameters. It requires an IR containing `carbonfibernormal.xds`. New FM4 extractions collect it automatically. `fm4.add_shared_textures` can refresh older IRs. `EXPANDED_GARAGE_FM4_LAMP_CLEARANCE=on` checks for crossings between the inner amber lens, reflector and neighbouring rear-lamp layers, and permits a small outward correction when there is measured clearance.
+
+Smooth mode also fills empty wheel and brake AO with a geometric wheel-well profile. `EXPANDED_GARAGE_RUNNING_AO=on` selects that profile independently and `off` skips it. `EXPANDED_GARAGE_CABIN_AO=off` skips only the geometric cabin bake. Caliper `badge` and `emblem` use the available source body atlas RGB and alpha with the FH4 cutout sticker material.
+
+When a mixed body shell is skipped because of its glass frit, smooth mode leaves its bumpers and side skirts unbound and limits the contrast on the other generated panel maps. For FM4 material comparison, `EXPANDED_GARAGE_SOURCE_FINISH=on` transfers supported diffuse multipliers and applies a low-reflectance grille preset. It leaves the existing texture slots, lamp emission and transparent lens materials intact.
+
 ## Installation and rollback
 
 For FM6 Xbox sources, use `import-fm6` and `verify-fm6` with a mounted FM6 media tree. The [FM6 source profile](docs/FM6_SOURCE_PROFILE.md) gives the current input contract, comparison results and pilot limitations.

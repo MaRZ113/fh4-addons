@@ -45,7 +45,7 @@ def fit_rotation(first, after):
     return matrix, offset, float(worst)
 
 
-def needle_pose(cockpit, label):
+def needle_draws(cockpit, label):
     poses = []
     for state in ("min", "mid", "max"):
         options = [d for d in cockpit.get(f"{label}_{state}", ()) if d.source_material.casefold() == "gauge_needle"]
@@ -53,6 +53,11 @@ def needle_pose(cockpit, label):
             raise ValueError(f"Missing FM4 {label}_{state} needle geometry")
         lod = min(d.lod for d in options)
         poses.append([d for d in options if d.lod == lod])
+    return poses
+
+
+def needle_pose(cockpit, label):
+    poses = needle_draws(cockpit, label)
     a, b, c = poses
     if not (len(a) == len(b) == len(c)):
         raise ValueError("Needle sample draw counts differ")
@@ -91,8 +96,7 @@ def needle_pose(cockpit, label):
             "source": [d.origin for ds in poses for d in ds]}
 
 
-def gauge_ranges(ir):
-    attrs = car_attributes(ir)
+def calibration_ticks(attrs):
     if not attrs:
         return {}
     gauges = next((n for n in attrs["xml"]["children"] if n["tag"] == "Gauges"),None)
@@ -100,6 +104,64 @@ def gauge_ranges(ir):
         return {}
     return {n["tag"]: [(float(q["attributes"]["Value"]), float(q["attributes"]["Param"]))
                        for q in n["children"] if q["tag"] == "TickMark"] for n in gauges["children"]}
+
+
+def gauge_ranges(ir):
+    return calibration_ticks(car_attributes(ir))
+
+
+def add_gauge_reference(root, ir, reference_root, reference):
+    """Admit calibration from an earlier IR of the same car if all three poses match its needle."""
+    from collections import defaultdict
+    from .fh4 import load_draws
+    from .vehicle_ir import Assets, read_asset, sha256
+
+    target, donor = ir["vehicle"], reference["vehicle"]
+    if (target["source_game"], donor["source_game"]) != ("fm4", "fm3") or (
+            target["media_name"].casefold() != donor["media_name"].casefold()):
+        raise ValueError("Expected the FM3 IR of the same FM4 car for gauge calibration")
+    attrs = car_attributes(reference)
+    source_ticks, local_ticks = calibration_ticks(attrs), gauge_ranges(ir)
+    if not any(source_ticks.values()):
+        return {}
+
+    cockpits = []
+    for path, bundle in ((root, ir), (reference_root, reference)):
+        cockpit = defaultdict(list)
+        for model in bundle["sections"]["geometry"]["data"]["models"]:
+            if model["role"] == "cockpit":
+                for component, draw in load_draws(path, model, source_game=bundle["vehicle"]["source_game"]):
+                    cockpit[component].append(draw)
+        cockpits.append(cockpit)
+
+    accepted = {}
+    for key, label, _, _, parameter in GAUGES:
+        if local_ticks.get(label) or not source_ticks.get(label):
+            continue
+        try:
+            a, b = (needle_draws(cockpit, key) for cockpit in cockpits)
+            parameter_remap(source_ticks[label], parameter)
+        except ValueError:
+            continue
+        if any(len(x) != len(y) for x, y in zip(a, b, strict=True)):
+            continue
+        pairs = [(x, y) for first, second in zip(a, b, strict=True) for x, y in zip(first, second, strict=True)]
+        if any(x.positions.shape != y.positions.shape or not np.array_equal(x.indices, y.indices) for x, y in pairs):
+            continue
+        error = max(float(np.linalg.norm(x.positions - y.positions, axis=1).max()) for x, y in pairs)
+        if error <= 0.00005:
+            accepted[label] = {"ticks": source_ticks[label], "max_pose_delta_m": error}
+    if accepted:
+        provenance = attrs["provenance"]
+        original = reference["assets"][provenance["asset"]]["sources"][0]
+        store = Assets(root)
+        store.records = ir["assets"]
+        digest = store.add(read_asset(reference_root, reference, provenance["asset"]),
+                           original["container"], original["entry"], "gauge-calibration-reference")
+        ir["sections"]["structure"]["data"]["gauge_reference"] = {
+            "source_game": donor["source_game"], "provenance": {**provenance, "asset": digest},
+            "reference_ir_sha256": sha256(reference_root / "vehicle.json"), "gauges": accepted}
+    return accepted
 
 
 def parameter_remap(ticks, label):
@@ -191,10 +253,12 @@ def compile_motion(alias, ir, bones, points, grouped):
     else:
         report["unresolved"].append({"role":"steering","reason":"Missing source steering geometry or hardpoint"})
     ranges = gauge_ranges(ir)
+    reference = ir["sections"]["structure"]["data"].get("gauge_reference", {})
     for key, label, clip, bone, parameter in GAUGES:
         try:
             pivot, keys, fit = needle_pose(cockpit,key)
-            max_input, ticks = parameter_remap(ranges.get(label,[]), parameter)
+            inherited = reference.get("gauges", {}).get(label) if not ranges.get(label) else None
+            max_input, ticks = parameter_remap(inherited["ticks"] if inherited else ranges.get(label, []), parameter)
         except ValueError as error:
             report["unresolved"].append({"role":clip,"reason":str(error)})
             continue
@@ -208,6 +272,9 @@ def compile_motion(alias, ir, bones, points, grouped):
         payloads[member] = animation_clip(clip,bone,pivot,calibrated(keys,ticks))
         report["gauges"].append({"clip":clip,"bone":bone,"input":parameter,"input_max":max_input,
                                  "packed_remap":ticks, "pivot_m":pivot, "member":member, **fit})
+        if inherited:
+            report["gauges"][-1]["calibration_reference"] = {"source_game": reference["source_game"],
+                "provenance": reference["provenance"], **inherited}
     missing_slots = set(template_slots()) - {g["clip"] for g in report["gauges"]}
     if missing_slots and os.environ.get("EXPANDED_GARAGE_STATIC_GAUGES") != "off":
         # Every native car ships a GSF; BMW_6_M3GTR_01 / SAL_S281_06 / TOY_Prius_11 without one hung on the

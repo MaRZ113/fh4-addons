@@ -2,10 +2,11 @@
 
 import struct
 import unittest
+from dataclasses import replace
 
 import numpy as np
 
-from . import fh4_model, fh4_part_ao
+from . import fh4_model, fh4_part_ao, fh4_running_ao, fh4_smooth_ao
 
 
 def quad(centre, size, normal_axis, sign=1.0, name="q"):
@@ -30,6 +31,18 @@ def quad(centre, size, normal_axis, sign=1.0, name="q"):
 
 
 class PartAoTests(unittest.TestCase):
+    def test_smooth_ao_skips_stock_and_optional_panels_beside_neutral_shell(self):
+        paint = replace(quad((0,0,0), .25, 0), source_material="body", target_material=fh4_model.PAINT)
+        frit = replace(paint,source_material="black_glass")
+        grouped = {"body":[paint,frit],"bumperFa":[paint],"bumperRrace":[paint],"skirtLb":[paint]}
+        self.assertEqual(fh4_smooth_ao.parts("example",grouped,{"bumperrrace","skirtlb"}), ({},{}))
+        self.assertIsNone(grouped["bumperFa"][0].uv2)
+
+    def test_neutral_shell_attenuation_preserves_white_and_limits_panel_step(self):
+        image = np.array([[255,181,173,158,52]], dtype=np.uint8)
+        actual = fh4_smooth_ao.attenuate(image,fh4_smooth_ao.NEUTRAL_SHELL_STRENGTH)
+        np.testing.assert_array_equal(actual,[[255,239,237,234,210]])
+
     def test_unwrap_fills_texcoord2_inside_unit_square_without_overlap(self):
         draws = [quad((0, 0, 0), 0.5, 1), quad((0, 0.3, 0), 0.5, 1, -1.0, "lid")]
         out, side = fh4_part_ao.unwrap(draws)
@@ -60,6 +73,31 @@ class PartAoTests(unittest.TestCase):
         fields = struct.unpack_from("<17I", data, meta + relative)
         self.assertEqual((fields[6], fields[7], fields[16], fields[9] >> 16), (64, 64, 19, 7))
         self.assertEqual(size, sum((64 >> k) ** 2 for k in range(7)))
+
+    def test_smooth_exterior_shares_field_across_panel_uv_charts(self):
+        # The two panels see the same car-space points through unrelated texture coordinates.
+        panel = replace(quad((0, .5, 0), .30, 2), target_material=fh4_model.PAINT)
+        roof = quad((0, .65, -.10), .30, 1)
+        field = fh4_smooth_ao.SkyField([panel, roof])
+        unit = np.array([[0,0],[1,0],[1,1],[0,1]], dtype=float)
+        left = replace(panel, uv2=(unit*24+22.5)/128)
+        right = replace(panel, uv2=(unit*24+75.5)/128)
+        a = fh4_smooth_ao.bake(field, [left], 128)
+        b = fh4_smooth_ao.bake(field, [right], 128)
+        np.testing.assert_array_equal(a[22:47,22:47], b[75:100,75:100])
+        self.assertLess(a[34,34], 249)
+        self.assertEqual(a[0,0], 255)
+
+    def test_running_ao_preserves_native_uvs_and_leaves_decals_out(self):
+        rim = replace(quad((0,0,0), .25, 0, -1.), source_material="rim")
+        decal = replace(rim, source_material="badge", transparent=True)
+        resources = {}
+        draws, path = fh4_running_ao.part("example", "wheelLF", "wheel", [rim,decal], resources)
+        self.assertTrue(path.endswith("running_wheellf_ao.swatchbin"))
+        self.assertEqual(len(resources),1)
+        self.assertIsNotNone(draws[0].uv2)
+        self.assertIs(draws[1],decal)
+        self.assertEqual(fh4_running_ao.part("example", "wheelLF", "wheel", draws, {}), (draws,""))
 
 
 if __name__ == "__main__":

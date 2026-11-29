@@ -34,6 +34,8 @@ def source_args(parser):
     parser.add_argument("--dlc", type=Path, action="append", default=[], help="Local STFS, payload ZIP or extracted DLC")
     parser.add_argument("--stfs-tool", type=Path, help="Local Extract-STFS.ps1 for raw DLC")
     parser.add_argument("--source-tools", type=Path, default=DEFAULT_DSF, help="Local driversf-forza checkout")
+    parser.add_argument("--fm3-gauge-ir", type=Path,
+                        help="Normalized FM3 IR of the same car for geometrically verified missing gauge calibration")
 
 
 def stage(args):
@@ -52,6 +54,12 @@ def stage(args):
         else:
             ir_path = args.ir.resolve()
         ir = vehicle_ir.load(ir_path)
+        if args.action in ("import", "extract") and args.fm3_gauge_ir:
+            from .fh4_motion import add_gauge_reference
+            reference = args.fm3_gauge_ir.resolve()
+            add_gauge_reference(ir_path, ir, reference, vehicle_ir.load(reference))
+            vehicle_ir.write_json(ir_path / "vehicle.json", ir)
+            ir = vehicle_ir.load(ir_path)
         if args.action != "extract":
             target = build / "fh4" if args.action == "import" else build
             target.mkdir(exist_ok=True)
