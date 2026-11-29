@@ -45,16 +45,18 @@ MODEL_FLAGS = {
     "brake": bytes.fromhex("000000000000010000000100000001000000"),
     "wheel": bytes.fromhex("010100000000010000000100000001000000"),
 }
-# Carbin model record v15 int (read into record +0x254; older versions copy the v11 int at +0x240).
-# Native exterior records carry 1 (1669+76 of 2462 over 785 cars), library parts 1, interior parts
-# mostly 0; FM6/FM7-converted cars (which get rain drops) keep 1 on exterior. Ours wrote 0 everywhere.
-RECORD_WEATHER = {"exterior": 1, "cockpit": 0, "brake": 1, "wheel": 1}
+# Carbin model record v15 int (read into record +0x254; older versions copy the v11 int at +0x240). Without it
+# FH4 draws no rain drops on the model's car paint (snow still lands): rain-test-03 on EG_TOY_Prius_11 put drops
+# on the body and wheels. Native records carry 1 on exterior, library and brake models (1745 of 2462 exterior
+# records over 785 cars) and 0 on cabin parts; FM6/FM7-converted cars keep 1 on exterior. FM4 cockpit copies of the
+# hood and mirrors are what the exterior view draws at LOD0 (draw masks 47/39), so they take 1 too.
+CABIN_CATEGORIES = {"Seats", "Dash", "Gauges", "Pillar", "InteriorLOD", "InteriorWindows"}
 
 
-def record_weather(kind):
+def record_weather(part, draw):
     if os.environ.get("EXPANDED_GARAGE_RECORD_WEATHER", "").lower() == "off":
         return 0
-    return RECORD_WEATHER[kind]
+    return int(bool(draw & 1) and model_category(part) not in CABIN_CATEGORIES)
 
 
 KNOWN_LIMITS = {
@@ -336,7 +338,7 @@ def carbin(identity, bones, skel, models, bounds, upgrade_groups=None, model_box
                 + struct.pack("<f", breakable_glass(materials)) + ao_list(part.ao)
                 + struct.pack("<B", interior_windshield(part)) + MODEL_FLAGS[part.kind]
                 + fh4_model.string(model_category(part)) + guid(path) + bytes(20)
-                + struct.pack("<i", record_weather(part.kind)) + bytes(4))
+                + struct.pack("<i", record_weather(part, draw)) + bytes(4))
 
     for part_type, parts in sorted(groups.items()):
         result.extend(struct.pack("<BHII", part_type, 2, part_type, len(parts)))
