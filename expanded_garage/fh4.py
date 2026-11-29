@@ -45,6 +45,18 @@ MODEL_FLAGS = {
     "brake": bytes.fromhex("000000000000010000000100000001000000"),
     "wheel": bytes.fromhex("010100000000010000000100000001000000"),
 }
+# Carbin model record v15 int (read into record +0x254; older versions copy the v11 int at +0x240).
+# Native exterior records carry 1 (1669+76 of 2462 over 785 cars), library parts 1, interior parts
+# mostly 0; FM6/FM7-converted cars (which get rain drops) keep 1 on exterior. Ours wrote 0 everywhere.
+RECORD_WEATHER = {"exterior": 1, "cockpit": 0, "brake": 1, "wheel": 1}
+
+
+def record_weather(kind):
+    if os.environ.get("EXPANDED_GARAGE_RECORD_WEATHER", "").lower() == "off":
+        return 0
+    return RECORD_WEATHER[kind]
+
+
 KNOWN_LIMITS = {
     "geometry": "Rigid source meshes with typed stock/variant IDs. Visibility and LOD presentation need runtime qualification.",
     "materials": "Uses generic FH4 library materials. Per-car XDS-to-swatch textures and shader parameters are pending.",
@@ -323,7 +335,8 @@ def carbin(identity, bones, skel, models, bounds, upgrade_groups=None, model_box
                 + bytes(4) + material_list(materials) + bytes(1)
                 + struct.pack("<f", breakable_glass(materials)) + ao_list(part.ao)
                 + struct.pack("<B", interior_windshield(part)) + MODEL_FLAGS[part.kind]
-                + fh4_model.string(model_category(part)) + guid(path) + bytes(20 + 4 + 4))
+                + fh4_model.string(model_category(part)) + guid(path) + bytes(20)
+                + struct.pack("<i", record_weather(part.kind)) + bytes(4))
 
     for part_type, parts in sorted(groups.items()):
         result.extend(struct.pack("<BHII", part_type, 2, part_type, len(parts)))
@@ -1205,7 +1218,9 @@ def make_models(root, ir, identity, library):
             near = view_split(kind, key)
             parameters = {**car_parameters, **component_parameters.get((kind, key.casefold()), {})}
             payloads[path], mask = fh4_model.assemble(draws, component_rig, rigid_bone, shadows=kind != "cockpit",
-                                                      fill_near=near == "fill", parameters=parameters)
+                                                      fill_near=near == "fill", parameters=parameters,
+                                                      weather=kind == "exterior"
+                                                      and os.environ.get("EXPANDED_GARAGE_MESH_WEATHER") != "off")
             models.append(Model(path, kind, mask, bone, translation, component or key.casefold(), rotation,
                                 draw=view_mask(kind, key, near), ao=ao_paths.get((kind, key), "")))
 

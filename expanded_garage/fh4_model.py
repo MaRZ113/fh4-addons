@@ -507,7 +507,7 @@ def render_bucket(material, transparent):
 
 
 def mesh(draw, mat_id, bone, index_start, position_offset, vb_id, transforms, low, high, scale, center, shadow,
-         lod_fields=None, role=0):
+         lod_fields=None, role=0, weather=False):
     if shadow:
         material_id, layout, bucket = -1, 1, 9
     else:
@@ -515,8 +515,11 @@ def mesh(draw, mat_id, bone, index_start, position_offset, vb_id, transforms, lo
     num_indices = draw.indices.size
     # Native meshes record their LOD index next to the mask (0b11 -> 0, 0b100 -> 1, ...).
     mask, low_lod = lod_fields if lod_fields else (lod_mask(draw.lod), draw.lod)
+    # Bytes 18-19: native exterior meshes carry 01 01 on LOD masks 3..32 (shadows too) and 00 00 on the
+    # last LOD (mask 64); byte 18 is otherwise the wheel sizing role.
+    b18, b19 = (1, 1) if weather and not role and mask != 64 else (role, 0)
     fields = struct.pack("<5hHBBH5BH", -1, material_id, -1, -1, bone, mask,
-                         low_lod, 255, bucket, 0, 0, role, 0, 1, 4)
+                         low_lod, 255, bucket, 0, 0, b18, b19, 1, 4)
     fields += struct.pack("<6ifIii", 0, 0, index_start, 0, num_indices, num_indices // 3,
                           len(draw.positions) / (num_indices // 3), len(draw.positions), layout,
                           1 if shadow else 2)
@@ -594,7 +597,7 @@ def morph_buffer(index, count, entries, data):
     return Chunk("MBuf", (1, 0), payload, (id_meta(index),))
 
 
-def assemble(draws, bones, bone=1, shadows=True, fill_near=False, wheel=False, parameters=None):
+def assemble(draws, bones, bone=1, shadows=True, fill_near=False, wheel=False, parameters=None, weather=False):
     """`fill_near` also draws the finest available LOD on the nearer LODs the source lacks.
     `wheel` marks the meshes of a native normalised stock wheel."""
     if not draws or not 0 <= bone < len(bones):
@@ -632,7 +635,7 @@ def assemble(draws, bones, bone=1, shadows=True, fill_near=False, wheel=False, p
         params = (draw, mat_id, bone, len(indices) // 4, len(positions), vb_id, transforms, low, high, scale, center)
         fields = (lod_mask(draw.lod) | near, 0) if near and draw.lod == finest else None
         role = (WHEEL_BLUR if draw.name.casefold().startswith("blur") else WHEEL_MESH) if wheel else 0
-        chunks.append(mesh(*params, shadow=False, lod_fields=fields, role=role))
+        chunks.append(mesh(*params, shadow=False, lod_fields=fields, role=role, weather=weather))
         count += 1
         # Native panes never cast shadows (ACU/Fiesta windows: only the opaque blackGlass frit has bucket-9
         # twins; gls_window 0 of 451 sampled meshes); wheel blur discs neither. Pane shadows fell on the
@@ -641,7 +644,7 @@ def assemble(draws, bones, bone=1, shadows=True, fill_near=False, wheel=False, p
         glass_shadow = os.environ.get("EXPANDED_GARAGE_GLASS_SHADOW") == "on"
         casts = glass_shadow or not draw.transparent or draw.target_material.casefold() in SHADOW_FRITS
         if shadows and not draw.name.casefold().startswith("blur") and casts:
-            chunks.append(mesh(*params, shadow=True, lod_fields=fields, role=role))
+            chunks.append(mesh(*params, shadow=True, lod_fields=fields, role=role, weather=weather))
             count += 1
         positions.extend(pos)
         indices.extend(draw.indices.astype("<u4", copy=False).tobytes())
