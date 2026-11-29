@@ -311,8 +311,15 @@ def pack_streams(draw):
     # white over every rim at rest (all cars, owner, fleet-ao-02).
     see_through = draw.target_material.casefold().startswith(
         ("exterior_glass/", "interior_glass/", "exterior_litglass/", "exterior_lights/", "specificuse/"))
-    decal = draw.transparent and not see_through and os.environ.get("EXPANDED_GARAGE_DECAL_AO") != "off"
-    glass = (draw.transparent and not decal) or glass_family(draw.target_material)
+    # Lamp lenses (the native lamp families or the FM4 lens techniques detail_glass_*, lights_glass*, which bind
+    # to exterior_glass/gls_clear and gls_colored) read TEXCOORD2 as shading too: native lenses hold one AO texel
+    # there (0.031, 0.028) or a small window, never the 0..1 pane. As panes the M3 GTR trunk inserts lit dark on
+    # the left and bright on the right, and mirrored the left lamp lit unevenly (owner). They take the AO ramp.
+    lens = ((draw.target_material.casefold().startswith(("exterior_lights/", "exterior_litglass/"))
+             or draw.source_material.casefold().startswith(("detail_glass", "lights_glass")))
+            and os.environ.get("EXPANDED_GARAGE_LENS_AO") != "off")
+    decal = ((draw.transparent and not see_through) or lens) and os.environ.get("EXPANDED_GARAGE_DECAL_AO") != "off"
+    glass = (draw.transparent and not decal) or (glass_family(draw.target_material) and not lens)
     # Glass keeps the pre-visual-29 layout: FM4's UV1 (or the planar pane) and TANGENT1 = TANGENT0.
     source_detail = os.environ.get("EXPANDED_GARAGE_DETAIL_UV") == "source" or glass or decal
     detail = draw.uv1 if source_detail else detail_uv(p, n, draw.uv1, draw.target_material)
@@ -321,12 +328,7 @@ def pack_streams(draw):
         # Glass-family shaders (also the opaque blackglass frit) read wiper/dirt masks through TEXCOORD2-3:
         # the pane in 0..1 and a small atlas window. The livery atlas there smeared dirt over the frit and
         # made it look matte (owner, visual-35).
-        # Lamp lenses: the native lamp families or the FM4 lens techniques (detail_glass_*, lights_glass*,
-        # bound to exterior_glass/gls_clear and gls_colored on the M3 GTR trunk inserts).
-        lens = ((draw.target_material.casefold().startswith(("exterior_lights/", "exterior_litglass/"))
-                 or draw.source_material.casefold().startswith(("detail_glass", "lights_glass")))
-                and os.environ.get("EXPANDED_GARAGE_LENS_MIRROR") != "off")
-        channels = [draw.uv0, *glass_channels(p, draw.uv1, tri, mirror=lens)]
+        channels = [draw.uv0, *glass_channels(p, draw.uv1, tri)]
         if (draw.target_material.casefold() == GAUGE_COVER
                 and os.environ.get("EXPANDED_GARAGE_GAUGE_GLASS_UV") != "pane"):
             # Native gauge covers (ACU_RSXTypeS_02 glassGaugePod: TEXCOORD2 only, 0.52-0.62 x 0.39-0.42) keep the
@@ -338,6 +340,10 @@ def pack_streams(draw):
         # Native TEXCOORD3 is the livery/dirt atlas (left and right doors apart, matching LiveryMasks and
         # Textures/Damage). FM4's UV0 on paint is that atlas (92% of side triangles inside their FM4 mask).
         ao_uv = draw.uv2 if draw.uv2 is not None else np.zeros_like(draw.uv0)
+        if lens and draw.uv2 is None:
+            # The ramp's column 0 is full occlusion: a lens without vertex AO reads the white end (native lenses
+            # hold one constant texel).
+            ao_uv = np.column_stack((np.full(len(draw.uv0), 255.5 / 256), np.full(len(draw.uv0), 0.5)))
         channels = [draw.uv0, detail, ao_uv, draw.uv0]
     for i, uv in enumerate(channels):
         uv_min, uv_max = uv.min(axis=0), uv.max(axis=0)
@@ -466,17 +472,12 @@ def uv_density(positions, uv, indices):
     return float(np.sqrt(area / surface)) if surface > 1e-12 else 0.0
 
 
-def glass_channels(positions, uv1, indices=None, mirror=False):
+def glass_channels(positions, uv1, indices=None):
     """TEXCOORD1-3 for translucent panes and lenses. Native glass fills them (ACU_RSXTypeS_02 windscreen:
     TEXCOORD1 a metric-scale unwrap 2.0 x 2.7 units across the pane, TEXCOORD2 the pane in 0..1,
     TEXCOORD3 a small atlas window); the car_windsheild and car_window shaders sample their shatter,
     wiper and dirt masks through them. FM4 glass carries no second UV, so project the pane on its two
-    widest axes. `mirror` (lamp lenses): a mesh with lenses on both sides of the car (M3 GTR trunk inserts)
-    takes |x|, so the two lamps read the same mask values; spread across the car the left insert sat at the
-    dark end and the right one at the bright end (right brighter, owner)."""
-    if mirror and positions[:, 0].min() < -0.05 and positions[:, 0].max() > 0.05:
-        positions = positions.copy()
-        positions[:, 0] = np.abs(positions[:, 0])
+    widest axes."""
     span = positions.max(axis=0) - positions.min(axis=0)
     axes = np.argsort(span)[::-1][:2]
     planar = positions[:, axes] - positions[:, axes].min(axis=0)

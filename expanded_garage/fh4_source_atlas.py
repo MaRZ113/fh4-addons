@@ -383,7 +383,9 @@ def lens_tints(grouped, textures):
 WHEEL_PAINT_SCALE = {"rim": 0.75, "outer_rim": 1.0, "wheel_emblem": 1.0}
 
 
-RIM_LEVEL = 138.0   # sRGB median of the rim face after PaintScale: Integra 136, SX4 141 read as grey (owner)
+# sRGB median of the rim face after PaintScale. 138 (the Integra/SX4 level at PaintScale 0.75/0.5) still read
+# white in game on every car under the badge shader's white specular (owner, fleet-ao-03); 112 for silver-grey.
+RIM_LEVEL = float(os.environ.get("EXPANDED_GARAGE_RIM_LEVEL_VALUE", "112"))
 
 
 def rim_level_scale(pixels, grouped, name="rim", far=False):
