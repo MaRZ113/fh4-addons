@@ -32,15 +32,19 @@ CAR = f"media/cars/{ALIAS}.zip"
 RAMP_MEMBER = "Textures/AO/ext_vertex_ao_ramp.swatchbin"
 RAMP_PATH = f"game:\\media\\cars\\{ALIAS.lower()}\\textures\\ao\\ext_vertex_ao_ramp.swatchbin"
 FIT = (0.208, 0.129, 0.703)
-SKIP_MODELS = ("glass", "headlight", "taillight", "plate", "interior", "seat", "steering", "a_pillar", "gauge")
+SKIP_MODELS = ("glass", "headlight", "taillight", "plate", "interior", "seat", "steering", "gauge")
 SKIP_MATERIALS = ("glass", "window", "light", "lens", "emissive", "gauge", "mirror", "defrost", "reflector",
                   "shadow", "blur")
 KEEP_MATERIALS = ("black_glass",)
-COCKPIT_BODY = ("hood", "mirror")
+# Cockpit models drawn in the exterior view: the FM4 hood/mirror copies (LOD0) and a_pillar (draw 38 = 32|4|2),
+# which repeats ~15k body triangles: with a different value than the body they z-fight visibly (owner, vertex-ao-02).
+COCKPIT_BODY = ("hood", "mirror", "a_pillar")
 # Glass-family shaders read t3 .y through TEXCOORD2 (0 on an R8 map) and need their pane coordinates: untouched.
 # Every other draw of a retargeted model samples the ramp's .x, so skipped ones are set to white (255).
 GLASS_PATHS = (b"exterior_glass", b"interior_glass", b"blackglass")
-CELL, SIGMA = 0.02, 0.03
+CELL = 0.02
+# 3 cm left ray/voxel noise and FM4-scalar detail as patches on the doors and trunk (owner, vertex-ao-02).
+SIGMA = 0.08
 # Ground and tyres (HON_IntegraR_00 IR corners: hub y 0.182, radius 0.298, width 0.195).
 CORNERS = {"LF": (-0.754, 0.182, 1.290), "RF": (0.754, 0.182, 1.289),
            "LR": (-0.754, 0.181, -1.254), "RR": (0.754, 0.182, -1.256)}
@@ -162,7 +166,7 @@ def stock(stem):
     return m is None or m.group(2) in ("", "a")
 
 
-def field_at(cells_p, cells_n, cells_v, points, sigma=SIGMA, depth=0.004):
+def field_at(cells_p, cells_n, cells_v, points, point_n, sigma=SIGMA, depth=0.004):
     """Gaussian surface average of cell values (and normals) at arbitrary points (same weights as _smooth_cells)."""
     reach = 2 * sigma
     h = np.floor(cells_p / reach).astype(np.int64)
@@ -188,7 +192,8 @@ def field_at(cells_p, cells_n, cells_v, points, sigma=SIGMA, depth=0.004):
         cn = cells_n[cand]
         dn = np.einsum("ijk,jk->ij", d, cn)
         dt2 = np.maximum(np.einsum("ijk,ijk->ij", d, d) - dn * dn, 0)
-        w = np.exp(-dt2 / (2 * sigma * sigma) - dn * dn / (2 * depth * depth))
+        agree = np.clip(point_n[rows] @ cn.T, 0, 1) ** 2   # an inner face never averages the outer skin
+        w = agree * np.exp(-dt2 / (2 * sigma * sigma) - dn * dn / (2 * depth * depth))
         total = w.sum(1)
         ok = total > 1e-6
         value[rows[ok]] = (w[ok] @ cells_v[cand]) / total[ok]
@@ -197,7 +202,7 @@ def field_at(cells_p, cells_n, cells_v, points, sigma=SIGMA, depth=0.004):
     return value, normal / np.maximum(length, 1e-9), length[:, 0] > 1e-6
 
 
-def stage(out, use_fm4=True, strength=1.0):
+def stage(out, use_fm4=False, strength=1.0, sigma=SIGMA):
     with ZipFile(HOST / CAR) as z:
         bundle = {n: z.read(n) for n in z.namelist()}
     low = {n.lower(): n for n in bundle}
@@ -205,7 +210,7 @@ def stage(out, use_fm4=True, strength=1.0):
     skeleton = next(n for n in bundle if n.lower().endswith("_skeleton.modelbin"))
     worlds, names = skeleton_worlds(bundle[skeleton])
     placement = records(bundle[carbin_name], dict(zip(names, worlds)))
-    targets, occluding = {}, []
+    targets, occluding, glass = {}, [], []
     for member, place in placement.items():
         if member not in low:
             continue
@@ -214,14 +219,15 @@ def stage(out, use_fm4=True, strength=1.0):
         if side not in ("exterior", "cockpit"):
             continue
         cockpit_body = side == "cockpit" and stem.startswith(COCKPIT_BODY)
-        if side == "cockpit" and not cockpit_body:
-            continue
         found = list(meshes(bundle[low[member]], place))
         if not found:
             continue
         if stock(stem):
             finest = min(x.lod for x in found)
-            occluding += [x.positions[x.indices] for x in found if x.lod == finest]
+            occluding += [x.positions[x.indices] for x in found if x.lod == finest and not x.glass]
+            glass += [x.positions[x.indices] for x in found if x.lod == finest and x.glass]
+        if side == "cockpit" and not cockpit_body:
+            continue
         if not stem.startswith(SKIP_MODELS):
             targets[member] = (side, stem, found)
     tyres = [fh4_ao_volume.tyre(np.array(c), RADIUS, WIDTH) for c in CORNERS.values()]
@@ -229,7 +235,7 @@ def stage(out, use_fm4=True, strength=1.0):
     tris = np.concatenate(occluding + tyres)
     flat = tris.reshape(-1, 3)
     ground = P.ground_tiles(flat[:, [0, 2]].min(0) - 1.5, flat[:, [0, 2]].max(0) + 1.5, ground_y)
-    occluders = P.Occluders(np.concatenate([tris, ground]))
+    occluders = P.Occluders(np.concatenate([tris, ground]), np.concatenate(glass) if glass else None)
     # Cells over every eligible vertex of every target (all LODs, so far LODs read the same field).
     draws = [(member, m) for member, (_, _, found) in targets.items() for m in found if eligible_material(m.material)]
     points = np.concatenate([m.positions for _, m in draws])
@@ -242,14 +248,14 @@ def stage(out, use_fm4=True, strength=1.0):
     cell_n /= np.maximum(np.linalg.norm(cell_n, axis=1, keepdims=True), 1e-9)
     print("cells", len(centres), "vertices", len(points), flush=True)
     vis = np.clip(occluders.visibility(centres, cell_n), 0, 1)
-    vis = P._smooth_cells(centres, cell_n, vis, SIGMA)
-    value, smooth_n, ok = field_at(centres, cell_n, vis, points)
+    vis = P._smooth_cells(centres, cell_n, vis, sigma)
+    value, smooth_n, ok = field_at(centres, cell_n, vis, points, normals, sigma)
     ny = np.where(ok, smooth_n[:, 1], normals[:, 1])
     a, b, c = FIT
     ao = a + b * value + c * value * (1 + ny) / 2
     ao = 1 - strength * (1 - np.clip(ao, 0, 1))
     authored = source_points(SOURCE) if use_fm4 else {}
-    report = {"fit": FIT, "strength": strength, "fm4_detail": use_fm4, "models": {}}
+    report = {"fit": FIT, "strength": strength, "fm4_detail": use_fm4, "sigma": sigma, "models": {}}
     at = 0
     changed = {}
     for member, m in draws:
@@ -314,7 +320,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("action", choices=["stage"])
     ap.add_argument("out", type=Path)
-    ap.add_argument("--no-fm4", action="store_true")
+    ap.add_argument("--fm4", action="store_true", help="FM4 per-vertex scalar as half-strength detail")
+    ap.add_argument("--sigma", type=float, default=SIGMA)
     ap.add_argument("--strength", type=float, default=1.0)
     args = ap.parse_args()
-    stage(args.out, not args.no_fm4, args.strength)
+    stage(args.out, args.fm4, args.strength, args.sigma)
