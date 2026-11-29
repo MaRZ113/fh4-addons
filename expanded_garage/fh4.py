@@ -928,6 +928,7 @@ def cockpit_texel_scales(car_settings=None):
 
 
 LAMP_FOLDER = "textures/lights/swatches/"
+LIVERY_FOLDER = "textures/livery/swatches/"   # race livery diffuse (fh4_source_atlas)
 REFLECTOR_GLOSS = 0.85
 LAMP_GLOW_TEXTURE = 0x8f890e20   # lights_smooth_ch1 texture slot (donor: _library lightglows/light_32_lite)
 
@@ -2014,7 +2015,7 @@ def validate_zip(blob, name, car_id, *, trial=None):
                         raise ValueError(f"Live dash page names a missing texture {member}")
                     used.add(member)
                 used.add(name)
-            if name.startswith((GAUGE_FOLDER, EXTERIOR_FOLDER, LAMP_FOLDER)) and name.endswith(".swatchbin"):
+            if name.startswith((GAUGE_FOLDER, EXTERIOR_FOLDER, LAMP_FOLDER, LIVERY_FOLDER)) and name.endswith(".swatchbin"):
                 if len(archive.read(names[name])) <= 140:
                     raise ValueError(f"Empty gauge texture {name}")
                 used.add(name)

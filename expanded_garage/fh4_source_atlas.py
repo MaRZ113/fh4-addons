@@ -20,6 +20,7 @@ from .fh4_material_contract import (ATLAS_PLASTIC_GLOSS, BRAKE_ATLAS_GLOSS, EXTE
 
 FAR = "_lod15"
 FOLDER = "textures/exterior/swatches/"
+LIVERY_FOLDER = "textures/livery/swatches/"
 DIFFUSE = 0x810e7224   # CH1 diffuse (badge, plastic_ch1_custom_diffusemap, sticker, int_ch1diff...)
 OPACITY = 0x698ca64f   # CH1 opacity mask (sticker, metal_ch1_custom)
 # exterior_misc/carpaint_livery: the livery diffuse (native race cars bind <car>_Livery_00N_DIFF here) and the
@@ -204,10 +205,10 @@ class Textures:
                 self.decoded[suffix] = np.frombuffer(bytes(rgba), np.uint8).reshape(height, width, 4)
         return self.decoded[suffix]
 
-    def swatch(self, suffix, role, scale=1.0):
+    def swatch(self, suffix, role, scale=1.0, livery=False):
         """Game path of the swatchbin for `suffix`: role 'diff' (opaque RGB, times `scale` in linear light) or
         'opac' (alpha as grey)."""
-        key = (suffix, role, scale)
+        key = (suffix, role, scale, livery)
         if key in self.paths:
             return self.paths[key]
         pixels = self.pixels(suffix)
@@ -233,9 +234,18 @@ class Textures:
         stem = suffix.strip("/").replace("/", "_").rsplit(".", 1)[0]
         if scale != 1.0:
             stem += f"_x{int(round(scale * 100)):03d}"
-        name = f"{self.alias}_{stem}_{role}_{uuid.uuid5(uuid.NAMESPACE_URL, f'urn:fh4-expanded-garage:{self.alias}:{stem}:{role}')}"
-        self.payloads[FOLDER + name + ".swatchbin"] = swatch_bc7(name, image.shape[1], image.shape[0], image.tobytes())
-        path = "\\".join(("Game:", "Media", "cars", self.alias, *FOLDER.strip("/").split("/"), "")) + name + ".swatchbin"
+        folder = FOLDER
+        if livery:
+            # Native race liveries: Textures/Livery/Swatches/<car>_Livery_00N_DIFF (PEU_207Super2000_07, KOE_CCGT_08,
+            # 86 of 307 HasRaceLivery cars); in the exterior swatch folder the shells drew nothing (owner).
+            folder = LIVERY_FOLDER
+            self.livery_index = getattr(self, "livery_index", 0) + 1
+            name = f"{self.alias}_livery_{self.livery_index:03d}_diff"
+        else:
+            name = f"{self.alias}_{stem}_{role}"
+        name += f"_{uuid.uuid5(uuid.NAMESPACE_URL, f'urn:fh4-expanded-garage:{self.alias}:{stem}:{role}')}"
+        self.payloads[folder + name + ".swatchbin"] = swatch_bc7(name, image.shape[1], image.shape[0], image.tobytes())
+        path = "\\".join(("Game:", "Media", "cars", self.alias, *folder.strip("/").split("/"), "")) + name + ".swatchbin"
         self.paths[key] = path
         return path
 
@@ -450,7 +460,8 @@ def parameters(root, ir, alias, library, grouped):
         key = (far_name(label) if far else label, member)
         if library_member == STRIPE_PAINT and name in ("race_livery", "race_livery_badge"):
             # Body shells: the opaque atlas. Decal stickers: the atlas cut by its alpha.
-            diffuse = textures.swatch(suffix, "diff" if name == "race_livery" else "livery")
+            diffuse = textures.swatch(suffix, "diff" if name == "race_livery" else "livery",
+                                       livery=os.environ.get("EXPANDED_GARAGE_LIVERY_FOLDER") != "exterior")
             if diffuse:
                 out[key] = race_livery_block(library, diffuse)
             continue
