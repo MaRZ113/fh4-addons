@@ -199,6 +199,12 @@ def diffuse_in_normal_slot(members):
 LITE_GLASS = b"gls_ml_ch11withch1mask.materialbin"
 LITE_TEXTURE, LITE_INTENSITY, LITE_TILING, LITE_COLOR, BASE_COLOR = (
     0x44ec5833, 0x6f45c5f1, 0x2d8102b4, 0x9bced46e, 0x1925d9bf)
+# Every native lit layer on LITE_GLASS names its emissive pattern; only Null-function (70) layers leave it
+# out, so the "CH1" placeholder never lights on a native car. Lit layers that lack it get FH4's own flat
+# white swatch (the native record header: v3.0, typed GUID; used by native lamps on this glass).
+LITE_WHITE = "Game:\\Media\\_library\\textures\\test\\swatches\\flatwhite_diff_a8c0d933-6aa4-4ab3-8256-190f53595c25.swatchbin"
+LITE_TEXTURE_RECORD = (bytes.fromhex("03003358ec4406d606fdf1322dc649813cd8dd863cf8ad") + bytes([len(LITE_WHITE)])
+                       + LITE_WHITE.encode("ascii") + struct.pack("<I", fh4_mtpr.texture_path_hash(LITE_WHITE)))
 
 
 def _lite_sections(raw):
@@ -247,8 +253,18 @@ def lit_glass_lite_defaults(members):
         for i, mati, inner, at, records in sections:
             values = {key: (kind, offset, record) for key, kind, offset, record in records}
             function = values.get(FUNCTIONS[0])
-            if (function is None or not struct.unpack_from("<i", function[2], function[1])[0]
-                    or LITE_TEXTURE in values or LITE_INTENSITY in values):
+            if function is None or struct.unpack_from("<i", function[2], function[1])[0] in (0, NULL_FUNCTION):
+                continue
+            if LITE_TEXTURE in values or LITE_INTENSITY in values:
+                if LITE_TEXTURE not in values and os.environ.get("EXPANDED_GARAGE_LITE_TEXTURE") != "source":
+                    kept, trailer = fh4_mtpr.parse(inner[at].data, inner[at].version)
+                    rebuilt = [(0, 0, 0, record) for *_, record in kept] + [(0, 0, 0, LITE_TEXTURE_RECORD)]
+                    inner[at] = fh4_model.Chunk("MTPR", inner[at].version,
+                                                fh4_mtpr.build(rebuilt, trailer, inner[at].version), inner[at].meta)
+                    chunks[i] = fh4_model.Chunk(chunks[i].name, chunks[i].version, fh4_model.bundle(inner),
+                                                chunks[i].meta)
+                    fixed += 1
+                    dirty = True
                 continue
             donor = next(({k: r for k, *_, r in recs} for _, other, _, _, recs in lamps.get(twin, ())
                           if other == mati and any(k == LITE_INTENSITY for k, *_ in recs)), None)
@@ -270,6 +286,8 @@ def lit_glass_lite_defaults(members):
                 else:
                     value = struct.pack("<4f", 1.0, 1.0, 1.0, 1.0)
                 added.append(record[:offset] + value + record[offset + len(value):])
+            if os.environ.get("EXPANDED_GARAGE_LITE_TEXTURE") != "source":
+                added.append(LITE_TEXTURE_RECORD)
             if not added:
                 continue
             kept, trailer = fh4_mtpr.parse(inner[at].data, inner[at].version)

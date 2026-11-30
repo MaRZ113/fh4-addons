@@ -1374,3 +1374,13 @@ Draw'ы `_cabin` (`sheltered_cabin_surfaces`) несут салонную при
   (zero 102 -> 8, the 8 left are tiny caliper badges).
 - Rim levelling: median rim-face texel brought down to sRGB 138 (Integra/SX4 level), never brightens;
   Prius ~0.39, RUF ~0.45 linear. EXPANDED_GARAGE_RIM_LEVEL=off disables.
+
+### Lincoln: буквы на стоп-сигнале (2026-11-30)
+
+- У всех родных машин (400 архивов) светящийся слой `gls_ml_ch11withch1mask` задаёт текстуру узора свечения
+  `0x44ec5833`; без неё бывают только слои с функцией 70 (Null), которые никогда не горят. У Lincoln все восемь
+  светящихся слоёв задних стёкол (функции 69 и 1) текстуры не имели, и при торможении FH4 рисовал заглушку
+  `ch1_normao_diffopac_lite` («CH1»), хотя `lincoln-lite` уже снизил её яркость.
+- `fm7_optics.lit_glass_lite_defaults` теперь добавляет светящемуся слою без узора родную белую
+  `_library/textures/test/swatches/flatwhite_diff` (родная запись v3.0 с GUID). Откат: `EXPANDED_GARAGE_LITE_TEXTURE=source`.
+  Наложение `lincoln-lite-tex` поверх `fleet-ao-07`.
