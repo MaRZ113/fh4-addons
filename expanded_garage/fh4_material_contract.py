@@ -85,6 +85,15 @@ WHEEL_ATLAS = ("mfr_emblems/m_002" if _os.environ.get("EXPANDED_GARAGE_WHEEL_SHA
                else EXTERIOR_ATLAS_PLASTIC)
 WHEEL_ATLAS_GLOSS = 0.8 if WHEEL_ATLAS == "mfr_emblems/m_002" else 0.6
 WHEEL_ATLAS_SURFACES = {"rim", "outer_rim", "wheel_emblem"}
+# Native FH4 stock rims are never textured: every LF wheel draws its rim with a wheelmaterials paint preset
+# whose colour lives in the MTPR (ACU_IntegraR_01 rim: metalicpaint_lightgrey, base colour 0.407 linear). The
+# textured plastic stayed white on every rim however dark the texture (owner, fleet-ao-07). The rim and lip
+# take that paint preset, its base colour set to the FM4 rim atlas colour times PaintScale
+# (fh4_source_atlas.rim_paint_colour). EXPANDED_GARAGE_RIM_PAINT=off: the textured WHEEL_ATLAS as before.
+RIM_PAINT = "wheelmaterials/metalicpaint_lightgrey"
+RIM_PAINT_COLOR = 0xc0cb2820   # wheel paint base colour (metalicpaint_lightgrey 0.407, silver 0.807)
+RIM_PAINT_SURFACES = (set() if _os.environ.get("EXPANDED_GARAGE_RIM_PAINT") == "off"
+                      else {"rim", "outer_rim"})
 # FM4 lens techniques (detail_glass_*, lights_glass) colour the lens from the lamp atlas (LightsSampler):
 # amber indicators, red tail lenses (RUF rear bar, Integra side repeater were clear).
 TINTED_LENSES = {"detail_glass_red", "detail_glass_amber", "lights_glass", "lights_gls_taillightst"}
@@ -175,6 +184,8 @@ def surface_binding(label, component_kind="", component=""):
         return bind(EXTERIOR_ATLAS_PLASTIC, MaterialUse.FIDELITY, fidelity="source_exterior_atlas")
     if source in ("grille1", "grille2"):
         return bind(GRILLE_MESH, MaterialUse.FIDELITY, True, fidelity="source_grille_mask")
+    if source == "wheel" and name in RIM_PAINT_SURFACES:
+        return bind(RIM_PAINT, MaterialUse.RUNTIME, fidelity="source_wheel_paint")
     if source == "wheel":
         return bind(WHEEL_ATLAS, MaterialUse.RUNTIME, fidelity="source_wheel_atlas")
     if source == "lights" and name in TINTED_LENSES:

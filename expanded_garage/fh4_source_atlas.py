@@ -15,7 +15,7 @@ import numpy as np
 from . import fh4_mtpr
 from .fh4_material_contract import (ATLAS_PLASTIC_GLOSS, BRAKE_ATLAS_GLOSS, EXTERIOR_ATLAS_GLOSS,
                                     EXTERIOR_ATLAS_MATERIAL, EXTERIOR_ATLAS_PLASTIC, EXTERIOR_STICKER, GRILLE_MESH,
-                                    COCKPIT_ATLAS_MATERIAL,
+                                    COCKPIT_ATLAS_MATERIAL, RIM_PAINT, RIM_PAINT_COLOR,
                                     STRIPE_PAINT, TINTED_LENSES, WHEEL_ATLAS_GLOSS, WHEEL_ATLAS_SURFACES, atlas_source)
 
 FAR = "_lod15"
@@ -409,6 +409,29 @@ def rim_level_scale(pixels, grouped, name="rim", far=False):
     return 1.0 if median <= RIM_LEVEL else (RIM_LEVEL / median) ** 2.2
 
 
+def rim_paint_colour(pixels, grouped, name, far, scale):
+    """Linear RGB of the FM4 rim: per-channel median sRGB atlas texel under the rim draws, linearised, times
+    PaintScale (FM4 multiplies the texel by it). Integra 0.24 (native FH4 Integra lightgrey preset 0.41),
+    SX4 at PaintScale 0.5 darker. EXPANDED_GARAGE_RIM_PAINT_GAIN scales the result."""
+    if pixels is None:
+        return None
+    uv = [d.uv0 for draws in grouped.get("wheel", {}).values() for d in draws
+          if d.source_material.casefold() == name and (d.lod > 0) == far]
+    if not uv:
+        uv = [d.uv0 for draws in grouped.get("wheel", {}).values() for d in draws
+              if d.source_material.casefold() == name]
+    if not uv:
+        return None
+    uv = np.concatenate(uv) % 1
+    height, width = pixels.shape[:2]
+    rgb = pixels[np.clip((uv[:, 1] * height).astype(int), 0, height - 1),
+                 np.clip((uv[:, 0] * width).astype(int), 0, width - 1), :3].astype(np.float32) / 255
+    srgb = np.median(rgb, axis=0)
+    linear = np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
+    gain = float(os.environ.get("EXPANDED_GARAGE_RIM_PAINT_GAIN", "1"))
+    return tuple(float(min(1.0, c * scale * gain)) for c in linear) + (1.0,)
+
+
 def wheel_paint_scales(root, ir):
     import re
     scales = dict(WHEEL_PAINT_SCALE)
@@ -458,9 +481,16 @@ def parameters(root, ir, alias, library, grouped):
         else:
             suffix = GRILLE_SOURCES[source]
         scale = wheel_scales.get(name, 1.0) if source == "wheel" else 1.0
+        key = (far_name(label) if far else label, member)
+        if library_member == RIM_PAINT:
+            colour = rim_paint_colour(textures.pixels(suffix), grouped, name, far, scale)
+            if colour is not None:
+                from .fh4 import library_mtpr
+                body, version = library_mtpr(library, member)
+                out[key] = (tuple(version), fh4_mtpr.patch(body, {RIM_PAINT_COLOR: colour}, version))
+            continue
         if source == "wheel" and name in ("rim", "outer_rim"):
             scale = min(scale, rim_level_scale(textures.pixels(suffix), grouped, name, far))
-        key = (far_name(label) if far else label, member)
         if library_member == STRIPE_PAINT and name in ("race_livery", "race_livery_badge"):
             # Body shells: the opaque atlas. Decal stickers: the atlas cut by its alpha.
             diffuse = textures.swatch(suffix, "diff" if name == "race_livery" else "livery",
