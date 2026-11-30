@@ -15,7 +15,8 @@ import numpy as np
 from . import fh4_mtpr
 from .fh4_material_contract import (ATLAS_PLASTIC_GLOSS, BRAKE_ATLAS_GLOSS, EXTERIOR_ATLAS_GLOSS,
                                     EXTERIOR_ATLAS_MATERIAL, EXTERIOR_ATLAS_PLASTIC, EXTERIOR_STICKER, GRILLE_MESH,
-                                    COCKPIT_ATLAS_MATERIAL, RIM_PAINT, RIM_PAINT_COLOR,
+                                    COCKPIT_ATLAS_MATERIAL, RIM_PAINT, RIM_PAINT_COLOR, RIM_PAINT_DIFFUSE,
+                                    RIM_PAINT_TEXTURE_SWITCH,
                                     STRIPE_PAINT, TINTED_LENSES, WHEEL_ATLAS_GLOSS, WHEEL_ATLAS_SURFACES, atlas_source)
 
 FAR = "_lod15"
@@ -483,11 +484,20 @@ def parameters(root, ir, alias, library, grouped):
         scale = wheel_scales.get(name, 1.0) if source == "wheel" else 1.0
         key = (far_name(label) if far else label, member)
         if library_member == RIM_PAINT:
-            colour = rim_paint_colour(textures.pixels(suffix), grouped, name, far, scale)
-            if colour is not None:
-                from .fh4 import library_mtpr
-                body, version = library_mtpr(library, member)
-                out[key] = (tuple(version), fh4_mtpr.patch(body, {RIM_PAINT_COLOR: colour}, version))
+            # The whole FM4 rim atlas (times PaintScale) as the paint preset's own diffuse, as native liveries and
+            # stripes on carpaint_standard do (every library carpaint_standard material with a diffuse of its
+            # own sets 0x7169ac81). EXPANDED_GARAGE_RIM_PAINT_TEXTURE=off: the plain colour of fleet-ao-08.
+            from .fh4 import library_mtpr
+            body, version = library_mtpr(library, member)
+            diffuse = (None if os.environ.get("EXPANDED_GARAGE_RIM_PAINT_TEXTURE") == "off"
+                       else textures.swatch(suffix, "diff", scale))
+            if diffuse:
+                block = fh4_mtpr.patch(body, {RIM_PAINT_COLOR: (1.0, 1.0, 1.0, 1.0), RIM_PAINT_TEXTURE_SWITCH: 1}, version)
+                out[key] = (tuple(version), fh4_mtpr.set_textures(block, {RIM_PAINT_DIFFUSE: diffuse}, version))
+            else:
+                colour = rim_paint_colour(textures.pixels(suffix), grouped, name, far, scale)
+                if colour is not None:
+                    out[key] = (tuple(version), fh4_mtpr.patch(body, {RIM_PAINT_COLOR: colour}, version))
             continue
         if source == "wheel" and name in ("rim", "outer_rim"):
             scale = min(scale, rim_level_scale(textures.pixels(suffix), grouped, name, far))

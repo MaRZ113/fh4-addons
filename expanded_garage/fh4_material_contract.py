@@ -85,13 +85,17 @@ WHEEL_ATLAS = ("mfr_emblems/m_002" if _os.environ.get("EXPANDED_GARAGE_WHEEL_SHA
                else EXTERIOR_ATLAS_PLASTIC)
 WHEEL_ATLAS_GLOSS = 0.8 if WHEEL_ATLAS == "mfr_emblems/m_002" else 0.6
 WHEEL_ATLAS_SURFACES = {"rim", "outer_rim", "wheel_emblem"}
-# Native FH4 stock rims are never textured: every LF wheel draws its rim with a wheelmaterials paint preset
-# whose colour lives in the MTPR (ACU_IntegraR_01 rim: metalicpaint_lightgrey, base colour 0.407 linear). The
-# textured plastic stayed white on every rim however dark the texture (owner, fleet-ao-07). The rim and lip
-# take that paint preset, its base colour set to the FM4 rim atlas colour times PaintScale
-# (fh4_source_atlas.rim_paint_colour). EXPANDED_GARAGE_RIM_PAINT=off: the textured WHEEL_ATLAS as before.
-RIM_PAINT = "wheelmaterials/metalicpaint_lightgrey"
-RIM_PAINT_COLOR = 0xc0cb2820   # wheel paint base colour (metalicpaint_lightgrey 0.407, silver 0.807)
+# Native FH4 stock rims draw with a wheelmaterials preset on carpaint_standard (ACU_IntegraR_01:
+# metalicpaint_lightgrey), the preset the player's rim paint recolours; the textured plastic stayed white however
+# dark the texture (owner, fleet-ao-07), and metalicpaint_lightgrey without the texture lost the logos and kept its
+# metallic finish under a matte rim paint (owner, fleet-ao-08). The rim and lip take wheel_paint, the paintable
+# preset (96 native stock wheels), with the whole FM4 rim atlas as its diffuse (switch 0x7169ac81, slot
+# 0xbcab0b74: set by every library carpaint_standard material with a texture of its own: liveries, stripes).
+# EXPANDED_GARAGE_RIM_PAINT=off: the textured WHEEL_ATLAS as before.
+RIM_PAINT = _os.environ.get("EXPANDED_GARAGE_RIM_PAINT_PRESET", "wheelmaterials/wheel_paint")
+RIM_PAINT_COLOR = 0xc0cb2820            # carpaint_standard base colour (wheel_paint placeholder pink)
+RIM_PAINT_TEXTURE_SWITCH = 0x7169ac81   # carpaint_standard: use the diffuse texture
+RIM_PAINT_DIFFUSE = 0xbcab0b74          # carpaint_standard diffuse texture slot
 RIM_PAINT_SURFACES = (set() if _os.environ.get("EXPANDED_GARAGE_RIM_PAINT") == "off"
                       else {"rim", "outer_rim"})
 # FM4 lens techniques (detail_glass_*, lights_glass) colour the lens from the lamp atlas (LightsSampler):
