@@ -74,9 +74,15 @@ STRIPE_PAINT = "exterior_misc/carpaint_livery"
 GRILLE_MESH = "exterior_metal/metal_ch1_custom"
 # FM4 rim techniques sample the wheel archive's atlas (wheel_LOD0.xds / wheel.xds): SX4 dark grey spokes,
 # Integra grey with the red H cap. Native wheel MatIs only override colours (wheel_paint carries no diffuse
-# texture record), so the rim takes the textured badge shader the emblems already use, at a wheel gloss.
-WHEEL_ATLAS = "mfr_emblems/m_002"
-WHEEL_ATLAS_GLOSS = 0.8
+# texture record), so the rim takes a textured native shader. FM4's `rim` technique is a painted dielectric
+# (Shared.zip ShaderSettings/Normal.xml: SpecularAmount 0, SpecularColor 0, Fresnel index 1.65, CubeScale 1.5,
+# PaintScale 0.75): the badge shader (mfr_emblems/m_002, two gloss lobes and a white reflection colour) read
+# white on every rim in game however dark the texture (owner, fleet-ao-06). The textured exterior plastic is
+# that dielectric. EXPANDED_GARAGE_WHEEL_SHADER=badge: the m_002 badge shader as before.
+import os as _os
+WHEEL_ATLAS = ("mfr_emblems/m_002" if _os.environ.get("EXPANDED_GARAGE_WHEEL_SHADER") == "badge"
+               else EXTERIOR_ATLAS_PLASTIC)
+WHEEL_ATLAS_GLOSS = 0.8 if WHEEL_ATLAS == "mfr_emblems/m_002" else 0.6
 WHEEL_ATLAS_SURFACES = {"rim", "outer_rim", "wheel_emblem"}
 # FM4 lens techniques (detail_glass_*, lights_glass) colour the lens from the lamp atlas (LightsSampler):
 # amber indicators, red tail lenses (RUF rear bar, Integra side repeater were clear).

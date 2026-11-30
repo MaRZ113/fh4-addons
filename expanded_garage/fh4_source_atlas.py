@@ -384,9 +384,9 @@ WHEEL_PAINT_SCALE = {"rim": 0.75, "outer_rim": 1.0, "wheel_emblem": 1.0}
 
 
 # sRGB median of the rim face after PaintScale. 138 (the Integra/SX4 level at PaintScale 0.75/0.5) still read
-# white in game on every car (owner, fleet-ao-03); 125 with the rim reflection lowered to WHEEL_REFLECTION.
-WHEEL_REFLECTION = 0.35   # rim reflection colour (see parameters())
-RIM_LEVEL = float(os.environ.get("EXPANDED_GARAGE_RIM_LEVEL_VALUE", "125"))
+# white in game (owner, fleet-ao-03..06), but that was the badge shader's metallic reflection; on the dielectric
+# rim (fh4_material_contract.WHEEL_ATLAS) the texture sets the tone again, at the Integra/SX4 level.
+RIM_LEVEL = float(os.environ.get("EXPANDED_GARAGE_RIM_LEVEL_VALUE", "138"))
 
 
 def rim_level_scale(pixels, grouped, name="rim", far=False):
@@ -477,7 +477,8 @@ def parameters(root, ir, alias, library, grouped):
         if diffuse is None:
             continue
         if library_member == EXTERIOR_ATLAS_PLASTIC:
-            gloss = ATLAS_PLASTIC_GLOSS.get(name) or BRAKE_ATLAS_GLOSS.get(name, 0.5)
+            gloss = (WHEEL_ATLAS_GLOSS if source == "wheel" and name in WHEEL_ATLAS_SURFACES else
+                     ATLAS_PLASTIC_GLOSS.get(name) or BRAKE_ATLAS_GLOSS.get(name, 0.5))
             out[key] = _block(library, library_member, {
                 "CH1DiffColTextureSwitchBool": 1, "CH1NormalMapSwitchBool": 0, "CH1LocalAOSwitchBool": 0,
                 "DiffuseColorGroupColorParam": (1.0, 1.0, 1.0, 1.0), "GlossA_floatVal": gloss}, {DIFFUSE: diffuse})
@@ -498,12 +499,6 @@ def parameters(root, ir, alias, library, grouped):
                 EXTERIOR_ATLAS_GLOSS.get(name, 0.85))
             values = {"CH1DiffColTextureSwitchBool": 1, "CH1OpacityMaskSwitchBool": 0,
                       "DiffuseColorGroupColorParam": (1.0, 1.0, 1.0, 1.0), "GlossA_floatVal": gloss}
-            if source == "wheel" and name in WHEEL_ATLAS_SURFACES:
-                # The emblem shader reflects at full white (0x0e29312a = 1): halving the rim texture (SX4 at 0.30)
-                # barely moved it and every rim read white in game against FM4's mid-grey (owner, fleet-ao-05).
-                # 0x0e29312a is the reflection colour the grille dielectric already lowers (0.28).
-                level = float(os.environ.get("EXPANDED_GARAGE_RIM_REFLECTION", WHEEL_REFLECTION))
-                values[0x0e29312a] = (level, level, level, 1.0)
             out[key] = _block(library, library_member, values, {DIFFUSE: diffuse})
     per_component = {}
     if reflector or matte:
