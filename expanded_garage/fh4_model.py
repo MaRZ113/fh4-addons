@@ -517,6 +517,14 @@ def render_buckets():
     return {name: entry for name, entry in record["materials"].items()}
 
 
+# Translucent layers inside a lamp housing, under its cover glass (fh4.joined_lamp_glass): in the lamp-lens bucket
+# (60) FH4 ordered them against the cover by distance and the inner lens came and went with the camera angle, also
+# within one model (owner: FM3 Cayman, 550 GTS). They take the window-glass bucket (28), drawn in its own pass
+# before the lamp lenses. EXPANDED_GARAGE_INNER_LENS_BUCKET=60: the lamp bucket as before.
+INNER_LENS = "|inner_lens"
+INNER_LENS_BUCKET = int(os.environ.get("EXPANDED_GARAGE_INNER_LENS_BUCKET", "28"))
+
+
 def render_bucket(material, transparent):
     """Render bucket of a mesh. The roster binds it to the material (research/extract_render_buckets.py):
     window glass 28, lamp lenses and bulbs 60, wheel blur 28, opaque 17, with 56 as the alpha-tested
@@ -535,6 +543,8 @@ def mesh(draw, mat_id, bone, index_start, position_offset, vb_id, transforms, lo
         material_id, layout, bucket = -1, 1, 9
     else:
         material_id, layout, bucket = mat_id, 0, render_bucket(draw.target_material, draw.transparent)
+        if draw.transparent and draw.name.endswith(INNER_LENS):
+            bucket = INNER_LENS_BUCKET
     num_indices = draw.indices.size
     # Native meshes record their LOD index next to the mask (0b11 -> 0, 0b100 -> 1, ...).
     mask, low_lod = lod_fields if lod_fields else (lod_mask(draw.lod), draw.lod)

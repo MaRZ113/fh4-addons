@@ -1596,7 +1596,7 @@ def joined_lamp_glass(exterior):
         if not inner or len(inner) == len(exterior[key]):   # a housing that is all glass keeps its model
             continue
         exterior[key][:] = [d for d in exterior[key] if not d.transparent]
-        exterior[cover][:0] = inner
+        exterior[cover][:0] = [replace(d, name=d.name + fh4_model.INNER_LENS) for d in inner]
         moved += len(inner)
     return moved
 
@@ -1770,6 +1770,7 @@ def sheltered_cabin_surfaces(grouped):
 
 LAMP_COVER_CELL_M = 0.01
 LAMP_COVER_SHARE = 0.6
+LAMP_COVER_PIECE = 0.3   # share of a connected reflector piece over the lamp that takes the whole piece
 
 
 BONNET_FACE_UP = 0.3          # minimum upward share of a bonnet triangle's normal
@@ -1806,10 +1807,10 @@ def shared_bumper_frames(root, ir, grouped):
 def lit_lamp_covers(grouped):
     """Reflector plates (lamp-atlas `textured_reflector`/`reflector`) standing in front of most of a headlight's
     `head_light` face. FM3 FER_11_550Maranello_05 covers 83 % of its lamp cells with an opaque reflector dish, so
-    the lamp never showed lit (owner); other cars cover 1-39 % and are untouched. The covering triangles are
-    dropped, so the white bulb disc behind shows and lights. Lit with the lamp (EXPANDED_GARAGE_LAMP_COVERS=lit,
-    fm3-unique-02) they glowed the dish's orange radial art as white spikes (owner). =off keeps them."""
-    mode = os.environ.get("EXPANDED_GARAGE_LAMP_COVERS", "drop")
+    the lamp never showed lit (owner); other cars cover 1-39 % and are untouched. The covering triangles light with
+    the lamp, the yellow lens looking as in FM3 by day. =drop removes them to show the white bulb behind, =off keeps
+    them as reflectors."""
+    mode = os.environ.get("EXPANDED_GARAGE_LAMP_COVERS", "lit")
     if mode == "off":
         return 0
     moved = 0
@@ -1825,14 +1826,42 @@ def lit_lamp_covers(grouped):
                 c = d.positions[d.indices].mean(axis=1)
                 for key, z in zip(map(tuple, np.floor(c[:, :2] / LAMP_COVER_CELL_M).astype(int)), c[:, 2]):
                     front[key] = max(front.get(key, -np.inf), float(z))
+            # One cell of margin: the dish rim reaches past the lamp disc's own cells (stray blades otherwise).
+            grown = dict(front)
+            for (cx, cy), z in front.items():
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        key = (cx + dx, cy + dy)
+                        grown[key] = max(grown.get(key, -np.inf), z)
             out = []
             for d in draws:
                 if d.lod != lod or d.source_material.casefold() not in ("textured_reflector", "reflector"):
                     out.append(d)
                     continue
-                c = d.positions[d.indices].mean(axis=1)
-                keys = list(map(tuple, np.floor(c[:, :2] / LAMP_COVER_CELL_M).astype(int)))
-                hit = np.array([k in front and z > front[k] + 0.001 for k, z in zip(keys, c[:, 2])])
+                # Whole triangles: any corner standing over the lamp. By centroid, the long thin fan triangles of
+                # the 550 dish kept every other blade, a white spiked crown over the lamp (owner, fm3-unique-04).
+                corners = d.positions[d.indices]                                  # (n, 3, 3)
+                cells = np.floor(corners[..., :2] / LAMP_COVER_CELL_M).astype(int)
+                over = np.array([[tuple(k) in grown and z > grown[tuple(k)] + 0.001 for k, z in zip(tri, zs)]
+                                 for tri, zs in zip(cells, corners[..., 2])])
+                hit = over.any(axis=1)
+                keys = [tuple(tri[row.argmax()]) for tri, row in zip(cells, over)]
+                # Whole connected pieces (each 550 dish with its rim is one): a piece mostly over the lamp goes
+                # entirely, so no ragged edge is left.
+                welded = np.unique(np.round(d.positions, 5), axis=0, return_inverse=True)[1].ravel()
+                parent = np.arange(welded.max() + 1)
+                def root(i):
+                    while parent[i] != i:
+                        parent[i] = parent[parent[i]]
+                        i = parent[i]
+                    return i
+                for a, b, c in welded[d.indices]:
+                    parent[root(b)] = root(a)
+                    parent[root(c)] = root(a)
+                piece = np.array([root(welded[t[0]]) for t in d.indices])
+                for p in np.unique(piece):
+                    member = piece == p
+                    hit[member] = hit[member].mean() >= LAMP_COVER_PIECE
                 share = len({k for k, h in zip(keys, hit) if h}) / len(front)
                 if share < LAMP_COVER_SHARE:
                     out.append(d)

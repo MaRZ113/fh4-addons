@@ -176,7 +176,10 @@ def unit_flags(names):
     metric = (os.environ.get("EXPANDED_GARAGE_DASH_UNITS") != "imperial"
               and any(METRIC_ART.search(n) for n in names) and not any(IMPERIAL_ART.search(n) for n in names))
     value = "False" if metric else "True"
-    return f'UseDegreesF="{value}" UseMPH="{value}" UsePsi="{value}"'
+    # Pressure stays psi: with UsePsi="False" and the page's 0..0 boost range the FM3 Cayman page showed no text
+    # at all (owner, cayman-13); native metric pages that use bar carry a boost range (ALF_8C_08 1..13), and the
+    # commonest native metric set (70 cars: ALF_Giulia_16, AUD_RS3_11) is km/h and degrees C with psi.
+    return f'UseDegreesF="{value}" UseMPH="{value}" UsePsi="True"'
 
 
 def page(alias, scene, units=unit_flags(())):
