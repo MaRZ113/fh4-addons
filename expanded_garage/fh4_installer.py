@@ -389,14 +389,14 @@ def suspension_xml_evidence(raw, axle):
     # Stock comments contain XML-incompatible double hyphens, and generated templates (RevoKnuckle,
     # Strut_DW_Linear_Camber, 5link_hyper1) open with `//` header lines. Retain the full native
     # plaintext digest and omit both comment forms only from structural readback.
-    # They also run attributes together (x="..."y="...") and spell Steered="TRUE".
+    # They also run attributes together (x="..."y="...") and spell Steered="TRUE" (RacingDW2R_Front: "1").
     text = re.sub(rb"(?m)^[ \t]*//[^\n]*\n?",b"",re.sub(rb"<!--.*?-->",b"",raw,flags=re.S))
     tree = ET.fromstring(re.sub(rb'"([A-Za-z_][A-Za-z0-9_]*=)',rb'" \1',text))
     steered = axle == "Front"
     required = (tree.find(".//Locator[@Id='S']") is not None
                 and all(tree.find(f".//{part}") is not None for part in ("Chassis","Upright")))
     # Rear templates may still say Steered="TRUE": native dwr_hyper.xml (rear of the 2015 hypercar set) does.
-    if (tree.tag != "Suspension" or steered and tree.get("Steered","").casefold() != "true" or not required
+    if (tree.tag != "Suspension" or steered and tree.get("Steered","").casefold() not in ("true", "1") or not required
             or steered and tree.find("Kingpin") is None
             or not 0 < float(tree.get("HalfTrack","0")) < 2
             or not 0 < float(tree.get("TireRadius","0")) < 1

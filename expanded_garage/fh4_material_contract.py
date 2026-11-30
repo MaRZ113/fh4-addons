@@ -1,6 +1,7 @@
 """Classify shared FH4 material bindings by their use in the generated scene."""
 
 import os
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -63,7 +64,7 @@ ATLAS_PLASTIC_GLOSS = {"plastic": 0.4, "plastic2": 0.4, "frame": 0.45, "matte": 
                        "misc": 0.5, "engine": 0.4, "dullplastic": 0.2, "cage": 0.4}
 # Brake models: caliper/rotor/hub (FM4 `brake` on RUF, `misc` on Integra) draw the disc and caliper pictures
 # of the same atlas (SX4 hub UVs centre on the disc drawn at 0.12, 0.68 of nodamage_LOD0).
-BRAKE_ATLAS_GLOSS = {"caliper": 0.55, "rotor": 0.7, "hub": 0.45, "brake": 0.7, "misc": 0.6, "metal": 0.7,
+BRAKE_ATLAS_GLOSS = {"caliper": 0.55, "rotor": 0.7, "drum": 0.7, "hub": 0.45, "brake": 0.7, "misc": 0.6, "metal": 0.7,
                     "front": 0.55}
 # FM4 `emblem` blends the atlas art over the paint by the atlas alpha (Integra "Type R": letters on alpha 255,
 # white background on alpha 0 shows the yellow body). Native alpha-tested sticker: diffuse + opacity mask.
@@ -203,7 +204,7 @@ def surface_binding(label, component_kind="", component=""):
     if name in ("blur_rim", "chrome_blur_rim"):
         # Native blurRim meshes: specificuse/wheel_blur, translucent (bucket 28), shown by the game at speed.
         return bind("specificuse/wheel_blur",MaterialUse.RUNTIME,True)
-    if name in {"caliper","brake","rotor","hub","metal"}:
+    if name in {"caliper","brake","rotor","hub","metal","drum"}:  # drum: FM3 CHE_Aveo5_09 rear drum brakes
         return bind("brakes/metal",MaterialUse.RUNTIME)
     if name in LAMP_SURFACES:
         # FM4 lamp techniques glow through a native lit reflector whose MatI carries the light function
@@ -339,6 +340,10 @@ def surface_binding(label, component_kind="", component=""):
                         compatibility="trial-compatible")
     if name == "misc" and component_kind == "cockpit" and part.startswith("hood"):
         return bind("exterior_misc/carpaint",fidelity="source_cockpit_hood_finish_unresolved",
+                    compatibility="trial-compatible")
+    if re.fullmatch(r"material__\d+", name) and component_kind == "exterior" and part.startswith("body"):
+        # 3ds Max default material left on a few far-LOD body triangles (FM3 SAL_11_S7R_02: 14-22 per LOD).
+        return bind("exterior_misc/carpaint",fidelity="source_default_material_unresolved",
                     compatibility="trial-compatible")
     if name == "misc" and component_kind == "brake" and part.startswith(("caliper","rotor")):
         return bind("brakes/metal",MaterialUse.RUNTIME,fidelity="source_brake_finish_unresolved",

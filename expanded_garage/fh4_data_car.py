@@ -69,7 +69,9 @@ class NativeDataCarContract:
                              "source": attrs["provenance"]}
         else:
             closed = {"body", "glassf"} <= components and ("glassr" in components or {"glasslf", "glassrf"} <= components)
-            if not closed or not any(p.startswith("bumperf") for p in components):
+            # Covered front wheels: a front bumper, or a hood on a closed shell whose bumpers are moulded into
+            # the body (FM3 AUD_A4Touring_08, a DTM silhouette).
+            if not closed or not any(p.startswith(("bumperf", "hood")) for p in components):
                 raise ValueError("Source body closure and wheel coverage need a native classification")
             body,body_evidence = self.mode(catalogue,flags,"Closed body/window groups and matching native catalogue class")
             if tuple(body.values()) != (0,0):

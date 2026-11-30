@@ -307,7 +307,10 @@ def generate_art(output, vehicles, manufacturers, checkout=None):
         if code in manufacturers and code not in brands:
             brands.add(code)
             for kind, folder in (("small", "manufacturer_logos_i"), ("large", "manufacturer_logos_lg")):
-                jobs.append((next((t for t in textures if f"/{folder}/" in t["name"]), None),
+                # FM3 has no manufacturer_logos_lg: its large logo is the plain manufacturer_logos one.
+                fallback = "/manufacturer_logos/" if kind == "large" else None
+                jobs.append((next((t for t in textures if f"/{folder}/" in t["name"]), None)
+                             or next((t for t in textures if fallback and fallback in t["name"]), None),
                              f"media/expanded_garage/manufacturers/{code}_{kind}.swatchbin"))
         for resource, target in jobs:
             if codec is None or resource is None:

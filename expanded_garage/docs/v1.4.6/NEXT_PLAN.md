@@ -1384,3 +1384,20 @@ Draw'ы `_cabin` (`sheltered_cabin_surfaces`) несут салонную при
 - `fm7_optics.lit_glass_lite_defaults` теперь добавляет светящемуся слою без узора родную белую
   `_library/textures/test/swatches/flatwhite_diff` (родная запись v3.0 с GUID). Откат: `EXPANDED_GARAGE_LITE_TEXTURE=source`.
   Наложение `lincoln-lite-tex` поверх `fleet-ao-07`.
+
+### FM3: Cayman по новым правилам и четыре уникальные машины (2026-11-30)
+
+- `cayman-11`: Cayman пересобран текущим конвертером (диски на текстурном пластике, AO-рампа фонарей и т.д.).
+- Машины FM3, которых нет ни в FM4 (оба диска), ни в FH4: 64 штуки, в основном гоночные версии и Porsche. Porsche
+  исключены — есть в FM4 (DLC). Выбраны модели без аналога: Chevrolet Aveo5 2009, Saleen S7R 2002, Ferrari 550 Maranello
+  Prodrive GTS 2005, Panoz LMP01 Evo 2002. Audi A4 DTM 2008 отложен: в его архиве FM3 нет `carattribs.xml` (нет данных
+  посадки водителя, кабины и коробки).
+- Источник — образ диска 1 FM3 (`G:\Forza_Folder`), распакован в `.scratch/fm3-disc1` (без трасс). Конвейер пилота Cayman
+  обобщён: `extract_cayman.py --car`, `adapt_catalogue.py --donor` (Fiesta ST 14, Saleen S7 04, Ferrari 575M, BMW M3 GTR
+  05), ось руля FM3 по геометрии для любой машины, звуковой донор Cayman — только для Cayman (`FM3_AUDIO_DONOR=native`).
+- Правки конвертера: закрытый кузов с отлитыми бамперами классифицируется по капоту (`fh4_data_car`); `IconPathBase`
+  новой марки — из имени (у FM3 поля нет); большой логотип FM3 — `manufacturer_logos`; материалы `drum` (барабаны) и
+  `Material__N` (дефолт 3ds Max на дальних LOD); `Steered="1"` у родного `RacingDW2R_Front.xml`; у Panoz фильтрованный
+  угол руля (29°) больше максимального (25°) — ограничен.
+- Сборка против живой базы (снимок `FM3_Cayman_Pilot/output/fm3-unique-01/preimages`), CarID 12010, 12012–12014.
+  Наложение `fm3-unique-01` (38 файлов, новые файлы при откате удаляются). В игре не проверено.

@@ -125,7 +125,7 @@ def register_manufacturer(graph, src, locale):
     logo = f"game:\\media\\expanded_garage\\manufacturers\\{code}"
     return graph.add("List_CarMake", ordinal, code,
                      {"DisplayName": locale.encode("List_CarMake", "DisplayName", code, name),
-                      "ManufacturerCode": code, "CountryID": country.value, "IconPathBase": make["IconPathBase"],
+                      "ManufacturerCode": code, "CountryID": country.value, "IconPathBase": make.get("IconPathBase") or name,  # FM3 rows have no IconPathBase
                       "Profile": locale.encode("List_CarMake", "Profile", code,
                                                src.localization("list_carmake.str/Profile") or ""),
                       "IconPath": logo + "_small.swatchbin", "IconPathLarge": logo + "_large.swatchbin"},
