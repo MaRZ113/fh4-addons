@@ -16,7 +16,7 @@ from . import fh4_mtpr
 from .fh4_material_contract import (ATLAS_PLASTIC_GLOSS, BRAKE_ATLAS_GLOSS, EXTERIOR_ATLAS_GLOSS,
                                     EXTERIOR_ATLAS_MATERIAL, EXTERIOR_ATLAS_PLASTIC, EXTERIOR_STICKER, GRILLE_MESH,
                                     COCKPIT_ATLAS_MATERIAL, RIM_PAINT, RIM_PAINT_COLOR, RIM_PAINT_DIFFUSE,
-                                    RIM_PAINT_TEXTURE_SWITCH, SHARED_FRAME_GLOSS,
+                                    RIM_PAINT_LAYER_SWITCH, RIM_PAINT_TEXTURE_SWITCH, RIM_SOLID_FINISH, SHARED_FRAME_GLOSS,
                                     STRIPE_PAINT, TINTED_LENSES, WHEEL_ATLAS_GLOSS, WHEEL_ATLAS_SURFACES, atlas_source)
 
 FAR = "_lod15"
@@ -207,10 +207,10 @@ class Textures:
                 self.decoded[suffix] = np.frombuffer(bytes(rgba), np.uint8).reshape(height, width, 4)
         return self.decoded[suffix]
 
-    def swatch(self, suffix, role, scale=1.0, livery=False):
-        """Game path of the swatchbin for `suffix`: role 'diff' (opaque RGB, times `scale` in linear light) or
-        'opac' (alpha as grey)."""
-        key = (suffix, role, scale, livery)
+    def swatch(self, suffix, role, scale=1.0, livery=False, base=None):
+        """Game path of the swatchbin for `suffix`: role 'diff' (opaque RGB, times `scale` in linear light),
+        'opac' (alpha as grey) or 'rimpaint' (rim_paint_layer against the sRGB rim level `base`)."""
+        key = (suffix, role, scale, livery, base)
         if key in self.paths:
             return self.paths[key]
         pixels = self.pixels(suffix)
@@ -228,14 +228,18 @@ class Textures:
             image[..., :3] = grey_dilate(pixels[..., :3], BADGE_EDGE_TEXELS)
         elif role == "edge":
             image[..., :3] = badge_edge(pixels[..., 3])[..., None]
+        elif role == "rimpaint":
+            image = rim_paint_layer(pixels, base, scale)
         elif scale != 1.0:
             linear = (pixels[..., :3].astype(np.float32) / 255) ** 2.2 * scale
             image[..., :3] = np.round(255 * np.clip(linear, 0, 1) ** (1 / 2.2)).astype(np.uint8)
-        if role != "livery":
+        if role not in ("livery", "rimpaint"):
             image[..., 3] = 255   # swatch() premultiplies; colour and mask go in separate textures
         stem = suffix.strip("/").replace("/", "_").rsplit(".", 1)[0]
         if scale != 1.0:
             stem += f"_x{int(round(scale * 100)):03d}"
+        if base is not None:
+            stem += f"_b{int(round(base)):03d}"
         folder = FOLDER
         if livery:
             # Native race liveries: Textures/Livery/Swatches/<car>_Livery_00N_DIFF (PEU_207Super2000_07, KOE_CCGT_08,
@@ -411,10 +415,51 @@ def rim_level_scale(pixels, grouped, name="rim", far=False):
     return 1.0 if median <= RIM_LEVEL else (RIM_LEVEL / median) ** 2.2
 
 
-def rim_paint_colour(pixels, grouped, name, far, scale):
-    """Linear RGB of the FM4 rim: per-channel median sRGB atlas texel under the rim draws, linearised, times
-    PaintScale (FM4 multiplies the texel by it). Integra 0.24 (native FH4 Integra lightgrey preset 0.41),
-    SX4 at PaintScale 0.5 darker. EXPANDED_GARAGE_RIM_PAINT_GAIN scales the result."""
+def srgb_to_linear(srgb):
+    return np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
+
+
+def rim_logo_mask(pixels):
+    """bool mask of the FM4 wheel atlas texels that carry their own colour rather than rim shading: coloured
+    (Integra red H) or sharply brighter than their surroundings (Suzuki/Toyota chrome emblems), closed by a
+    3-texel window, small enclosed holes (letter interiors, under 3% of the atlas) filled. Dark detail (RUF
+    letters, panel gaps) is shading and darkens any paint."""
+    from PIL import Image, ImageFilter
+    from scipy import ndimage
+    rgb = pixels[..., :3].astype(np.float32)
+    chroma = rgb.max(-1) - rgb.min(-1)
+    lum = rgb @ np.array([0.299, 0.587, 0.114], np.float32)
+    blur = np.asarray(Image.fromarray(np.clip(lum, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(6)),
+                      np.float32)
+    mask = (chroma > 40) | (lum - blur > 30)
+    image = Image.fromarray(mask.astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.MinFilter(3))
+    mask = np.asarray(image) > 0
+    holes, count = ndimage.label(ndimage.binary_fill_holes(mask) & ~mask)
+    if count:
+        sizes = ndimage.sum(np.ones_like(mask), holes, range(1, count + 1))
+        mask |= np.isin(holes, 1 + np.flatnonzero(sizes < 0.03 * mask.size))
+    return mask
+
+
+def rim_paint_layer(pixels, base, scale):
+    """RGBA layer over the rim paint (carpaint_standard livery blend: paint x (1 - alpha) + layer). Shading:
+    black with alpha 1 - texel/rim level in linear light, so any paint (the FM4 stock colour or the player's)
+    is darkened as the FM4 atlas darkens the rim; texels at or above the level leave the paint. Logos
+    (rim_logo_mask): the atlas colour times PaintScale, opaque. `base`: sRGB luminance of the rim level."""
+    rgb = pixels[..., :3].astype(np.float32) / 255
+    lum = srgb_to_linear(rgb @ np.array([0.299, 0.587, 0.114], np.float32))
+    level = float(srgb_to_linear(np.float32(base / 255)))
+    shade = np.clip(1 - lum / max(level, 1e-4), 0, 1)
+    logo = rim_logo_mask(pixels)
+    colour = srgb_to_linear(rgb) * scale
+    out = np.zeros(pixels.shape[:2] + (4,), np.uint8)
+    out[..., :3] = np.where(logo[..., None], np.round(255 * np.clip(colour, 0, 1) ** (1 / 2.2)), 0)
+    out[..., 3] = np.round(255 * np.where(logo, 1.0, shade))
+    return out
+
+
+def rim_median_srgb(pixels, grouped, name, far):
+    """Per-channel median sRGB (0..1) of the atlas texels under the draws of material `name`."""
     if pixels is None:
         return None
     uv = [d.uv0 for draws in grouped.get("wheel", {}).values() for d in draws
@@ -428,8 +473,17 @@ def rim_paint_colour(pixels, grouped, name, far, scale):
     height, width = pixels.shape[:2]
     rgb = pixels[np.clip((uv[:, 1] * height).astype(int), 0, height - 1),
                  np.clip((uv[:, 0] * width).astype(int), 0, width - 1), :3].astype(np.float32) / 255
-    srgb = np.median(rgb, axis=0)
-    linear = np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
+    return np.median(rgb, axis=0)
+
+
+def rim_paint_colour(pixels, grouped, name, far, scale):
+    """Linear RGB of the FM4 rim: per-channel median sRGB atlas texel under the rim draws, linearised, times
+    PaintScale (FM4 multiplies the texel by it). Integra 0.24 (native FH4 Integra lightgrey preset 0.41),
+    SX4 at PaintScale 0.5 darker. EXPANDED_GARAGE_RIM_PAINT_GAIN scales the result."""
+    srgb = rim_median_srgb(pixels, grouped, name, far)
+    if srgb is None:
+        return None
+    linear = srgb_to_linear(srgb)
     gain = float(os.environ.get("EXPANDED_GARAGE_RIM_PAINT_GAIN", "1"))
     return tuple(float(min(1.0, c * scale * gain)) for c in linear) + (1.0,)
 
@@ -485,20 +539,30 @@ def parameters(root, ir, alias, library, grouped):
         scale = wheel_scales.get(name, 1.0) if source == "wheel" else 1.0
         key = (far_name(label) if far else label, member)
         if library_member == RIM_PAINT:
-            # The whole FM4 rim atlas (times PaintScale) as the paint preset's own diffuse, as native liveries and
-            # stripes on carpaint_standard do (every library carpaint_standard material with a diffuse of its
-            # own sets 0x7169ac81). EXPANDED_GARAGE_RIM_PAINT_TEXTURE=off: the plain colour of fleet-ao-08.
+            # Paint colour: the FM4 rim level (the player's rim paint replaces it). Diffuse: the FM4 atlas as a
+            # livery layer over that paint (rim_paint_layer: shading and logos), blended by its alpha as native
+            # liveries on carpaint_standard (carpaint_livery: 0x7169ac81 and 0xe159d67b on). The opaque atlas
+            # (fleet-ao-09) replaced the paint: rims stayed aluminium under black pearl (owner).
+            # EXPANDED_GARAGE_RIM_PAINT_TEXTURE=off: the plain colour of fleet-ao-08; =opaque: fleet-ao-09.
             from .fh4 import library_mtpr
             body, version = library_mtpr(library, member)
-            diffuse = (None if os.environ.get("EXPANDED_GARAGE_RIM_PAINT_TEXTURE") == "off"
-                       else textures.swatch(suffix, "diff", scale))
-            if diffuse:
+            pixels = textures.pixels(suffix)
+            colour = rim_paint_colour(pixels, grouped, name, far, scale)
+            mode = os.environ.get("EXPANDED_GARAGE_RIM_PAINT_TEXTURE")
+            if colour is None:
+                continue
+            if mode == "off":
+                out[key] = (tuple(version), fh4_mtpr.patch(body, {RIM_PAINT_COLOR: colour, **RIM_SOLID_FINISH}, version))
+            elif mode == "opaque":
                 block = fh4_mtpr.patch(body, {RIM_PAINT_COLOR: (1.0, 1.0, 1.0, 1.0), RIM_PAINT_TEXTURE_SWITCH: 1}, version)
-                out[key] = (tuple(version), fh4_mtpr.set_textures(block, {RIM_PAINT_DIFFUSE: diffuse}, version))
+                out[key] = (tuple(version), fh4_mtpr.set_textures(
+                    block, {RIM_PAINT_DIFFUSE: textures.swatch(suffix, "diff", scale)}, version))
             else:
-                colour = rim_paint_colour(textures.pixels(suffix), grouped, name, far, scale)
-                if colour is not None:
-                    out[key] = (tuple(version), fh4_mtpr.patch(body, {RIM_PAINT_COLOR: colour}, version))
+                level = float(rim_median_srgb(pixels, grouped, name, far) @ np.array([0.299, 0.587, 0.114]) * 255)
+                layer = textures.swatch(suffix, "rimpaint", scale, base=level)
+                block = fh4_mtpr.patch(body, {RIM_PAINT_COLOR: colour, RIM_PAINT_TEXTURE_SWITCH: 1,
+                                              RIM_PAINT_LAYER_SWITCH: 1, **RIM_SOLID_FINISH}, version)
+                out[key] = (tuple(version), fh4_mtpr.set_textures(block, {RIM_PAINT_DIFFUSE: layer}, version))
             continue
         if source == "wheel" and name in ("rim", "outer_rim"):
             scale = min(scale, rim_level_scale(textures.pixels(suffix), grouped, name, far))

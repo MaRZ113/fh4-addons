@@ -96,6 +96,13 @@ RIM_PAINT = _os.environ.get("EXPANDED_GARAGE_RIM_PAINT_PRESET", "wheelmaterials/
 RIM_PAINT_COLOR = 0xc0cb2820            # carpaint_standard base colour (wheel_paint placeholder pink)
 RIM_PAINT_TEXTURE_SWITCH = 0x7169ac81   # carpaint_standard: use the diffuse texture
 RIM_PAINT_DIFFUSE = 0xbcab0b74          # carpaint_standard diffuse texture slot
+RIM_PAINT_LAYER_SWITCH = 0xe159d67b     # carpaint_standard: blend the diffuse over the paint by its alpha (liveries)
+# FM4 `rim` is a painted dielectric (no specular, PaintScale): wheel_paint's own finish (0x74226c85 0.3, flake
+# 0x99cc69b1 0.67) read as aluminium on every rim (owner, fleet-ao-09: SX4 and Prius against FM4). The stock rim
+# takes the solid finish of wheelmaterials/paint_white; the player's rim paint writes its own finish.
+# EXPANDED_GARAGE_RIM_FINISH=preset keeps wheel_paint's.
+RIM_SOLID_FINISH = ({} if _os.environ.get("EXPANDED_GARAGE_RIM_FINISH") == "preset"
+                    else {0x74226c85: 1.0, 0x99cc69b1: 0.0, 0x86ef8fb1: 0.5, 0x2a57c2b6: 0.65})
 RIM_PAINT_SURFACES = (set() if _os.environ.get("EXPANDED_GARAGE_RIM_PAINT") == "off"
                       else {"rim", "outer_rim"})
 # FM `bumper_frame` (the crash structure behind the bumper) samples Shared bumper_frame.xds, a dark grey
