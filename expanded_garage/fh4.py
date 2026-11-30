@@ -934,20 +934,24 @@ LAMP_GLOW_TEXTURE = 0x8f890e20   # lights_smooth_ch1 texture slot (donor: _libra
 
 
 def unmasked_headlights(root, ir, pixels, far=False):
-    """Glow mask (atlas alpha) under headlight faces the source left at zero, opened to full. FM3 PAN_50_LMP01_02
-    authored alpha 0 under every `head_light` texel (FM3 had no night racing), so its lamps never lit in FH4
-    (owner). Only draws whose texels are all dark (90th percentile < 16) change. EXPANDED_GARAGE_HEADLIGHT_MASK=source
-    keeps the source alpha."""
+    """Glow mask (atlas alpha) under lamp faces the source left at zero, opened to full. FM3 PAN_50_LMP01_02
+    authored alpha 0 under every `head_light` and `tail_light_lod0` texel (FM3 had no night racing), so its lamps
+    never lit in FH4 (owner: headlights, then the tail lamps, which threw light but stayed dark). Only draws whose
+    texels are all dark (90th percentile < 16) change. EXPANDED_GARAGE_HEADLIGHT_MASK=source keeps the source alpha;
+    =head opens headlights only, as before."""
     if os.environ.get("EXPANDED_GARAGE_HEADLIGHT_MASK") == "source":
         return pixels
     from PIL import Image, ImageDraw
+    from .fh4_material_contract import LAMP_SURFACES
+    heads_only = os.environ.get("EXPANDED_GARAGE_HEADLIGHT_MASK") == "head"
     height, width = pixels.shape[:2]
     mask = None
     for model in ir["sections"]["geometry"]["data"]["models"]:
         if not model["role"].startswith("exterior"):
             continue
         for _, d in load_draws(root, model, source_game=ir["vehicle"]["source_game"]):
-            if (d.lod > 0) != far or not d.source_material.casefold().startswith("head_light"):
+            surface = d.source_material.casefold()
+            if (d.lod > 0) != far or not (surface.startswith("head_light") if heads_only else surface in LAMP_SURFACES):
                 continue
             uv = d.uv0[d.indices] % 1                                     # (n, 3, 2)
             x = np.clip((uv[..., 0] * width).astype(int), 0, width - 1)
@@ -1071,6 +1075,7 @@ def make_models(root, ir, identity, library):
                     draws.extend(atlas_stripe_overlays(root, ir, draws))
         race_livery_badges(ir, grouped)
     lit_lamp_covers(grouped)
+    shared_bumper_frames(root, ir, grouped)
     # Live digital dash (fh4_live_dash): the FM4 scene as the car's native UI page, shown through
     # specificuse/digitalgauge, which reads the page via TEXCOORD2 (here the display's frame UV).
     from . import fh4_live_dash
@@ -1104,6 +1109,13 @@ def make_models(root, ir, identity, library):
             for key in keys:
                 draws = grouped["exterior"][key]
                 draws[:] = [d for d in (uncovered_lamp_glass(d, group) for d in draws) if d is not None]
+    # Translucent layers of a lamp housing (taillightL detail_glass_clear/red) under its cover glass (glassLTL):
+    # as two models FH4 sorted them by distance, and with the cover first the inner lens failed the depth test, so
+    # its ribbed texture came and went with the camera angle (owner: FM3 Cayman, 550 GTS). The housing's
+    # translucent draws join the cover's model ahead of its own, drawn inner first in a fixed order.
+    # EXPANDED_GARAGE_LAMP_GLASS_MODEL=split keeps them in the housing.
+    if os.environ.get("EXPANDED_GARAGE_LAMP_GLASS_MODEL") != "split":
+        joined_lamp_glass(grouped["exterior"])
     if source_game == "fm4" and os.environ.get("EXPANDED_GARAGE_FM4_LAMP_CLEARANCE") == "on":
         from . import fh4_lamp_layers
 
@@ -1496,9 +1508,15 @@ def make_models(root, ir, identity, library):
             tips = systems.exhaust_tips(stock_exterior)
             extra, driver_rig["exhaust"] = systems.exhaust_locators(extra, tips)
             driver_rig["exhaust_tips_m"] = tips
-        bonnet = [d.positions for component, draws in [*stock_exterior.items(), *grouped["cockpit"].items()]
-                  if component.casefold().startswith(("hood", "body")) for d in draws
-                  if not d.transparent and not fh4_model.glass_family(d.target_material)]
+        lid_parts = [(component.casefold(), d) for component, draws in [*stock_exterior.items(), *grouped["cockpit"].items()]
+                     if component.casefold().startswith(("hood", "body")) for d in draws
+                     if not d.transparent and not fh4_model.glass_family(d.target_material)]
+        # Finest LOD of each part only (FM keeps the hood's LOD0 in the cockpit set): the coarse LODs of the 550
+        # GTS hood mast are flat enough to pass bonnet_surface.
+        finest_lod = {}
+        for component, d in lid_parts:
+            finest_lod[component] = min(finest_lod.get(component, d.lod), d.lod)
+        bonnet = [bonnet_surface(d) for component, d in lid_parts if d.lod == finest_lod[component]]
         extra, driver_rig["hood_locator"] = systems.hood_locator(
             extra, np.concatenate(bonnet) if bonnet else np.zeros((0, 3)))
         payloads["Locators.xml"] = systems.locator_xml(aliases, points, extra)
@@ -1563,6 +1581,24 @@ def make_models(root, ir, identity, library):
         "authored_hardpoints": [vars(point) for point in points.values()],
         "wheel_rest_frame": "Chassis-space placement and bone rest are serialized separately as in stock scenes. Runtime composition is unverified.",
     }, analysis
+
+
+def joined_lamp_glass(exterior):
+    """Move each lamp housing's translucent draws into its cover-glass component, ahead of the cover's own."""
+    keys = {k.casefold(): k for k in exterior}
+    moved = 0
+    for key in list(exterior):
+        m = re.match(r"(head|tail)light([lr])$", key.casefold())
+        cover = m and keys.get(f"glass{m.group(2)}{'hl' if m.group(1) == 'head' else 'tl'}")
+        if not cover:
+            continue
+        inner = [d for d in exterior[key] if d.transparent]
+        if not inner or len(inner) == len(exterior[key]):   # a housing that is all glass keeps its model
+            continue
+        exterior[key][:] = [d for d in exterior[key] if not d.transparent]
+        exterior[cover][:0] = inner
+        moved += len(inner)
+    return moved
 
 
 def uncovered_lamp_glass(draw, draws, reach=0.012):
@@ -1736,12 +1772,45 @@ LAMP_COVER_CELL_M = 0.01
 LAMP_COVER_SHARE = 0.6
 
 
+BONNET_FACE_UP = 0.3          # minimum upward share of a bonnet triangle's normal
+BONNET_FACE_AREA_M2 = 0.5e-4  # minimum horizontal area (0.5 cm2)
+
+
+def bonnet_surface(draw):
+    """Vertices of the draw's upward-facing triangles with a real footprint: the bonnet camera stands on the lid,
+    not on what sticks out of it. The FM3 550 GTS hood mast (chrome, 0.93 m against a 0.62 m lid) put the
+    camera 30 cm too high (owner). EXPANDED_GARAGE_BONNET_SURFACE=all: every vertex as before."""
+    if os.environ.get("EXPANDED_GARAGE_BONNET_SURFACE") == "all" or not len(draw.indices):
+        return draw.positions
+    tri = draw.positions[draw.indices].astype(np.float64)
+    normal = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]) / 2
+    keep = (np.abs(normal[:, 1]) >= BONNET_FACE_UP * np.linalg.norm(normal, axis=1)) & (
+        np.abs(normal[:, 1]) >= BONNET_FACE_AREA_M2)
+    return tri[keep].reshape(-1, 3).astype(draw.positions.dtype)
+
+
+def shared_bumper_frames(root, ir, grouped):
+    """FM `bumper_frame` draws on the shared bumper_frame.xds picture when the IR carries it
+    (fh4_material_contract.SHARED_FRAME)."""
+    from .fh4_material_contract import SHARED_FRAME
+    if (os.environ.get("EXPANDED_GARAGE_BUMPER_FRAME") == "undercarriage"
+            or raw_member(root, ir, "/shared/bumper_frame.xds") is None):
+        return
+    for kind in ("exterior", "cockpit"):
+        for key, draws in grouped[kind].items():
+            draws[:] = [replace(d, source_material=SHARED_FRAME,
+                                target_material=surface_binding(SHARED_FRAME, kind, key).member)
+                        if d.source_material.casefold() == "bumper_frame" else d for d in draws]
+
+
 def lit_lamp_covers(grouped):
     """Reflector plates (lamp-atlas `textured_reflector`/`reflector`) standing in front of most of a headlight's
-    `head_light` face become part of the lit lamp. FM3 FER_11_550Maranello_05 covers 83 % of its lamp cells with
-    an opaque reflector plate, so the lamp never showed lit (owner); other cars cover 1-39 % and are untouched.
-    EXPANDED_GARAGE_LAMP_COVERS=off keeps them as reflectors."""
-    if os.environ.get("EXPANDED_GARAGE_LAMP_COVERS") == "off":
+    `head_light` face. FM3 FER_11_550Maranello_05 covers 83 % of its lamp cells with an opaque reflector dish, so
+    the lamp never showed lit (owner); other cars cover 1-39 % and are untouched. The covering triangles are
+    dropped, so the white bulb disc behind shows and lights. Lit with the lamp (EXPANDED_GARAGE_LAMP_COVERS=lit,
+    fm3-unique-02) they glowed the dish's orange radial art as white spikes (owner). =off keeps them."""
+    mode = os.environ.get("EXPANDED_GARAGE_LAMP_COVERS", "drop")
+    if mode == "off":
         return 0
     moved = 0
     for section, draws in grouped["exterior"].items():
@@ -1771,9 +1840,11 @@ def lit_lamp_covers(grouped):
                 label = lamp[0].source_material
                 binding = surface_binding(label, "exterior", section)
                 out.append(replace(d, indices=d.indices[~hit]))
+                moved += int(hit.sum())
+                if mode != "lit":
+                    continue
                 out.append(replace(d, name=d.name + "_lit", source_material=label, target_material=binding.member,
                                    transparent=binding.transparent, indices=d.indices[hit]))
-                moved += int(hit.sum())
             draws[:] = [d for d in out if len(d.indices)]
     return moved
 

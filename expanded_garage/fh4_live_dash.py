@@ -19,6 +19,7 @@ EXPANDED_GARAGE_LIVE_DASH=off: the static frame on the dial material as before.
 """
 
 import os
+import re
 import struct
 import tempfile
 from pathlib import Path
@@ -162,7 +163,23 @@ def _keys(lo):
     return "".join(f'\n\t\t\t\t<EasingDoubleKeyFrame KeyTime="{k}" Value="{v:g}"/>' for k, v in keys)
 
 
-def page(alias, scene):
+METRIC_ART = re.compile(r"(?:^|_)(?:kmh|kph|km|kmph)(?:_|\.|$)")
+IMPERIAL_ART = re.compile(r"(?:^|_)mph(?:_|\.|$)")
+
+
+def unit_flags(names):
+    """DigitalGaugeConfig unit attributes from the scene's label art: a scene drawing km/h or km labels
+    (FM3 Cayman: por_996gt3_04_txt_kmh, hon_18_nsx_05_txt_km) and no mph label is metric. With the US flags its
+    speed read in mph and the temperature in Fahrenheit under km/h and degree C labels (owner). Otherwise, and
+    with EXPANDED_GARAGE_DASH_UNITS=imperial, the US flags as before."""
+    names = [name.casefold() for name in names]
+    metric = (os.environ.get("EXPANDED_GARAGE_DASH_UNITS") != "imperial"
+              and any(METRIC_ART.search(n) for n in names) and not any(IMPERIAL_ART.search(n) for n in names))
+    value = "False" if metric else "True"
+    return f'UseDegreesF="{value}" UseMPH="{value}" UsePsi="{value}"'
+
+
+def page(alias, scene, units=unit_flags(())):
     """({member: bytes}, summary) of the UI page for the car, or ({}, None) without anything live."""
     if not scene.texts and not scene.meters:
         return {}, None
@@ -226,7 +243,7 @@ def page(alias, scene):
 \tmc:Ignorable="d"
 \tx:Class="ForzaUI.{alias}">
 \t<Page.Resources>
-\t\t<local:DigitalGaugeConfig x:Key="Config" {config} UseDegreesF="True" UseMPH="True" UsePsi="True" MaxBoost="0" MinBoost="0" MaxSpeed="{int(scene.dash.number("SPEED_MAX") or 160)}" HasAbsLight="False" HasStmLight="False" HasTcsLight="False" HasGAccelX="False" HasGAccelY="False" HasTextGAccel="False" MaxFuel="100" MinGear="0" MaxGear="8" MaxRpm="{int(scene.tach_max)}"></local:DigitalGaugeConfig>
+\t\t<local:DigitalGaugeConfig x:Key="Config" {config} {units} MaxBoost="0" MinBoost="0" MaxSpeed="{int(scene.dash.number("SPEED_MAX") or 160)}" HasAbsLight="False" HasStmLight="False" HasTcsLight="False" HasGAccelX="False" HasGAccelY="False" HasTextGAccel="False" MaxFuel="100" MinGear="0" MaxGear="8" MaxRpm="{int(scene.tach_max)}"></local:DigitalGaugeConfig>
 {chr(10).join(boards)}
 \t</Page.Resources>
 \t<Canvas x:Name="LayoutRoot" Background="Black" Width="{WIDTH}" Height="{HEIGHT}">
@@ -259,4 +276,4 @@ def build(root, ir, alias, tach_max):
             (folder / name).write_bytes(path.read_bytes())
         dash = dash_scene.Dash(folder, media)
         scene = Scene(dash, dash_scene, float(dash.number("TACH_MAX") or tach_max))
-        return page(alias, scene)
+        return page(alias, scene, unit_flags(files))

@@ -450,7 +450,8 @@ def limits(status, data, *issues):
 
 # Textures of FM4 cars/Shared.zip that car techniques sample by sampler name (carbin-format.md: grille1/grille2
 # and their _alpha variants read Grille1Sampler/Grille2Sampler = grille1_alpha.xds/grille2_alpha.xds).
-SHARED_TEXTURES = ("grille1_alpha.xds", "grille2_alpha.xds", "carbonfiber.xds", "carbonfibernormal.xds")
+SHARED_TEXTURES = ("grille1_alpha.xds", "grille2_alpha.xds", "carbonfiber.xds", "carbonfibernormal.xds",
+                   "bumper_frame.xds")
 SHARED_PREFIX = "media/cars/shared/"
 
 

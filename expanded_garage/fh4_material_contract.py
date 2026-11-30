@@ -98,6 +98,12 @@ RIM_PAINT_TEXTURE_SWITCH = 0x7169ac81   # carpaint_standard: use the diffuse tex
 RIM_PAINT_DIFFUSE = 0xbcab0b74          # carpaint_standard diffuse texture slot
 RIM_PAINT_SURFACES = (set() if _os.environ.get("EXPANDED_GARAGE_RIM_PAINT") == "off"
                       else {"rim", "outer_rim"})
+# FM `bumper_frame` (the crash structure behind the bumper) samples Shared bumper_frame.xds, a dark grey
+# (mean 68) frame picture. On the native undercarriage material it showed light grey bars and patches through the
+# FM3 Aveo honeycomb grille (owner). fh4.make_models renames such draws to SHARED_FRAME when the IR carries the
+# texture; they take the textured exterior plastic. EXPANDED_GARAGE_BUMPER_FRAME=undercarriage: as before.
+SHARED_FRAME = "bumper_frame_textured"
+SHARED_FRAME_GLOSS = 0.3
 # FM4 lens techniques (detail_glass_*, lights_glass) colour the lens from the lamp atlas (LightsSampler):
 # amber indicators, red tail lenses (RUF rear bar, Integra side repeater were clear).
 TINTED_LENSES = {"detail_glass_red", "detail_glass_amber", "lights_glass", "lights_gls_taillightst"}
@@ -142,6 +148,8 @@ def atlas_source(label, component_kind="", component=""):
         return "body"
     if name.startswith(("grille1", "grille2")):
         return name[:7]
+    if name == SHARED_FRAME:
+        return "bumper_frame"
     if name in TINTED_LENSES or name == "reflector":
         return "lights"
     return None
@@ -186,6 +194,8 @@ def surface_binding(label, component_kind="", component=""):
         return bind(EXTERIOR_ATLAS_PLASTIC, MaterialUse.RUNTIME, fidelity="source_brake_atlas")
     if source == "body":
         return bind(EXTERIOR_ATLAS_PLASTIC, MaterialUse.FIDELITY, fidelity="source_exterior_atlas")
+    if source == "bumper_frame":
+        return bind(EXTERIOR_ATLAS_PLASTIC, MaterialUse.FIDELITY, fidelity="source_shared_bumper_frame")
     if source in ("grille1", "grille2"):
         return bind(GRILLE_MESH, MaterialUse.FIDELITY, True, fidelity="source_grille_mask")
     if source == "wheel" and name in RIM_PAINT_SURFACES:

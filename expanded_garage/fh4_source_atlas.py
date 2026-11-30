@@ -16,7 +16,7 @@ from . import fh4_mtpr
 from .fh4_material_contract import (ATLAS_PLASTIC_GLOSS, BRAKE_ATLAS_GLOSS, EXTERIOR_ATLAS_GLOSS,
                                     EXTERIOR_ATLAS_MATERIAL, EXTERIOR_ATLAS_PLASTIC, EXTERIOR_STICKER, GRILLE_MESH,
                                     COCKPIT_ATLAS_MATERIAL, RIM_PAINT, RIM_PAINT_COLOR, RIM_PAINT_DIFFUSE,
-                                    RIM_PAINT_TEXTURE_SWITCH,
+                                    RIM_PAINT_TEXTURE_SWITCH, SHARED_FRAME_GLOSS,
                                     STRIPE_PAINT, TINTED_LENSES, WHEEL_ATLAS_GLOSS, WHEEL_ATLAS_SURFACES, atlas_source)
 
 FAR = "_lod15"
@@ -31,7 +31,8 @@ LIVERY_MASK = 0xDDB62493
 LENS_TINT = 0x1925d9bf  # gls_colored tint colour (library red 0.305, 0.003, 0.001)
 LENS_TINT_PEAK = 0.305
 STICKER_GLOSS = 0.9
-GRILLE_SOURCES = {"grille1": "/shared/grille1_alpha.xds", "grille2": "/shared/grille2_alpha.xds"}
+GRILLE_SOURCES = {"grille1": "/shared/grille1_alpha.xds", "grille2": "/shared/grille2_alpha.xds",
+                  "bumper_frame": "/shared/bumper_frame.xds"}
 ATLASES = {"body": ("/nodamage_lod0.xds", "/nodamage.xds"), "lights": ("/lights_lod0.xds", "/lights.xds"),
            "wheel": ("/wheel_lod0.xds", "/wheel.xds"), "cabin_badge": ("/interior_lod0.xds", "/interior.xds")}
 # Inner rim of a cabin badge's alpha that stays opaque, in texels of the 512 cockpit atlas (~1 mm each on the
@@ -518,7 +519,7 @@ def parameters(root, ir, alias, library, grouped):
             continue
         if library_member == EXTERIOR_ATLAS_PLASTIC:
             gloss = (WHEEL_ATLAS_GLOSS if source == "wheel" and name in WHEEL_ATLAS_SURFACES else
-                     ATLAS_PLASTIC_GLOSS.get(name) or BRAKE_ATLAS_GLOSS.get(name, 0.5))
+                     SHARED_FRAME_GLOSS if source == "bumper_frame" else ATLAS_PLASTIC_GLOSS.get(name) or BRAKE_ATLAS_GLOSS.get(name, 0.5))
             out[key] = _block(library, library_member, {
                 "CH1DiffColTextureSwitchBool": 1, "CH1NormalMapSwitchBool": 0, "CH1LocalAOSwitchBool": 0,
                 "DiffuseColorGroupColorParam": (1.0, 1.0, 1.0, 1.0), "GlossA_floatVal": gloss}, {DIFFUSE: diffuse})
