@@ -933,6 +933,39 @@ REFLECTOR_GLOSS = 0.85
 LAMP_GLOW_TEXTURE = 0x8f890e20   # lights_smooth_ch1 texture slot (donor: _library lightglows/light_32_lite)
 
 
+def unmasked_headlights(root, ir, pixels, far=False):
+    """Glow mask (atlas alpha) under headlight faces the source left at zero, opened to full. FM3 PAN_50_LMP01_02
+    authored alpha 0 under every `head_light` texel (FM3 had no night racing), so its lamps never lit in FH4
+    (owner). Only draws whose texels are all dark (90th percentile < 16) change. EXPANDED_GARAGE_HEADLIGHT_MASK=source
+    keeps the source alpha."""
+    if os.environ.get("EXPANDED_GARAGE_HEADLIGHT_MASK") == "source":
+        return pixels
+    from PIL import Image, ImageDraw
+    height, width = pixels.shape[:2]
+    mask = None
+    for model in ir["sections"]["geometry"]["data"]["models"]:
+        if not model["role"].startswith("exterior"):
+            continue
+        for _, d in load_draws(root, model, source_game=ir["vehicle"]["source_game"]):
+            if (d.lod > 0) != far or not d.source_material.casefold().startswith("head_light"):
+                continue
+            uv = d.uv0[d.indices] % 1                                     # (n, 3, 2)
+            x = np.clip((uv[..., 0] * width).astype(int), 0, width - 1)
+            y = np.clip((uv[..., 1] * height).astype(int), 0, height - 1)
+            if np.percentile(pixels[y, x, 3], 90) >= 16:
+                continue
+            if mask is None:
+                mask = Image.new("L", (width, height), 0)
+            draw = ImageDraw.Draw(mask)
+            for tri in uv:
+                draw.polygon([(float(u * width), float(v * height)) for u, v in tri], fill=255, outline=255)
+    if mask is None:
+        return pixels
+    out = pixels.copy()
+    out[..., 3] = np.maximum(out[..., 3], np.asarray(mask))
+    return out
+
+
 def lamp_texture_parameters(root, ir, alias, library=None):
     """({(lamp label, lights_smooth_ch1): (version, MTPR)}, {member: swatchbin}): the donor lamp block with its
     glow texture pointed at the car's own FM4 lamp atlas (lights_LOD0.xds; alpha is FM4's glow mask).
@@ -959,6 +992,7 @@ def lamp_texture_parameters(root, ir, alias, library=None):
     for role, atlas in (("lite", near), ("lite_lod15", far)):
         width, height, rgba = codec[0](atlas)
         pixels = np.frombuffer(bytes(rgba), np.uint8).reshape(height, width, 4)
+        pixels = unmasked_headlights(root, ir, pixels, far=role != "lite")
         name = f"{alias.casefold()}_lights_{role}_{uuid.uuid5(uuid.NAMESPACE_URL, f'urn:fh4-expanded-garage:{alias}:lights:{role}')}"
         path = "\\".join(("Game:", "Media", "cars", alias.casefold(), *LAMP_FOLDER.strip("/").split("/"), "")) + name + ".swatchbin"
         payloads[LAMP_FOLDER + name + ".swatchbin"] = swatch_bc7(name, width, height, pixels.tobytes())
@@ -1036,6 +1070,7 @@ def make_models(root, ir, identity, library):
                 if kind == "exterior" or key.casefold().startswith("hood"):
                     draws.extend(atlas_stripe_overlays(root, ir, draws))
         race_livery_badges(ir, grouped)
+    lit_lamp_covers(grouped)
     # Live digital dash (fh4_live_dash): the FM4 scene as the car's native UI page, shown through
     # specificuse/digitalgauge, which reads the page via TEXCOORD2 (here the display's frame UV).
     from . import fh4_live_dash
@@ -1596,7 +1631,13 @@ def race_livery(ir):
     if os.environ.get("EXPANDED_GARAGE_RACE_LIVERY") == "off":
         return False
     tables = ir.get("sections", {}).get("physics", {}).get("data", {}).get("tables", {})
-    return any(int(r.get("record", {}).get("HasRaceLivery") or 0) for r in tables.get("Data_Car", ()))
+    if any(int(r.get("record", {}).get("HasRaceLivery") or 0) for r in tables.get("Data_Car", ())):
+        return True
+    # FM3 has no HasRaceLivery; its race cars carry the same single "Odd" (class 24) stock colour with the
+    # livery in the body atlas (FER_11_550Maranello_05, SAL_11_S7R_02, PAN_50_LMP01_02).
+    colors = [r.get("record", {}) for r in tables.get("Combo_Colors", ())]
+    return (ir.get("vehicle", {}).get("source_game") == "fm3" and bool(colors)
+            and all(int(c.get("ColorClassId") or 0) == 24 for c in colors))
 
 
 def livery_alpha(pixels, paint=(255, 255, 255)):
@@ -1691,6 +1732,52 @@ def sheltered_cabin_surfaces(grouped):
     return moved
 
 
+LAMP_COVER_CELL_M = 0.01
+LAMP_COVER_SHARE = 0.6
+
+
+def lit_lamp_covers(grouped):
+    """Reflector plates (lamp-atlas `textured_reflector`/`reflector`) standing in front of most of a headlight's
+    `head_light` face become part of the lit lamp. FM3 FER_11_550Maranello_05 covers 83 % of its lamp cells with
+    an opaque reflector plate, so the lamp never showed lit (owner); other cars cover 1-39 % and are untouched.
+    EXPANDED_GARAGE_LAMP_COVERS=off keeps them as reflectors."""
+    if os.environ.get("EXPANDED_GARAGE_LAMP_COVERS") == "off":
+        return 0
+    moved = 0
+    for section, draws in grouped["exterior"].items():
+        if not re.match(r"(?i)headlight[lr]?$", section):
+            continue
+        for lod in sorted({d.lod for d in draws}):
+            lamp = [d for d in draws if d.lod == lod and d.source_material.casefold().startswith("head_light")]
+            if not lamp:
+                continue
+            front = {}
+            for d in lamp:
+                c = d.positions[d.indices].mean(axis=1)
+                for key, z in zip(map(tuple, np.floor(c[:, :2] / LAMP_COVER_CELL_M).astype(int)), c[:, 2]):
+                    front[key] = max(front.get(key, -np.inf), float(z))
+            out = []
+            for d in draws:
+                if d.lod != lod or d.source_material.casefold() not in ("textured_reflector", "reflector"):
+                    out.append(d)
+                    continue
+                c = d.positions[d.indices].mean(axis=1)
+                keys = list(map(tuple, np.floor(c[:, :2] / LAMP_COVER_CELL_M).astype(int)))
+                hit = np.array([k in front and z > front[k] + 0.001 for k, z in zip(keys, c[:, 2])])
+                share = len({k for k, h in zip(keys, hit) if h}) / len(front)
+                if share < LAMP_COVER_SHARE:
+                    out.append(d)
+                    continue
+                label = lamp[0].source_material
+                binding = surface_binding(label, "exterior", section)
+                out.append(replace(d, indices=d.indices[~hit]))
+                out.append(replace(d, name=d.name + "_lit", source_material=label, target_material=binding.member,
+                                   transparent=binding.transparent, indices=d.indices[hit]))
+                moved += int(hit.sum())
+            draws[:] = [d for d in out if len(d.indices)]
+    return moved
+
+
 def atlas_stripe_overlays(root, ir, draws, cache={}):
     """Copies of the body triangles lying on opaque texels of the car atlas, 1 mm out, as `stripe_badge`
     (race cars: on livery texels, as `race_livery`; their liveryBadge decal shells join the livery)."""
@@ -1713,7 +1800,7 @@ def atlas_stripe_overlays(root, ir, draws, cache={}):
         return cache[key]
 
     out = []
-    for d in draws:
+    for index, d in enumerate(list(draws)):
         if d.source_material.casefold() not in ("body", "body_2"):
             continue
         # LOD1-5 address their own atlas (nodamage.xds). The GTX1 front lid is drawn in the exterior view
@@ -1737,6 +1824,14 @@ def atlas_stripe_overlays(root, ir, draws, cache={}):
                       np.clip((samples[..., 0] * width).astype(int), 0, width - 1)]
             hit = (a > 16).any(axis=1)
         if not hit.any() or (not race and hit.mean() < STRIPE_MIN_SHARE):
+            continue
+        if (not race and d.source_material.casefold() == "body_2" and hit.all()
+                and os.environ.get("EXPANDED_GARAGE_OPAQUE_BODY2") != "paint"):
+            # FM3 body_2 draws the atlas over the paint; a part lying wholly on opaque texels shows only the art
+            # (CHE_Aveo5_09 antenna mast: one black texel). Draw it with the textured atlas plastic, not paint.
+            binding = bind_surface("plastic2", "exterior", "body")
+            draws[index] = replace(d, source_material="plastic2", target_material=binding.member,
+                                   transparent=binding.transparent)
             continue
         tri = d.indices[hit]
         used, remap = np.unique(tri, return_inverse=True)

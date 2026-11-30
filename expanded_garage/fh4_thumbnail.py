@@ -81,8 +81,30 @@ def main_view(source):
     return source.crop((left, int(rows[0]), right, int(rows[-1]) + 1))
 
 
+def key_background(source, threshold=236):
+    """FM3 thumbnails (512x256) are opaque, the car on plain white: without alpha the whole image was framed and
+    the car came out small in the dealership (owner). Clear the near-white regions connected to the image border
+    (so white bodywork inside the car outline stays), with a one-pixel soft edge."""
+    from PIL import ImageFilter
+    from scipy import ndimage
+    pixels = np.asarray(source.convert("RGBA"))
+    border = np.concatenate([pixels[0], pixels[-1], pixels[:, 0], pixels[:, -1]])
+    if (border[:, 3] >= 250).mean() < 0.9:
+        return source            # already cut out (FM4: transparent around the car)
+    white = (pixels[..., :3].min(axis=2) >= threshold) & (pixels[..., 3] >= 250)
+    labels, _ = ndimage.label(white)
+    edge = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
+    background = np.isin(labels, edge[edge > 0])
+    if background.mean() < 0.2:
+        return source
+    alpha = Image.fromarray(np.where(background, 0, pixels[..., 3]).astype(np.uint8), "L").filter(ImageFilter.BoxBlur(1))
+    out = source.convert("RGBA").copy()
+    out.putalpha(alpha)
+    return out
+
+
 def thumbnail_swatch(source, size):
-    view = main_view(source)
+    view = main_view(key_background(source))
     scale = min(size[0] * FRAME_WIDTH / view.width, size[1] * FRAME_HEIGHT / view.height)
     scaled = view.resize((max(1, round(view.width * scale)), max(1, round(view.height * scale))),
                          Image.Resampling.LANCZOS)

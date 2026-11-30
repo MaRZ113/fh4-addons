@@ -456,9 +456,12 @@ SHARED_PREFIX = "media/cars/shared/"
 
 def shared_entries(stack, reader, base):
     archive = child(base, "cars", "Shared.zip")
-    if not archive:
-        return {}
-    entries = archive_entries(stack, reader, archive)
+    if archive:
+        entries = archive_entries(stack, reader, archive)
+    else:
+        # FM3 ships the same shared textures loose in Media/Cars/Shared (without them the grille shader
+        # shows its "CH1" placeholder).
+        entries = loose_entries(child(base, "cars", "Shared"))
     return {SHARED_PREFIX + name: entries[name] for name in SHARED_TEXTURES if name in entries}
 
 
