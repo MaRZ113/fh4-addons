@@ -1076,6 +1076,8 @@ def make_models(root, ir, identity, library):
         race_livery_badges(ir, grouped)
     lit_lamp_covers(grouped)
     shared_bumper_frames(root, ir, grouped)
+    for draws in grouped["wheel"].values():
+        draws.extend(rim_layer_overlays(root, ir, draws))
     # Live digital dash (fh4_live_dash): the FM4 scene as the car's native UI page, shown through
     # specificuse/digitalgauge, which reads the page via TEXCOORD2 (here the display's frame UV).
     from . import fh4_live_dash
@@ -1943,6 +1945,29 @@ def atlas_stripe_overlays(root, ir, draws, cache={}):
                            normals=d.normals[used], uv0=d.uv0[used], uv1=d.uv1[used],
                            indices=remap.reshape(-1, 3).astype(d.indices.dtype),
                            **({"color": d.color[used]} if getattr(d, "color", None) is not None else {})))
+    return out
+
+
+RIM_LAYER_OFFSET_M = 0.0005
+
+
+def rim_layer_overlays(root, ir, draws):
+    """Copies of the painted rim triangles 0.5 mm out as `<rim>_layer` (fh4_material_contract.RIM_LAYERS): the
+    FM4 rim atlas's shading and logos over the paintable rim, as native livery models lie over the body paint.
+    Only for cars whose IR carries the wheel atlas (no sticker without its texture)."""
+    from .fh4_material_contract import RIM_LAYERS, surface_binding as bind_surface
+    if not RIM_LAYERS or raw_member(root, ir, "/wheel_lod0.xds") is None:
+        return []
+    out = []
+    for d in list(draws):
+        label = d.source_material.casefold() + "_layer"
+        if label not in RIM_LAYERS or len(d.indices) == 0:
+            continue
+        binding = bind_surface(label, "wheel", "")
+        normals = d.normals / np.maximum(np.linalg.norm(d.normals, axis=1, keepdims=True), 1e-9)
+        out.append(replace(d, name=d.name + "_layer", source_material=label, target_material=binding.member,
+                           transparent=binding.transparent,
+                           positions=np.asarray(d.positions + normals * RIM_LAYER_OFFSET_M, dtype=np.float32)))
     return out
 
 

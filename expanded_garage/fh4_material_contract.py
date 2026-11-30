@@ -85,26 +85,34 @@ WHEEL_ATLAS = ("mfr_emblems/m_002" if _os.environ.get("EXPANDED_GARAGE_WHEEL_SHA
                else EXTERIOR_ATLAS_PLASTIC)
 WHEEL_ATLAS_GLOSS = 0.8 if WHEEL_ATLAS == "mfr_emblems/m_002" else 0.6
 WHEEL_ATLAS_SURFACES = {"rim", "outer_rim", "wheel_emblem"}
-# Native FH4 stock rims draw with a wheelmaterials preset on carpaint_standard (ACU_IntegraR_01:
-# metalicpaint_lightgrey), the preset the player's rim paint recolours; the textured plastic stayed white however
-# dark the texture (owner, fleet-ao-07), and metalicpaint_lightgrey without the texture lost the logos and kept its
-# metallic finish under a matte rim paint (owner, fleet-ao-08). The rim and lip take wheel_paint, the paintable
-# preset (96 native stock wheels), with the whole FM4 rim atlas as its diffuse (switch 0x7169ac81, slot
-# 0xbcab0b74: set by every library carpaint_standard material with a texture of its own: liveries, stripes).
-# EXPANDED_GARAGE_RIM_PAINT=off: the textured WHEEL_ATLAS as before.
-RIM_PAINT = _os.environ.get("EXPANDED_GARAGE_RIM_PAINT_PRESET", "wheelmaterials/wheel_paint")
-RIM_PAINT_COLOR = 0xc0cb2820            # carpaint_standard base colour (wheel_paint placeholder pink)
-RIM_PAINT_TEXTURE_SWITCH = 0x7169ac81   # carpaint_standard: use the diffuse texture
-RIM_PAINT_DIFFUSE = 0xbcab0b74          # carpaint_standard diffuse texture slot
-RIM_PAINT_LAYER_SWITCH = 0xe159d67b     # carpaint_standard: blend the diffuse over the paint by its alpha (liveries)
-# FM4 `rim` is a painted dielectric (no specular, PaintScale): wheel_paint's own finish (0x74226c85 0.3, flake
-# 0x99cc69b1 0.67) read as aluminium on every rim (owner, fleet-ao-09: SX4 and Prius against FM4). The stock rim
-# takes the solid finish of wheelmaterials/paint_white; the player's rim paint writes its own finish.
-# EXPANDED_GARAGE_RIM_FINISH=preset keeps wheel_paint's.
+# Native FH4 rims (780 stock wheels): the `rim` MatI is a wheelmaterials library preset with no parameter
+# overrides at all (metalicpaint_* / aluminum_* / chrome_* / paint_*), except wheel_paint, whose MatI carries its
+# colour (BMW_Z4_19 white, BMW_i8Roadster_19 blue); logos are separate wheel_badge / wheel_emblem models. In game
+# (owner, fleet-ao-08..10): the stock rim honours the MatI overrides, but the player's rim paint rebuilds the rim
+# from the library preset plus the paint's colour, dropping every override (fleet-ao-10 painted showed
+# wheel_paint's placeholder pink with no texture) and keeping the preset's own finish (metalicpaint_lightgrey
+# stayed metallic under matte; wheel_paint read as aluminium). Prismacolor (carpaint_pearl) does not set the base
+# colour, so the preset's library colour shows through. The rim and lip therefore take wheelmaterials/paint_white:
+# solid paint in the library itself (0x74226c85 1.0, flake 0x99cc69b1 0), white under prismacolor, the FM4 stock
+# colour in its MatI; the FM4 atlas shading and logos ride over it as the rim layer (RIM_LAYERS), which no
+# rim paint touches. EXPANDED_GARAGE_RIM_PAINT=off: the textured WHEEL_ATLAS as before.
+RIM_PAINT = _os.environ.get("EXPANDED_GARAGE_RIM_PAINT_PRESET", "wheelmaterials/paint_white")
+RIM_PAINT_COLOR = 0xc0cb2820            # carpaint_standard base colour
+RIM_PAINT_TEXTURE_SWITCH = 0x7169ac81   # carpaint_standard: use the diffuse texture (fleet-ao-09 only)
+RIM_PAINT_DIFFUSE = 0xbcab0b74          # carpaint_standard diffuse texture slot (fleet-ao-09 only)
+# paint_white's own finish, restated so another EXPANDED_GARAGE_RIM_PAINT_PRESET keeps the solid stock look.
+# EXPANDED_GARAGE_RIM_FINISH=preset: the preset's own.
 RIM_SOLID_FINISH = ({} if _os.environ.get("EXPANDED_GARAGE_RIM_FINISH") == "preset"
                     else {0x74226c85: 1.0, 0x99cc69b1: 0.0, 0x86ef8fb1: 0.5, 0x2a57c2b6: 0.65})
 RIM_PAINT_SURFACES = (set() if _os.environ.get("EXPANDED_GARAGE_RIM_PAINT") == "off"
                       else {"rim", "outer_rim"})
+# Inside one carpaint_standard MatI the diffuse switch replaces the paint with the texture colour (fleet-ao-09:
+# aluminium under black pearl; fleet-ao-10: the alpha layer drew every rim black). Native liveries are separate
+# models over the paint; the FM4 rim atlas rides over the rim the same way: copies of the rim triangles
+# (fh4.rim_layer_overlays) on the exterior sticker, the layer of fh4_source_atlas.rim_paint_layer (shading as
+# black with alpha, logos opaque). EXPANDED_GARAGE_RIM_LAYER=off: the bare paint.
+RIM_LAYERS = ({} if not RIM_PAINT_SURFACES or _os.environ.get("EXPANDED_GARAGE_RIM_LAYER") == "off"
+              else {name + "_layer": name for name in RIM_PAINT_SURFACES})
 # FM `bumper_frame` (the crash structure behind the bumper) samples Shared bumper_frame.xds, a dark grey
 # (mean 68) frame picture. On the native undercarriage material it showed light grey bars and patches through the
 # FM3 Aveo honeycomb grille (owner). fh4.make_models renames such draws to SHARED_FRAME when the IR carries the
@@ -146,7 +154,7 @@ def atlas_source(label, component_kind="", component=""):
     if (component_kind == "cockpit" and name == "badge" and not component.casefold().startswith(COCKPIT_EXTERIOR_PARTS)
             and os.environ.get("EXPANDED_GARAGE_CABIN_BADGE") != "atlas"):
         return "cabin_badge"
-    if component_kind == "wheel" and name in WHEEL_ATLAS_SURFACES:
+    if component_kind == "wheel" and (name in WHEEL_ATLAS_SURFACES or name in RIM_LAYERS):
         return "wheel"
     if not exterior_like(component_kind, component):
         return None
@@ -205,6 +213,8 @@ def surface_binding(label, component_kind="", component=""):
         return bind(EXTERIOR_ATLAS_PLASTIC, MaterialUse.FIDELITY, fidelity="source_shared_bumper_frame")
     if source in ("grille1", "grille2"):
         return bind(GRILLE_MESH, MaterialUse.FIDELITY, True, fidelity="source_grille_mask")
+    if source == "wheel" and name in RIM_LAYERS:
+        return bind(EXTERIOR_STICKER, MaterialUse.FIDELITY, True, fidelity="source_wheel_layer")
     if source == "wheel" and name in RIM_PAINT_SURFACES:
         return bind(RIM_PAINT, MaterialUse.RUNTIME, fidelity="source_wheel_paint")
     if source == "wheel":
