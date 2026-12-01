@@ -1106,17 +1106,28 @@ def make_models(root, ir, identity, library):
             if m:
                 side = m.group(1) or m.group(4)
                 lamps[(side, m.group(2) or ("hl" if m.group(3) == "head" else "tl"))].append(key)
-        for keys in lamps.values():
+        # A cover glass (glassLTL `glass`) 3-12 mm over its housing's ribbed clear lens (FM3 Cayman taillightL
+        # detail_glass_clear): two translucent layers in one bucket, drawn in a distance order that flipped with the
+        # camera, so the ribs came and went (owner, cayman-15). The cover's triangles over the housing's translucent
+        # layers are dropped too, leaving one layer at every pixel.
+        for (_, lamp), keys in lamps.items():
             group = [d for key in keys for d in grouped["exterior"][key]]
+            # Tail lamps only: on headlights it would open a third of the Integra cover (reflections gone).
+            housing = [d for key in keys if not key.casefold().startswith("glass")
+                       for d in grouped["exterior"][key] if d.transparent] if lamp == "tl" else []
             for key in keys:
                 draws = grouped["exterior"][key]
-                draws[:] = [d for d in (uncovered_lamp_glass(d, group) for d in draws) if d is not None]
+                under = housing if key.casefold().startswith("glass") else ()
+                draws[:] = [d for d in (uncovered_lamp_glass(d, group, reach=0.015 if under else 0.012, under=under)
+                                        for d in draws) if d is not None]
     # Translucent layers of a lamp housing (taillightL detail_glass_clear/red) under its cover glass (glassLTL):
     # as two models FH4 sorted them by distance, and with the cover first the inner lens failed the depth test, so
     # its ribbed texture came and went with the camera angle (owner: FM3 Cayman, 550 GTS). The housing's
     # translucent draws join the cover's model ahead of its own, drawn inner first in a fixed order.
     # EXPANDED_GARAGE_LAMP_GLASS_MODEL=split keeps them in the housing.
-    if os.environ.get("EXPANDED_GARAGE_LAMP_GLASS_MODEL") != "split":
+    # Off by default: in the cover's model the BMW M3 GTR red lenses (bucket 28) sorted differently per side, left and
+    # right tail lamps lit unlike (owner, fleet-ao-12), and the Cayman ribs still vanished. =joined restores it.
+    if os.environ.get("EXPANDED_GARAGE_LAMP_GLASS_MODEL") == "joined":
         joined_lamp_glass(grouped["exterior"])
     if source_game == "fm4" and os.environ.get("EXPANDED_GARAGE_FM4_LAMP_CLEARANCE") == "on":
         from . import fh4_lamp_layers
@@ -1607,11 +1618,13 @@ def joined_lamp_glass(exterior):
     return moved
 
 
-def uncovered_lamp_glass(draw, draws, reach=0.012):
-    """`draw` without the clear-glass triangles lying 1.5 mm to `reach` over a tinted lens of the same lamp and LOD."""
+def uncovered_lamp_glass(draw, draws, reach=0.012, under=()):
+    """`draw` without the clear-glass triangles lying 1.5 mm to `reach` over a tinted lens of the same lamp and LOD,
+    or over any of `under` (a cover glass over its housing's translucent layers)."""
     if not draw.target_material.endswith("gls_clear.materialbin"):
         return draw
     lenses = [d for d in draws if d.lod == draw.lod and d.target_material.endswith("gls_colored.materialbin")]
+    lenses += [d for d in under if d.lod == draw.lod and d is not draw]
     if not lenses:
         return draw
     lens = np.concatenate([d.positions[d.indices].astype(np.float64) for d in lenses])

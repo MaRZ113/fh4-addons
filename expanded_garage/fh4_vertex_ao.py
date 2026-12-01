@@ -100,19 +100,24 @@ def field_at(cells_p, cells_n, cells_v, points, point_n, sigma, depth=0.004, agr
         if not cand:
             continue
         cand = np.concatenate(cand)
-        rows = np.array(rows)
-        d = cells_p[cand][None] - points[rows][:, None]
         cn = cells_n[cand]
-        dn = np.einsum("ijk,jk->ij", d, cn)
-        dt2 = np.maximum(np.einsum("ijk,ijk->ij", d, d) - dn * dn, 0)
-        agree = np.clip(point_n[rows] @ cn.T, 0, 1) ** agree_power
-        w = agree * np.exp(-dt2 / (2 * sigma * sigma) - dn * dn / (2 * depth * depth))
-        total = w.sum(1)
-        ok = total > 1e-6
-        value[rows[ok]] = (w[ok] @ cells_v[cand]) / total[ok]
-        normal[rows[ok]] = w[ok] @ cn
+        # Rows in blocks: the broad pass over a dense lamp reached 13531 x 8451 x 3 doubles (2.7 GB) at once.
+        for start in range(0, len(rows), FIELD_BLOCK):
+            block = np.array(rows[start:start + FIELD_BLOCK])
+            d = cells_p[cand][None] - points[block][:, None]
+            dn = np.einsum("ijk,jk->ij", d, cn)
+            dt2 = np.maximum(np.einsum("ijk,ijk->ij", d, d) - dn * dn, 0)
+            agree = np.clip(point_n[block] @ cn.T, 0, 1) ** agree_power
+            w = agree * np.exp(-dt2 / (2 * sigma * sigma) - dn * dn / (2 * depth * depth))
+            total = w.sum(1)
+            ok = total > 1e-6
+            value[block[ok]] = (w[ok] @ cells_v[cand]) / total[ok]
+            normal[block[ok]] = w[ok] @ cn
     length = np.linalg.norm(normal, axis=1, keepdims=True)
     return value, normal / np.maximum(length, 1e-9), length[:, 0] > 1e-6
+
+
+FIELD_BLOCK = 1024
 
 
 def cell_field(points, normals, occluders, sigma, fit, floor):
