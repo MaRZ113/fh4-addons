@@ -1359,9 +1359,9 @@ def make_models(root, ir, identity, library):
                                                       # damage from data our models lack: panels skewed whole on
                                                       # every impact (owner, fleet-ao-11). Rain needs only the
                                                       # Carbin record int. =on restores the native bytes.
-                                                      # =on: native 01 01, =off: 00 00, default 00 01.
+                                                      # =on: native 01 01, =byte19: 00 01 (also deformed panels, fleet-ao-14), default off: 00 00.
                                                       weather=MESH_WEATHER.get(
-                                                          os.environ.get("EXPANDED_GARAGE_MESH_WEATHER", "byte19"))
+                                                          os.environ.get("EXPANDED_GARAGE_MESH_WEATHER", "off"))
                                                       if kind == "exterior" else None)
             models.append(Model(path, kind, mask, bone, translation, component or key.casefold(), rotation,
                                 draw=view_mask(kind, part_key, near), ao=ao_paths.get((kind, part_key), "")))
