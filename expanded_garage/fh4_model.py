@@ -550,9 +550,8 @@ def mesh(draw, mat_id, bone, index_start, position_offset, vb_id, transforms, lo
     mask, low_lod = lod_fields if lod_fields else (lod_mask(draw.lod), draw.lod)
     # Bytes 18-19: native exterior meshes carry 01 01 on LOD masks 3..32 (shadows too) and 00 00 on the
     # last LOD (mask 64); byte 18 is otherwise the wheel sizing role.
-    # `weather` is (byte 18, byte 19) for exterior meshes. Native 01 01: byte 18 (the wheel-morph role on wheels)
-    # skewed whole panels on impact (fleet-ao-11); with 00 00 the BMW M3 GTR left tail lamp showed a dark disc the
-    # right lacked (fleet-ao-12/13, fine through fleet-ao-11), so byte 19 stays native.
+    # `weather` is (byte 18, byte 19) for exterior meshes, None for 00 00. Native 01 01 skewed whole panels on impact
+    # (fleet-ao-11), and so did 00 01 (fleet-ao-14); the BMW M3 GTR lamp disc did not change with either.
     b18, b19 = weather if weather and not role and mask != 64 else (role, 0)
     fields = struct.pack("<5hHBBH5BH", -1, material_id, -1, -1, bone, mask,
                          low_lod, 255, bucket, 0, 0, b18, b19, 1, 4)
