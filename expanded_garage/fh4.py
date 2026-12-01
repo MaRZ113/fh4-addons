@@ -58,6 +58,9 @@ def outside_body(part, draw):
     return bool(draw & 1) and model_category(part) not in CABIN_CATEGORIES
 
 
+MESH_WEATHER = {"on": (1, 1), "byte19": (0, 1), "off": None}
+
+
 def record_weather(part, draw):
     if os.environ.get("EXPANDED_GARAGE_RECORD_WEATHER", "").lower() == "off":
         return 0
@@ -1356,8 +1359,10 @@ def make_models(root, ir, identity, library):
                                                       # damage from data our models lack: panels skewed whole on
                                                       # every impact (owner, fleet-ao-11). Rain needs only the
                                                       # Carbin record int. =on restores the native bytes.
-                                                      weather=kind == "exterior"
-                                                      and os.environ.get("EXPANDED_GARAGE_MESH_WEATHER") == "on")
+                                                      # =on: native 01 01, =off: 00 00, default 00 01.
+                                                      weather=MESH_WEATHER.get(
+                                                          os.environ.get("EXPANDED_GARAGE_MESH_WEATHER", "byte19"))
+                                                      if kind == "exterior" else None)
             models.append(Model(path, kind, mask, bone, translation, component or key.casefold(), rotation,
                                 draw=view_mask(kind, part_key, near), ao=ao_paths.get((kind, part_key), "")))
 
