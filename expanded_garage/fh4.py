@@ -1341,8 +1341,12 @@ def make_models(root, ir, identity, library):
             parameters = {**car_parameters, **component_parameters.get((kind, part_key.casefold()), {})}
             payloads[path], mask = fh4_model.assemble(draws, component_rig, rigid_bone, shadows=kind != "cockpit",
                                                       fill_near=near == "fill", parameters=parameters,
+                                                      # Native exterior bytes 18-19 (01 01) deform the mesh under
+                                                      # damage from data our models lack: panels skewed whole on
+                                                      # every impact (owner, fleet-ao-11). Rain needs only the
+                                                      # Carbin record int. =on restores the native bytes.
                                                       weather=kind == "exterior"
-                                                      and os.environ.get("EXPANDED_GARAGE_MESH_WEATHER") != "off")
+                                                      and os.environ.get("EXPANDED_GARAGE_MESH_WEATHER") == "on")
             models.append(Model(path, kind, mask, bone, translation, component or key.casefold(), rotation,
                                 draw=view_mask(kind, part_key, near), ao=ao_paths.get((kind, part_key), "")))
 
@@ -1842,12 +1846,19 @@ def lit_lamp_covers(grouped):
                     continue
                 # Whole triangles: any corner standing over the lamp. By centroid, the long thin fan triangles of
                 # the 550 dish kept every other blade, a white spiked crown over the lamp (owner, fm3-unique-04).
+                # The gate stays on the strict centroid share (550 0.83, Cayman 0.39, Aveo 0.09): measured on the
+                # grown footprint and whole pieces the Cayman passed and both its lamps lit solid white (owner).
+                centre = d.positions[d.indices].mean(axis=1)
+                strict = {k for k, z in zip(map(tuple, np.floor(centre[:, :2] / LAMP_COVER_CELL_M).astype(int)),
+                                            centre[:, 2]) if k in front and z > front[k] + 0.001}
+                if len(strict) / len(front) < LAMP_COVER_SHARE:
+                    out.append(d)
+                    continue
                 corners = d.positions[d.indices]                                  # (n, 3, 3)
                 cells = np.floor(corners[..., :2] / LAMP_COVER_CELL_M).astype(int)
                 over = np.array([[tuple(k) in grown and z > grown[tuple(k)] + 0.001 for k, z in zip(tri, zs)]
                                  for tri, zs in zip(cells, corners[..., 2])])
                 hit = over.any(axis=1)
-                keys = [tuple(tri[row.argmax()]) for tri, row in zip(cells, over)]
                 # Whole connected pieces (each 550 dish with its rim is one): a piece mostly over the lamp goes
                 # entirely, so no ragged edge is left.
                 welded = np.unique(np.round(d.positions, 5), axis=0, return_inverse=True)[1].ravel()
@@ -1864,10 +1875,6 @@ def lit_lamp_covers(grouped):
                 for p in np.unique(piece):
                     member = piece == p
                     hit[member] = hit[member].mean() >= LAMP_COVER_PIECE
-                share = len({k for k, h in zip(keys, hit) if h}) / len(front)
-                if share < LAMP_COVER_SHARE:
-                    out.append(d)
-                    continue
                 label = lamp[0].source_material
                 binding = surface_binding(label, "exterior", section)
                 out.append(replace(d, indices=d.indices[~hit]))
