@@ -248,8 +248,11 @@ def swatch_bc7(name, width, height, rgba):
     if tool is None:
         return swatch(name, width, height, rgba)
     from . import fh4_cache
-    return fh4_cache.cached_bytes("bc7-swatch", (__name__,), (name, width, height, bytes(rgba), Path(tool).name),
-                                  lambda: swatch_bc7_uncached(name, width, height, rgba))
+    # The cache holds the BC7 payload only: the name goes into the header's identifier, so cars that share
+    # pixels (a rebuilt car under a new alias, the capacity clones) reuse the encode.
+    payload = fh4_cache.cached_bytes("bc7-payload", (__name__,), (width, height, bytes(rgba), Path(tool).name),
+                                     lambda: bc7_payload(tool, width, height, rgba))
+    return bc7_swatch_bundle(name, width, height, payload)
 
 
 def swatch_bc7_uncached(name, width, height, rgba):
@@ -258,13 +261,18 @@ def swatch_bc7_uncached(name, width, height, rgba):
     FH4 reads per-car DIFF/LITE textures as BC7 format 9 with mips; our BC3 format 2 single-mip textures
     showed the FM4 cockpit atlas far too bright (owner, visual-27) and aliased fine patterns (seat cloth).
     Values are stored as authored (sRGB in, sRGB out, no conversion); mips are filtered by texconv."""
+    tool = texconv()
+    if tool is None:
+        return swatch(name, width, height, rgba)
+    return bc7_swatch_bundle(name, width, height, bc7_payload(tool, width, height, rgba))
+
+
+def bc7_payload(tool, width, height, rgba):
+    """Premultiplied BC7 (sRGB) with the full mip chain, encoded by texconv."""
     import subprocess
     import tempfile
     from PIL import Image, ImageChops
 
-    tool = texconv()
-    if tool is None:
-        return swatch(name, width, height, rgba)
     straight = Image.frombytes("RGBA", (width, height), bytes(rgba))
     red, green, blue, alpha = straight.split()
     premultiplied = Image.merge("RGBA", tuple(ImageChops.multiply(c, alpha) for c in (red, green, blue)) + (alpha,))
@@ -276,7 +284,11 @@ def swatch_bc7_uncached(name, width, height, rgba):
         dds = (Path(tmp) / "texture.dds").read_bytes()
     if dds[84:88] != b"DX10" or struct.unpack_from("<I", dds, 128)[0] not in (98, 99):
         raise ValueError("texconv did not return a BC7 texture")
-    payload = dds[148:]
+    return dds[148:]
+
+
+def bc7_swatch_bundle(name, width, height, payload):
+    """Wrap a BC7 payload as a TXCB bundle with the swatch's name-derived identifier."""
     mips, w, h = [], width, height
     while True:
         mips.append(max(1, (w + 3) // 4) * max(1, (h + 3) // 4) * 16)

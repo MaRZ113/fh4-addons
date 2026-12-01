@@ -28,7 +28,10 @@ def reserve(registry, target, vehicle):
         raise ValueError(f"Expanded Garage media alias must start with EG_: {alias}")
     key = f'{vehicle["source_game"]}:{name.lower()}'
     with closing(snapshot(target)) as base:
-        occupied = {r[0] for r in base.execute("SELECT Id FROM Data_Car UNION SELECT ModelId FROM Data_Car")}
+        # OnDiscContent rows take the car ordinal as their Id; overlay imports (FM6/FM7/FH3) add rows there
+        # under other cars' content ids (12042 -> car 379), so those Ids are taken too.
+        occupied = {r[0] for r in base.execute("SELECT Id FROM Data_Car UNION SELECT ModelId FROM Data_Car "
+                                               "UNION SELECT Id FROM OnDiscContent")}
         if base.execute("SELECT 1 FROM Data_Car WHERE MediaName = ? COLLATE NOCASE", (alias,)).fetchone():
             raise ValueError(f"Target database already has the MediaName {alias}. Use a pristine baseline.")
         body_ids = {r[0] for r in base.execute("SELECT Id FROM Data_CarBody")}
