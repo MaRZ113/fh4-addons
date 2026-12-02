@@ -24,6 +24,14 @@ FAMILIES = {
     "dragtire": ("drag", (("drag",)*3,)),
 }
 MOUNT_PREFIX = "game:\\media\\cars\\_library\\scene\\tires\\"
+# FM2-FH1 street tiers FH4 names differently: FM4/FH1 1_Touring and 2_GrandTouring are the two lowest asphalt
+# tiers, FH4 1_Modern_Low_Performance and 2_Modern_Medium_Performance.
+TIER_ALIASES = {"touring": "modernlowperformance", "grandtouring": "modernmediumperformance"}
+# Street tiers. On a car built before 1985 FH4 mounts its classic compounds instead (21-29 bias plies, 3 and 5
+# retro), so these follow the native cars of the same age; competition, slick and drag tyres keep their family.
+STREET_TIERS = {"touring", "grandtouring", "performance", "highperformance", "ultrahighperformance",
+                "maxperformance"}
+CLASSIC_BEFORE = 1985
 
 
 def family_name(label):
@@ -62,6 +70,12 @@ class NativeTireCompiler:
             f"{columns} FROM List_UpgradeTireCompound u JOIN Data_Car c ON c.Id=u.Ordinal "
             "WHERE c.CarTypeID IN (1, 3) AND c.Year>=1985 AND c.Id<12000"
         ).fetchall()
+        # Kept apart so the post-1985 selection (and every car built so far) is unchanged.
+        self.classic_examples = db.execute(
+            f"SELECT u.TireCompoundID, u.IsStock, {', '.join('u.' + f for f in MODEL_FIELDS)}, "
+            f"{columns}, c.Year, c.CarTypeID FROM List_UpgradeTireCompound u JOIN Data_Car c ON c.Id=u.Ordinal "
+            f"WHERE c.CarTypeID IN (1, 3) AND c.Year<{CLASSIC_BEFORE} AND c.Id<12000"
+        ).fetchall()
 
     @staticmethod
     def stock_size(catalogue, axle):
@@ -75,8 +89,12 @@ class NativeTireCompiler:
             raise UnknownTire(f"Unknown FM4 tire compound {row['TireCompoundID']}")
         name = matches[0]["record"]["DisplayName"]
         car = source.record("Data_Car")
-        family = FAMILIES.get(family_name(name)) or self.observed_family(family_name(name))
-        if family is None or car["CarTypeID"] not in (1, 3) or car["Year"] < 1985:
+        classic = car["Year"] < CLASSIC_BEFORE
+        if classic and family_name(name) in STREET_TIERS:
+            family = self.era_family(car["Year"], car["CarTypeID"])
+        else:
+            family = FAMILIES.get(family_name(name)) or self.observed_family(family_name(name))
+        if family is None or car["CarTypeID"] not in (1, 3):
             raise UnknownTire(f"No road-car tire rule for {name} in this vehicle class or era")
         compound = self.compounds.get(family[0])
         if compound is None or compound["IsOffroad"] != 0:
@@ -86,8 +104,8 @@ class NativeTireCompiler:
         # One native analogue must cover both axles. A set of unrelated per-axle extrema does not establish fit.
         tolerance = (40, 20, 4) * 2
         candidates = {}
-        for r in self.native_examples:
-            values = tuple(r)[5:]
+        for r in (self.classic_examples if classic else self.native_examples):
+            values = tuple(r)[5:11]
             tokens = tuple((r[f] or "").casefold() for f in MODEL_FIELDS)
             if r["TireCompoundID"] != compound["TireCompoundID"] or tokens not in family[1]:
                 continue
@@ -107,6 +125,22 @@ class NativeTireCompiler:
                              sum(r[0] == 1 for r in candidates[family[1][preference]]),
                              self.curve_keys(compound))
 
+    def era_family(self, year, car_type):
+        """The asphalt compound native FH4 cars of the same age and type most often leave the factory on, with the
+        tread presentations they mount on it (FH4 classics: 21_Vintage_Bias_Ply, 24_Classic_Performance_Bias...)."""
+        asphalt = {c["TireCompoundID"]: k for k, c in self.compounds.items() if not c["IsOffroad"]}
+        for window in (5, 10, 20):
+            stock = [r for r in self.classic_examples if r["IsStock"] == 1 and r["CarTypeID"] == car_type
+                     and abs(r["Year"] - year) <= window and r["TireCompoundID"] in asphalt]
+            if len(stock) >= 4:
+                break
+        else:
+            return None
+        compound = Counter(r["TireCompoundID"] for r in stock).most_common(1)[0][0]
+        counts = Counter(tuple((r[f] or "").casefold() for f in MODEL_FIELDS) for r in self.classic_examples
+                         if r["TireCompoundID"] == compound)
+        return asphalt[compound], tuple(tokens for tokens, _ in counts.most_common())
+
     def observed_family(self, name):
         """FH4 asphalt compound named like the FM4 one (FM4 `3_Performance` -> FH4 `4_Modern_Performance`) with
         the tread presentations native cars mount on it, most frequent first (EXPANDED_GARAGE_TIRE_FAMILIES=fixed
@@ -114,7 +148,7 @@ class NativeTireCompiler:
         import os
         if os.environ.get("EXPANDED_GARAGE_TIRE_FAMILIES") == "fixed":
             return None
-        for target in (name, "modern" + name):
+        for target in (TIER_ALIASES.get(name, name), "modern" + name):
             compound = self.compounds.get(target)
             if compound is None or compound["IsOffroad"]:
                 continue

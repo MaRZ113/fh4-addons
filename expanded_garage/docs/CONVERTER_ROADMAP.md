@@ -131,8 +131,7 @@ CLI: `extract --source {fm2,fm3,fm4,fh1,fm5,fh2,fm6,fh3,fm7} --car <MediaName>` 
 
 - **Превью автосалона из рендера самой игры** (отложено владельцем 2026-12-02). При покупке FH4 рисует
   `GarageThumbnail_<id>_<время>.bigThumb/smallThumb.png` в сейве
-  (`%APPDATA%\Goldberg SteamEmu Saves
-93830emote`):
+  (`%APPDATA%/Goldberg SteamEmu Saves/1293830/remote`):
   - ракурс, свет и фон совпадают с родными превью автосалона (проверено на Integra Type R, RC0);
   - размеры 816×459 и 224×126 совпадают с нашими `RC<id>.zip`.
 
