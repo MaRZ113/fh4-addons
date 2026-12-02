@@ -262,7 +262,12 @@ def compile_motion(alias, ir, bones, points, grouped):
         try:
             authored, pivot_source = steering_pivot(steering, points[9].meters if 9 in points else None)
             rotation, axis = steering_rotation(steering, authored)
-            pivot = rim_center(steering, authored, axis)
+            try:
+                pivot = rim_center(steering, authored, axis)
+            except ValueError:
+                # No round rim to fit (FM2 PEU_908_DLC2's yoke): the authored or geometric pivot stays.
+                pivot = tuple(map(float, authored))
+                pivot_source += "+no-rim-fit"
             i = len(bones)
             bones += [Bone("boneSteeringWheel",1,pivot,rotation),Bone("boneSteeringWheelSpindle",i)]
             attachments["steering_wheel"] = Attachment(i+1,pivot,rotation)

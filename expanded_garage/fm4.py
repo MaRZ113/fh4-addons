@@ -250,6 +250,27 @@ def collect_rows(databases, car_id):
     return {t: list(rows.values()) for t, rows in sorted(result.items()) if rows}
 
 
+def fh1_stock_gearbox(rows):
+    """FH1 ShowCase and re-released DLC cars (PEU_ShowCase205T16_84, FIA_ShowCase500AbarthSS_10, DLC
+    AUS_MiniCooperS_65) flag a generic race 6-speed (2.89 1.99 1.51 1.2 1.0 0.85, top level) as stock, while
+    Data_Car.NumGears counts the real box: the lowest-level row with that many gears. The stock flag moves there."""
+    cars = rows_for(rows, "Data_Car")
+    table = rows.get("List_UpgradeDrivetrainTransmission")
+    if len(cars) != 1 or not table:
+        return
+    entries = list(table.values()) if isinstance(table, dict) else table
+    forward = cars[0].get("NumGears")
+    stock = [e for e in entries if e["record"].get("IsStock")]
+    if len(stock) != 1 or type(forward) is not int or stock[0]["record"].get("NumGears") == forward + 1:
+        return
+    matching = [e for e in entries if e["record"].get("NumGears") == forward + 1]
+    if not matching:
+        return
+    real = min(matching, key=lambda e: e["record"].get("Level", 0))
+    stock[0]["record"] = {**stock[0]["record"], "IsStock": 0}
+    real["record"] = {**real["record"], "IsStock": 1}
+
+
 def rows_for(result, table):
     rows = result.get(table, [])
     return [entry["record"] for entry in (rows.values() if isinstance(rows, dict) else rows)]
@@ -617,6 +638,8 @@ def build(base, packs, name, output, checkout, stfs_tool=None, *, source_game="f
                 xmls[key] = parse_xml(assets, entry, "vehicle-xml")[1]
             elif key.endswith((".xds", ".tga")):
                 textures.append({"name": key, "provenance": provenance(digest, entry.name, "encoded texels")})
+        if source_game == "fh1":
+            fh1_stock_gearbox(rows)
         engine_rows = rows_for(rows, "Data_Engine")
         engine_name = engine_rows[0].get("MediaName") if engine_rows else None
         audio = audio_entries(stack, reader, fsb_parser, base, overrides, name, assets, engine_name)

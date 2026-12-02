@@ -295,19 +295,20 @@ class NativeDynamicsCompiler:
                         evidence["outer_annulus_measures"] = measures
                         if stored != measured:
                             evidence["stored_thickness_mm"] = {"value": stored, "native_range_mm": [low, high]}
-                if axle+"BrakeRotorThicknessMM" not in output:
-                    # No pair of measurable rotor annuli (FH1 BUS_TOUR_12: hub-covered rotors): the median stock
-                    # thickness of the 15 native rotors of this brake type nearest in diameter.
-                    size = output[axle+"BrakeSizeMM"]
-                    rows = self.db.execute(
-                        f"SELECT {axle}BrakeRotorThicknessMM FROM List_UpgradeBrakes WHERE IsStock=1 "
-                        f"AND {axle}BrakeTypeID=? AND {axle}BrakeRotorThicknessMM>0 "
-                        f"ORDER BY abs({axle}BrakeSizeMM-?), Id LIMIT 15", (native["BrakeTypeID"], size)).fetchall()
-                    if len(rows) >= 5:
-                        value = median(r[0] for r in rows)
-                        output[axle+"BrakeRotorThicknessMM"] = value
-                        evidence["native_size_median_mm"] = {"value": value, "samples": len(rows),
-                                                             "measured_corners": sorted(measures)}
+            if axle+"BrakeRotorThicknessMM" not in output:
+                # No pair of measurable rotor annuli (FH1 BUS_TOUR_12: hub-covered rotors), or a drum (FH1
+                # TOY_CorollaDX_95 rear; FH4 stores a thickness on its 157 stock drums too): the median stock
+                # thickness of the 15 native rotors of this brake type nearest in diameter.
+                size = output[axle+"BrakeSizeMM"]
+                rows = self.db.execute(
+                    f"SELECT {axle}BrakeRotorThicknessMM FROM List_UpgradeBrakes WHERE IsStock=1 "
+                    f"AND {axle}BrakeTypeID=? AND {axle}BrakeRotorThicknessMM>0 "
+                    f"ORDER BY abs({axle}BrakeSizeMM-?), Id LIMIT 15", (native["BrakeTypeID"], size)).fetchall()
+                if len(rows) >= 5:
+                    value = median(r[0] for r in rows)
+                    output[axle+"BrakeRotorThicknessMM"] = value
+                    evidence["native_size_median_mm"] = {"value": value, "samples": len(rows),
+                                                         "measured_corners": sorted(measures)}
             proof[axle] = evidence
         return output,proof,links
 

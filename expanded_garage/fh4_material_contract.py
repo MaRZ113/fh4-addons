@@ -36,7 +36,7 @@ LAMP_SURFACES = {"head_light", "head_light_lod0", "tail_light", "tail_light_lod0
 
 # Spelling variants and suffixes of known techniques (FM4/FH1 census of the cars FH4 lacks, phase 18):
 # the same shader under another name, a "2" copy, or occlusion/shadow flags on brake parts.
-TECHNIQUE_ALIASES = {"black_glass_breakable": "black_glass", "body2": "body_2", "badge2": "badge", "misc2": "misc",
+TECHNIQUE_ALIASES = {"black_glass_breakable": "black_glass", "body2": "body_2", "rim_bump_metal": "rim", "badge2": "badge", "misc2": "misc",
                      "metal2": "metal", "matt_colors2": "matte_colors", "matte_colors2": "matte_colors", "matt_colors": "matte_colors",
                      "gauge_emissive_alpha": "gauge_emissive", "z_gauge_emissive_alpha": "gauge_emissive",
                      "numberplate": "numplate", "red_glass": "detail_glass_red", "light_glass": "lights_glass",
@@ -59,7 +59,8 @@ def canonical(label, component_kind="", component=""):
     name = label.casefold()
     if component_kind == "brake":
         name = re.sub(r"(_noocclude)?(_noshadows?)?$", "", name) or name
-        if name in BRAKE_VIEW_NAMES:
+        if name in BRAKE_VIEW_NAMES or re.fullmatch(r"material__\d+", name):
+            # 3ds Max default material on FM3 calipers (CHE_31_CorvetteZ06_05, NIS_VersaIE_09): the brake atlas.
             return "misc"
     if component_kind == "cockpit" and name in GAUGE_POSE_NAMES and name == component.casefold():
         return "gauge_needle"
@@ -432,14 +433,14 @@ def surface_binding(label, component_kind="", component=""):
         if part.startswith("exhaust"):
             return bind("exterior_metal/chrome",fidelity="source_exhaust_finish_unresolved",
                         compatibility="trial-compatible")
-    if name == "misc" and component_kind == "cockpit" and part == "interior":
-        # FM2 cabin shells (DOD_77_ViperACR_05, POR_23_911GT3RSR_04): mixed trim, bound like `solid` there.
+    if name == "misc" and component_kind == "cockpit" and part in ("interior", "steering_wheel"):
+        # FM2 cabin shells (DOD_77_ViperACR_05, POR_23_911GT3RSR_04) and wheel (PEU_908_DLC2): mixed trim.
         return bind("interior_plastic/plastic",fidelity="source_cabin_surface_mix_unresolved",
                     compatibility="trial-compatible")
     if name == "misc" and component_kind == "cockpit" and part.startswith("hood"):
         return bind("exterior_misc/carpaint",fidelity="source_cockpit_hood_finish_unresolved",
                     compatibility="trial-compatible")
-    if re.fullmatch(r"material__\d+", name) and component_kind == "exterior" and part.startswith("body"):
+    if re.fullmatch(r"material__\d+", name) and component_kind == "exterior" and part.startswith(("body", "bumper")):
         # 3ds Max default material left on a few far-LOD body triangles (FM3 SAL_11_S7R_02: 14-22 per LOD).
         return bind("exterior_misc/carpaint",fidelity="source_default_material_unresolved",
                     compatibility="trial-compatible")

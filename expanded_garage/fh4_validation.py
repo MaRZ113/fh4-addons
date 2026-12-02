@@ -142,8 +142,25 @@ def audit_mechanical(db, car, body, native):
         physics, = db.execute("SELECT * FROM List_SpringDamperPhysics WHERE SpringDamperPhysicsID=? AND Ordinal=?",
                               (spring[f"{axle}SpringDamperPhysicsID"], car_id)).fetchall()
         rule = NativeDynamicsCompiler.spring(dict(physics))
-        if any(physics[k] != v for k, v in rule.items()):
-            raise ValueError(f"{axle} high-velocity damping conversion failed readback")
+
+        def native_bounds(column):
+            return db.execute(f"SELECT min({ident(column)}), max({ident(column)}) FROM List_SpringDamperPhysics "
+                              "WHERE Ordinal<>?", (car_id,)).fetchone()
+
+        def native_clamped(column, value):
+            # NativeDefaults clamps the rate and its high-velocity copy each into its own native range: the rate
+            # sits on its native bound and the copy keeps the source rate beyond it (FH1 LOT_Exige240_06 rear:
+            # MinDampenBumpRate 6.2295 -> 5.4749, the copy 6.2295 inside its own range).
+            low, high = native_bounds(column)
+            if low is None or not low <= physics[column] <= high:
+                return False
+            if physics[column] == min(max(value, low), high):
+                return True
+            rate_low, rate_high = native_bounds(column.removesuffix("HighVelocity"))
+            return (value == rate_high and physics[column] > value) or (value == rate_low and physics[column] < value)
+        if any(physics[k] != v and not native_clamped(k, v) for k, v in rule.items()):
+            raise ValueError(f"{axle} high-velocity damping conversion failed readback: " + str(
+                {k: (physics[k], v) for k, v in rule.items() if physics[k] != v}))
         sway = owned_stock(db, f"List_UpgradeAntiSway{axle}", "Ordinal", car_id)
         owned_springs[axle] = physics
         owned_sways[axle] = sway["AntiSwayPhysicsID"]
