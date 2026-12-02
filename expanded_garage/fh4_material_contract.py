@@ -55,7 +55,7 @@ EXTERIOR_ATLAS_GLOSS = {"emblem": 0.9, "badge": 0.9}
 
 
 # FM4 techniques that take their colour from the car's diffuse atlas (baseSampler: nodamage_LOD0.xds on LOD0,
-# nodamage.xds on LOD1-5; tools/ForzaHorizon1-ReImagined docs/modding/carbin-format.md, "Samplers of the
+# nodamage.xds on LOD1-5; tools/ForzaHorizon1-ReImagined-main docs/modding/carbin-format.md, "Samplers of the
 # in-race shaders"). Bound to bare library plastics they lost it: SX4 grille back and lower intake grey (atlas
 # 12-18, black), Integra intake painted (matte_colors bound to carpaint), RUF/Integra/SX4 discs untextured.
 # Native exterior plastic with a CH1 diffuse map, the atlas there, gloss per FM4 class.

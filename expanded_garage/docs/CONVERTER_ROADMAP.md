@@ -67,6 +67,14 @@ CLI: `extract --source {fm2,fm3,fm4,fh1,fm5,fh2,fm6,fh3,fm7} --car <MediaName>` 
   Итог — `docs/FM5_SOURCE_PROFILE.md` и `docs/FH2_SOURCE_PROFILE.md`, по образцу `FM6_SOURCE_PROFILE.md`.
 - **Решение по каждой игре:** профиль `forzatech` поверх FM6-пути или нужен свой декодер. FH2 особенно интересен:
   в репозитории уже есть чужие порты FH2 (LP640, Zephyr) с вершинным AO-рампом. Он нам знаком.
+- **Справочные порты в `tools/`** (владелец, 2026-12-02). Чужие порты в FH2:
+  - `FM4-to-FH2_Car-Pack1`;
+  - `FM5-to-FH2_Addon-Packs`;
+  - `FM6-to-FH2_Addon-Packs`;
+  - `FH4-to-FH2_somecars-backports`.
+
+  Обратный случай — `FH2-to-FM5-backport_Lamborghini-Huracan-2014`. По ним смотреть форматы FH2 и FM5 (физика,
+  лампы, строки, которых не хватает FM5), недостающие данные, внешку и то, как порты сделаны.
 
 ### Фаза 1 — блокеры, общие для всех игр (открывают больше всего машин)
 

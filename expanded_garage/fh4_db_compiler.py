@@ -54,6 +54,12 @@ PERFORMANCE_UPGRADES = frozenset({
 })
 
 
+# Source CarTypeID 2 (FM2-FH1 tuner and special editions: Mines, Top Secret, HKS, Mugen, VIP, Pre-Order,
+# Showcase) reads as a road car: FH4 files tuned versions such as HON_CRXMugen_84 as CarTypeID 1 and keeps
+# type 2 for three oddities (FER_360Challenge_03, FER_F430Scuderia_07, DOD_Dart_68).
+SOURCE_TUNER = 2
+
+
 class Source:
     def __init__(self, root, ir):
         self.root, self.ir = root, ir
@@ -65,7 +71,10 @@ class Source:
 
     def record(self, table):
         entry, = self.entries(table)
-        return entry["record"]
+        record = entry["record"]
+        if table == "Data_Car" and record.get("CarTypeID") == SOURCE_TUNER:
+            record = {**record, "CarTypeID": 1}
+        return record
 
     def stock(self, table):
         matches = [e for e in self.entries(table) if e["record"].get("IsStock") == 1]

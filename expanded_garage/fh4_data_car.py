@@ -46,6 +46,24 @@ class NativeDataCarContract:
             raise ValueError(f"Insufficient native support for {description}")
         return dict(zip(fields,values,strict=True)), {"rule":description,"support":count,"samples":len(rows)}
 
+    @classmethod
+    def tcs(cls, road, drive):
+        """Full TCS tuple: the drive class's own mode, else FH4's road-car default when the class agrees.
+
+        AWD road cars split their TCS (pristine baseline: 79 of 175 on the game-wide (30, .55, 1.6, 1.0, 1.6),
+        50 on (30, .6, 1.55, 1.0, 1.6)), so no tuple reaches the 58 % class support. The plurality is the tuple
+        FWD (58 of 59) and RWD (299 of 475) also carry: the game's default, taken when it leads the class."""
+        same = [r for r in road if r["DriveTypeID"]==drive]
+        try:
+            return cls.mode(same,TCS,"Native full TCS tuple in the same drive class",.58)
+        except ValueError:
+            default,evidence = cls.mode(road,TCS,"Native road-car default full TCS tuple",.58)
+            counts = Counter(tuple(r[f] for f in TCS) for r in same)
+            if not counts or counts.most_common(1)[0][1] < 4 or tuple(default.values()) != counts.most_common(1)[0][0]:
+                raise ValueError("Insufficient native support for Native full TCS tuple in the same drive class") from None
+            return default,{**evidence,"drive_class":{"drive_type_id":drive,"plurality_support":counts[tuple(default.values())],
+                                                      "samples":len(same)}}
+
     def road_fields(self, src, bucket, families):
         original = src.record("Data_Car")
         # Road cars (1) and race cars (3: FH4 ships 71, e.g. FER_FXX_05, PAG_ZondaR_10) are supported; the
@@ -78,8 +96,7 @@ class NativeDataCarContract:
                 raise ValueError("Native body cohort conflicts with the source closed road body")
         road = self.db.execute("SELECT * FROM Data_Car WHERE CarTypeID=1 AND IsDrivable=1 ORDER BY Id").fetchall()
         camera,camera_evidence = self.mode(road,CAMERA,"Native road-car camera collision flag pair",.95)
-        assist,assist_evidence = self.mode([r for r in road if r["DriveTypeID"]==original["DriveTypeID"]],
-                                          TCS,"Native full TCS tuple in the same drive class",.58)
+        assist,assist_evidence = self.tcs(road,original["DriveTypeID"])
         if len(catalogue)<5:
             raise ValueError("Insufficient native catalogue cohort for road rating and puddle profiles")
         pi = original["PerformanceIndex"]

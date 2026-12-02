@@ -30,8 +30,9 @@ def reserve(registry, target, vehicle):
     with closing(snapshot(target)) as base:
         # OnDiscContent rows take the car ordinal as their Id; overlay imports (FM6/FM7/FH3) add rows there
         # under other cars' content ids (12042 -> car 379), so those Ids are taken too.
-        occupied = {r[0] for r in base.execute("SELECT Id FROM Data_Car UNION SELECT ModelId FROM Data_Car "
-                                               "UNION SELECT Id FROM OnDiscContent")}
+        content = base.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='OnDiscContent'").fetchone()
+        occupied = {r[0] for r in base.execute("SELECT Id FROM Data_Car UNION SELECT ModelId FROM Data_Car"
+                                               + (" UNION SELECT Id FROM OnDiscContent" if content else ""))}
         if base.execute("SELECT 1 FROM Data_Car WHERE MediaName = ? COLLATE NOCASE", (alias,)).fetchone():
             raise ValueError(f"Target database already has the MediaName {alias}. Use a pristine baseline.")
         body_ids = {r[0] for r in base.execute("SELECT Id FROM Data_CarBody")}
