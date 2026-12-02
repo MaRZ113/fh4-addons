@@ -172,6 +172,7 @@ LAMP_MATERIAL = "exterior_lights/lights_smooth_ch1.materialbin"
 # FM4 lamp technique -> (native light function, light colour). Functions from the roster's
 # LightFunction values: 1 reverse, 69 tail+brake, 70 turn, 71 headlamp.
 WARM_WHITE, RED, WHITE, AMBER = (0.94, 0.83, 0.66, 1.0), (1.0, 0.0086, 0.0012, 1.0), (1.0, 1.0, 1.0, 1.0), (1.0, 0.45, 0.0, 1.0)
+XENON_WHITE = (0.86, 0.86, 1.0, 1.0)   # FH1's 2010-on xenon head lamp sprite colour (220, 220, 255)
 LAMP_FUNCTIONS = {"head_light": (71, WARM_WHITE), "head_light_lod0": (71, WARM_WHITE),
                   "tail_light": (69, RED), "tail_light_lod0": (69, RED), "brake_light": (69, RED),
                   "reverse_light": (1, WHITE), "reverse_light_lod0": (1, WHITE), "turn_light": (70, AMBER),
@@ -180,8 +181,19 @@ LAMP_FUNCTIONS = {"head_light": (71, WARM_WHITE), "head_light_lod0": (71, WARM_W
                   "indicator_left": (70, AMBER), "indicator_right": (70, AMBER),
                   "fullbeam": (71, WHITE), "oldhead": (71, WARM_WHITE),
                   "fogred": (69, RED), "taillightst": (69, RED),
-                  "taillight2s": (69, RED), "numplate": (71, WHITE)}
+                  "taillight2s": (69, RED), "numplate": (71, WHITE),
+                  # FH1 lights techniques (phase 18 census). Functions: 15 DRL, 32 taillight, 72 marker.
+                  "xenonhead": (71, XENON_WHITE), "head_light2": (71, WARM_WHITE),
+                  "drlwhite": (15, WHITE), "drlinlwhite": (15, WHITE), "drlinrwhite": (15, WHITE),
+                  "drlorange": (15, AMBER), "drlinlorange": (15, AMBER), "drlinrorange": (15, AMBER),
+                  "drlred": (32, RED), "slorange": (72, AMBER), "sidelightorange": (72, AMBER),
+                  "linred": (69, RED), "rinred": (69, RED), "brinl": (69, RED), "brinr": (69, RED),
+                  "brkreverse": (69, RED), "white_brake": (69, RED),
+                  "lindtailside": (70, AMBER), "rindtailside": (70, AMBER),
+                  "lindtailsideunique": (70, AMBER), "rindtailsideunique": (70, AMBER)}
 FH1_LAMP_FUNCTIONS = {"indicator_left": (21, AMBER), "indicator_right": (20, AMBER),
+                      "lindtailside": (21, AMBER), "rindtailside": (20, AMBER),
+                      "lindtailsideunique": (21, AMBER), "rindtailsideunique": (20, AMBER),
                       "taillightst": (32, RED), "fogred": (48, RED)}
 LAMP_DIFFUSE_COLOR = 0x938926b0
 LAMP_USE_METAL = 0x989b026f
@@ -196,7 +208,8 @@ def lamp_donor():
 def lamp_parameters(name, library_path, *, source_game=None):
     """Donor lit-reflector MTPR with the light function and colour of the FM4 lamp technique, or None.
     The donor's light map is switched off: FM4 lamp UVs address its own atlas, not the donor pattern."""
-    technique = name.casefold()
+    from .fh4_material_contract import canonical
+    technique = canonical(name)
     if library_path.lower() != LAMP_MATERIAL or technique not in LAMP_FUNCTIONS:
         return None
     from . import fh4_mtpr

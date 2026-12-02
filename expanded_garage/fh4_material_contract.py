@@ -26,7 +26,44 @@ class SurfaceBinding:
 LAMP_SURFACES = {"head_light", "head_light_lod0", "tail_light", "tail_light_lod0", "brake_light",
                  "reverse_light", "reverse_light_lod0", "turn_light", "hidhead", "fogwhite",
                  "slinlorange", "slinrorange", "taillight2s", "numplate", "indicator_left", "indicator_right",
-                 "fullbeam", "oldhead", "fogred", "taillightst"}
+                 "fullbeam", "oldhead", "fogred", "taillightst",
+                 # FH1 lights techniques (ForzaHorizon1-ReImagined docs/modding/carbin-format.md: one lamp atlas,
+                 # the technique picks colour and glow); census of the 69 FH1 cars FH4 lacks, phase 18.
+                 "xenonhead", "head_light2", "drlwhite", "drlinlwhite", "drlinrwhite", "drlorange",
+                 "drlinlorange", "drlinrorange", "drlred", "slorange", "sidelightorange", "linred", "rinred",
+                 "brinl", "brinr", "brkreverse", "lindtailside", "rindtailside", "lindtailsideunique",
+                 "rindtailsideunique", "white_brake"}
+
+# Spelling variants and suffixes of known techniques (FM4/FH1 census of the cars FH4 lacks, phase 18):
+# the same shader under another name, a "2" copy, or occlusion/shadow flags on brake parts.
+TECHNIQUE_ALIASES = {"black_glass_breakable": "black_glass", "badge2": "badge", "misc2": "misc",
+                     "metal2": "metal", "matt_colors2": "matte_colors", "matt_colors": "matte_colors",
+                     "gauge_emissive_alpha": "gauge_emissive", "z_gauge_emissive_alpha": "gauge_emissive",
+                     "numberplate": "numplate", "red_glass": "detail_glass_red",
+                     "tail_light2": "tail_light", "tail_light_on": "tail_light", "headlight_paint": "paint",
+                     "01___default": "frame", "lights_gls_tail_light": "lights_gls_taillightst",
+                     "lights_gls_taillight2s": "lights_gls_taillightst",
+                     "lights_gls_indicator_left": "detail_glass_amber",
+                     "lights_gls_indicator_right": "detail_glass_amber",
+                     "lights_gls_noemit": "lights_gls_oldhead", "lights_gls_reverse_light": "lights_gls_oldhead"}
+# FM4/FM3 brake atlas sections named by view (MAS_15_MC12_05, FM3 calipers): the brake atlas like `misc`.
+BRAKE_VIEW_NAMES = {"top", "back", "left_side", "right_side"}
+# FH1 cabin gauge needles whose technique is their pose's name (trucks: BUS_TOUR_12, CHE_Express2500Cargo_05).
+GAUGE_POSE_NAMES = {f"{g}_{p}" for g in ("speed", "tach", "fuel", "boost") for p in ("min", "mid", "max")}
+
+
+def canonical(label, component_kind="", component=""):
+    """The known technique a source label stands for (identity for labels already classified)."""
+    name = label.casefold()
+    if component_kind == "brake":
+        name = re.sub(r"(_noocclude)?(_noshadows?)?$", "", name) or name
+        if name in BRAKE_VIEW_NAMES:
+            return "misc"
+    if component_kind == "cockpit" and name in GAUGE_POSE_NAMES and name == component.casefold():
+        return "gauge_needle"
+    if re.fullmatch(r"material__\d+", name) and component.casefold().startswith("cage"):
+        return "frame"
+    return TECHNIQUE_ALIASES.get(name, name)
 
 
 # FM4 cockpit surfaces take their colour (and printed labels, patterns, baked shading) from the car's
@@ -36,7 +73,7 @@ LAMP_SURFACES = {"head_light", "head_light_lod0", "tail_light", "tail_light_lod0
 # (int_ch1diffnormglossalpha) with the atlas as diffuse and a per-class gloss (GlossA_floatVal).
 COCKPIT_ATLAS_MATERIAL = "interior_plastic/plastic_perforated_004"
 COCKPIT_ATLAS_GLOSS = {
-    "plastic": 0.35, "bump_plastic": 0.3, "bump_plastic2": 0.3, "interior": 0.35, "solid": 0.3,
+    "plastic": 0.35, "bump_plastic": 0.3, "bump_plastic2": 0.3, "interior": 0.35, "solid": 0.3, "stitching": 0.3,
     "black": 0.3, "frame": 0.3, "mottled": 0.3, "leather": 0.45, "bump_leather": 0.45,
     "bump_stitching": 0.2, "cloth": 0.1, "headliner": 0.1, "suede": 0.1, "bump_plastic3": 0.3, "rubber": 0.2, "metal": 0.6, "reflector": 0.55,
     # Cabin badges (RUF horn-pad logo, SX4/Integra console script) are drawn in the cockpit atlas; bound to
@@ -144,7 +181,7 @@ def atlas_source(label, component_kind="", component=""):
     'grille2' or None. EXPANDED_GARAGE_SOURCE_ATLAS=off: the visual-50 untextured bindings."""
     if os.environ.get("EXPANDED_GARAGE_SOURCE_ATLAS") == "off":
         return None
-    name = label.casefold()
+    name = canonical(label, component_kind, component)
     if component_kind == "brake" and name in ("badge", "emblem"):
         return "body"
     if component_kind == "brake" and name in BRAKE_ATLAS_GLOSS:
@@ -171,11 +208,12 @@ def atlas_source(label, component_kind="", component=""):
 
 
 def cockpit_atlas_surface(label, component_kind, component):
-    return (component_kind == "cockpit" and label.casefold() in COCKPIT_ATLAS_GLOSS
+    return (component_kind == "cockpit" and canonical(label, component_kind, component) in COCKPIT_ATLAS_GLOSS
             and not component.casefold().startswith(COCKPIT_EXTERIOR_PARTS))
 
 
 def surface_binding(label, component_kind="", component=""):
+    label = canonical(label, component_kind, component)
     name = label.casefold()
     part = component.casefold()
     def bind(member, purpose=MaterialUse.VISIBILITY, alpha=False, fidelity="shared_base", resolved=True,
@@ -279,6 +317,17 @@ def surface_binding(label, component_kind="", component=""):
         # EXPANDED_GARAGE_BLACK_GLASS=translucent: the visual-27 translucent frit (bisection switch).
         return bind("specificuse/blackglass",MaterialUse.VISIBILITY,
                     os.environ.get("EXPANDED_GARAGE_BLACK_GLASS") == "translucent")
+    if name in ("reserved", "light_reserved"):
+        # FH1's spare lamp slot: geometry under a lights technique that no light function drives (R8 GT body
+        # trim, Corvette and 500 bumpers). Drawn as an unlit reflector.
+        return bind("exterior_metal/chrome", fidelity="source_reserved_lamp_unlit")
+    if component_kind == "cockpit" and part.startswith(("lexan", "glass")) and name in ("misc", "liverybadge"):
+        # Race-car polycarbonate side windows seen from the cabin (FM4 GT/LMP cars): `misc` is the pane,
+        # `liverybadge` the decals printed on it.
+        if name == "liverybadge":
+            return bind(EXTERIOR_STICKER, MaterialUse.FIDELITY, True, fidelity="source_cabin_lexan_decal")
+        if name == "misc":
+            return bind("interior_glass/gls_window_interior", MaterialUse.VISIBILITY, True)
     if name == "defrost_lines":
         return bind("interior_misc/defrostlines" if component_kind=="cockpit" else "exterior_misc/defrostlines",
                     MaterialUse.FIDELITY,True)
