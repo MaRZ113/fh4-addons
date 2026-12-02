@@ -29,7 +29,7 @@ LAMP_SURFACES = {"head_light", "head_light_lod0", "tail_light", "tail_light_lod0
                  "fullbeam", "oldhead", "fogred", "taillightst",
                  # FH1 lights techniques (ForzaHorizon1-ReImagined docs/modding/carbin-format.md: one lamp atlas,
                  # the technique picks colour and glow); census of the 69 FH1 cars FH4 lacks, phase 18.
-                 "xenonhead", "head_light2", "drlwhite", "drlinlwhite", "drlinrwhite", "drlorange",
+                 "xenonhead", "head_light2", "drlwhite", "drlwhiteswitch", "drlinlwhite", "drlinrwhite", "drlorange",
                  "drlinlorange", "drlinrorange", "drlred", "slorange", "sidelightorange", "linred", "rinred",
                  "brinl", "brinr", "brkreverse", "lindtailside", "rindtailside", "lindtailsideunique",
                  "rindtailsideunique", "white_brake"}
@@ -37,7 +37,7 @@ LAMP_SURFACES = {"head_light", "head_light_lod0", "tail_light", "tail_light_lod0
 # Spelling variants and suffixes of known techniques (FM4/FH1 census of the cars FH4 lacks, phase 18):
 # the same shader under another name, a "2" copy, or occlusion/shadow flags on brake parts.
 TECHNIQUE_ALIASES = {"black_glass_breakable": "black_glass", "badge2": "badge", "misc2": "misc",
-                     "metal2": "metal", "matt_colors2": "matte_colors", "matt_colors": "matte_colors",
+                     "metal2": "metal", "matt_colors2": "matte_colors", "matte_colors2": "matte_colors", "matt_colors": "matte_colors",
                      "gauge_emissive_alpha": "gauge_emissive", "z_gauge_emissive_alpha": "gauge_emissive",
                      "numberplate": "numplate", "red_glass": "detail_glass_red", "light_glass": "lights_glass",
                      "tail_light2": "tail_light", "tail_light_on": "tail_light", "headlight_paint": "paint",

@@ -24,7 +24,11 @@ STEERING = "boneSteeringWheelSpindle"
 # positions and FH4 wheel locators (outer tyre face) are different points.
 FIT_PAIRS = {0: "carLocator_headlightL", 1: "carLocator_headlightR", 2: "carLocator_taillightL",
              3: "carLocator_taillightR", 9: "carLocator_steeringWheel"}
-SCALE_LIMITS = (0.7, 1.4)
+# Width: headlights of FH1 FOR_F350SuperDuty_08 sit 1.41x and of KEN_T440_12 1.70x the donor's apart; FM4
+# FER_2_312PB_72's narrow lamps 0.69x.
+SCALE_LIMITS = (0.65, 1.8)
+# Length varies far more than width: FH1 BUS_TOUR_12 spans 1.87x the donor's lamp-to-lamp length.
+LENGTH_LIMITS = (0.7, 2.5)
 
 
 def load_rig():
@@ -135,19 +139,23 @@ def fit_axes(points, locators):
     degenerate on some cars), so the vertical axis keeps the donor's spacing.
     """
     donor = {loc["name"]: np.array(loc["matrix"][12:15]) for loc in locators}
+    # FH1 trucks and buses leave unauthored hardpoints at the origin; they carry no position.
     pairs = [(donor[name], np.array(points[part].meters)) for part, name in FIT_PAIRS.items()
-             if part in points and name in donor]
-    if len(pairs) < 3:
+             if part in points and name in donor and any(points[part].meters)]
+    if len(pairs) < 2:
         raise ValueError("Too few shared hardpoints for the locator transfer")
     src = np.array([p for p, _ in pairs])
     dst = np.array([q for _, q in pairs])
     coefficients = []
     for axis in range(3):
-        if axis == 1:
+        # An axis the shared points do not span (FH1 FOR_F350SuperDuty_08: headlights only) keeps the donor's
+        # spacing, as Y always does.
+        if axis == 1 or np.ptp(src[:, axis]) < 0.5:
             a, b = 1.0, float(np.mean(dst[:, 1] - src[:, 1]))
         else:
             a, b = np.linalg.lstsq(np.c_[src[:, axis], np.ones(len(src))], dst[:, axis], rcond=None)[0]
-        if not SCALE_LIMITS[0] <= a <= SCALE_LIMITS[1]:
+        low, high = LENGTH_LIMITS if axis == 2 else SCALE_LIMITS
+        if not low <= a <= high:
             raise ValueError(f"Implausible donor locator scale {a:.3f} on axis {'XYZ'[axis]}")
         coefficients.append((float(a), float(b)))
     residual = float(np.max(np.abs(src * [c[0] for c in coefficients] + [c[1] for c in coefficients] - dst)))

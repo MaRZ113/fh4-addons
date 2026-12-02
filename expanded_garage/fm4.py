@@ -4,6 +4,7 @@ from contextlib import ExitStack, closing
 from dataclasses import dataclass
 import importlib
 import json
+import math
 from pathlib import Path
 import re
 import sqlite3
@@ -264,6 +265,13 @@ def decode_carbin(root, parser, name, raw, digest):
         for j, draw in enumerate(section.subsections):
             pool = "near" if draw.lod == 0 else "main"
             if not draw.indices:
+                continue
+            if (not all(math.isfinite(v) for v in draw.uv_transform)
+                    or draw.material.casefold() == f"{section.name}_lod{draw.lod}".casefold()):
+                # FH1 placeholder draws: parts cut from a model (BUS_TOUR_12, KEN_T440_12 bumpers and glass) keep
+                # a 17-vertex, 23-index stub named <section>_LOD<n> with empty UV bounds (FLT_MAX, -inf), or an
+                # 8-index stub of the same name with unit UV bounds.
+                issues.append(f"{section.name}/{j}: placeholder draw {draw.material!r} without UV bounds skipped")
                 continue
             try:
                 indices = np.asarray(draw.triangles(), dtype="<u4").reshape(-1, 3)[:, [0, 2, 1]]

@@ -43,6 +43,9 @@ def impact_mask(root, ir, alias):
     images = fh4_source_atlas.Textures(root, ir, alias)
     pristine = images.pixels("/nodamage_lod0.xds")
     damaged = images.pixels("/damage_lod0.xds")
+    if pristine is None or damaged is None:
+        # FH1 FOR_F350SuperDuty_08 ships only the LOD1+ atlases (nodamage.xds, damage.xds).
+        pristine, damaged = images.pixels("/nodamage.xds"), images.pixels("/damage.xds")
     if pristine is None or damaged is None or pristine.shape != damaged.shape:
         raise ValueError("The GTX1 pilot needs paired pristine and damaged LOD0 textures")
 

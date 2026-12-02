@@ -104,17 +104,23 @@ class NativeTireCompiler:
         # One native analogue must cover both axles. A set of unrelated per-axle extrema does not establish fit.
         tolerance = (40, 20, 4) * 2
         candidates = {}
-        for r in (self.classic_examples if classic else self.native_examples):
-            values = tuple(r)[5:11]
-            tokens = tuple((r[f] or "").casefold() for f in MODEL_FIELDS)
-            if r["TireCompoundID"] != compound["TireCompoundID"] or tokens not in family[1]:
-                continue
-            if not all(isinstance(x, (int, float)) for x in values):
-                continue
-            deltas = tuple(abs(a-b) / limit for a, b, limit in zip(requested, values, tolerance, strict=True))
-            if max(deltas) > 1:
-                continue
-            candidates.setdefault(tokens, []).append((r["IsStock"], sum(deltas), tuple(r[f] for f in MODEL_FIELDS)))
+        # Sizes no native car mounts (FH1 BUS_TOUR_12 295/80 R22) widen the window up to three times; a classic
+        # on a compound no native classic mounts (FM4 FER_2_312PB_72 slicks) then uses the modern examples.
+        pools = (self.classic_examples, self.native_examples) if classic else (self.native_examples,)
+        for pool, reach in ((pool, reach) for pool in pools for reach in (1, 2, 3)):
+            for r in pool:
+                values = tuple(r)[5:11]
+                tokens = tuple((r[f] or "").casefold() for f in MODEL_FIELDS)
+                if r["TireCompoundID"] != compound["TireCompoundID"] or tokens not in family[1]:
+                    continue
+                if not all(isinstance(x, (int, float)) for x in values):
+                    continue
+                deltas = tuple(abs(a-b) / limit for a, b, limit in zip(requested, values, tolerance, strict=True))
+                if max(deltas) > reach:
+                    continue
+                candidates.setdefault(tokens, []).append((r["IsStock"], sum(deltas), tuple(r[f] for f in MODEL_FIELDS)))
+            if candidates:
+                break
         eligible = [(0 if stock == row["IsStock"] else 1, score, family[1].index(tokens), values)
                     for tokens, examples in candidates.items() for stock, score, values in examples]
         if not eligible:

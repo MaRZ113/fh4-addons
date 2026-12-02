@@ -184,7 +184,7 @@ LAMP_FUNCTIONS = {"head_light": (71, WARM_WHITE), "head_light_lod0": (71, WARM_W
                   "taillight2s": (69, RED), "numplate": (71, WHITE),
                   # FH1 lights techniques (phase 18 census). Functions: 15 DRL, 32 taillight, 72 marker.
                   "xenonhead": (71, XENON_WHITE), "head_light2": (71, WARM_WHITE),
-                  "drlwhite": (15, WHITE), "drlinlwhite": (15, WHITE), "drlinrwhite": (15, WHITE),
+                  "drlwhite": (15, WHITE), "drlwhiteswitch": (15, WHITE), "drlinlwhite": (15, WHITE), "drlinrwhite": (15, WHITE),
                   "drlorange": (15, AMBER), "drlinlorange": (15, AMBER), "drlinrorange": (15, AMBER),
                   "drlred": (32, RED), "slorange": (72, AMBER), "sidelightorange": (72, AMBER),
                   "linred": (69, RED), "rinred": (69, RED), "brinl": (69, RED), "brinr": (69, RED),

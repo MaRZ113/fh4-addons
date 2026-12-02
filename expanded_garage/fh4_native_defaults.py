@@ -33,6 +33,10 @@ STRATEGY = {
 
 MIN_CONSTANT_ROWS = 20
 
+# Measured geometry is not clamped: FH1 KEN_T440_12 (7.0 m) and BUS_TOUR_12 (8.3 m) exceed the longest native
+# wheelbase (6.7 m), and a clamped wheel position no longer matches the hub bones of the model.
+GEOMETRY_TABLES = {"CarPartPositions", "Data_CarBody"}
+
 
 def exempt(column):
     """Identity, foreign-key and price columns keep their compiled values."""
@@ -103,7 +107,7 @@ class NativeDefaults:
             if distinct == 1 and count >= MIN_CONSTANT_ROWS and value != low:
                 filled[column] = ("native_constant", low)
                 out[column] = low
-            elif distinct > 1 and not low <= value <= high:
+            elif distinct > 1 and not low <= value <= high and table not in GEOMETRY_TABLES:
                 clamped = min(max(value, low), high)
                 filled[column] = (f"native_range_clamp_from_{value}", clamped)
                 out[column] = clamped

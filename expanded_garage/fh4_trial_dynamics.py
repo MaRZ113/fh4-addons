@@ -45,7 +45,7 @@ class TrialDynamics:
                 self.peers = widened
         self.suspension_types = {}
 
-    def road_peers(self, *, relaxed=False, any_shift=False):
+    def road_peers(self, *, relaxed=False, any_shift=False, any_placement=False):
         rows = self.db.execute(
             """SELECT c.*, d.DrivetypeID, d.ShiftSystemID, l.FlexSpringConstant, l.FlexDampingConstant,
                       l.FlexDampingConstantOffroad, l.OneOverSpringConstant, l.MultipleOfEngineTorqueForSpring,
@@ -57,9 +57,9 @@ class TrialDynamics:
                JOIN List_SpringDamperPhysics f ON f.SpringDamperPhysicsID=s.FrontSpringDamperPhysicsID
                JOIN List_SpringDamperPhysics r ON r.SpringDamperPhysicsID=s.RearSpringDamperPhysicsID
                WHERE c.CarTypeID IN (1, ?) AND c.IsDrivable=1 AND c.Id<12000 AND c.ContentId<>99
-                 AND d.DrivetypeID=? AND c.EnginePlacementID=? AND (d.ShiftSystemID=? OR ?) ORDER BY c.Id""",
-            (self.car["CarTypeID"], self.layout["DrivetypeID"], self.car["EnginePlacementID"], self.shift["id"],
-             int(any_shift))
+                 AND d.DrivetypeID=? AND (c.EnginePlacementID=? OR ?) AND (d.ShiftSystemID=? OR ?) ORDER BY c.Id""",
+            (self.car["CarTypeID"], self.layout["DrivetypeID"], self.car["EnginePlacementID"], int(any_placement),
+             self.shift["id"], int(any_shift))
         ).fetchall()
         features = ("Year", "CurbWeight", "SimPeakTorque", "FrontTireWidthMM", "RearTireWidthMM")
         scales = (16., .35, .55, 45., 45.)
@@ -250,16 +250,29 @@ class TrialDynamics:
                         "native_twin":twin}
 
     def driveline(self):
-        if len(self.peers)<5:
-            return self.twin_driveline()
-        tuples = Counter(tuple(row[key] for key in DRIVELINE[:3]) for row in self.peers if row["FlexMaxAngle"]==0.)
+        values, evidence = self.peer_driveline(self.peers) if len(self.peers)>=5 else ({}, {})
+        if not values:
+            values, evidence = self.twin_driveline()
+        if values or not (self.car["CarTypeID"] in (1, 3) and shift_accepted(self.shift)):
+            return values, evidence
+        # Neither a repeated profile among similar cars nor a native twin (FH1 BUS_TOUR_12): the nearest stock
+        # cars of the layout without the similarity cut-off, as car_fields does.
+        # A rear-engined RWD bus has five such cars and no repeated profile: then any engine placement.
+        for any_shift, any_placement in ((False, False), (True, False), (True, True)):
+            peers = self.road_peers(relaxed=True, any_shift=any_shift, any_placement=any_placement)
+            if len(peers)>=5 and (found := self.peer_driveline(peers, relaxed=True))[0]:
+                return found[0], {**found[1], "any_shift": any_shift, "any_engine_placement": any_placement}
+        return {}, {}
+
+    def peer_driveline(self, peers, relaxed=False):
+        tuples = Counter(tuple(row[key] for key in DRIVELINE[:3]) for row in peers if row["FlexMaxAngle"]==0.)
         if not tuples:
             return {}, {}
         profile,count = tuples.most_common(1)[0]
-        related = [row for row in self.peers if tuple(row[key] for key in DRIVELINE[:3])==profile
+        related = [row for row in peers if tuple(row[key] for key in DRIVELINE[:3])==profile
                    and row["FlexMaxAngle"]==0.]
         if count<3 or not all(finite_between(v,1,10000) for v in profile):
-            return self.twin_driveline()
+            return {}, {}
         values = dict(zip(DRIVELINE[:3],profile,strict=True))
         values[DRIVELINE[3]] = median(r[DRIVELINE[3]] for r in related)
         values[DRIVELINE[4]] = median(r[DRIVELINE[4]] for r in related)
@@ -267,7 +280,7 @@ class TrialDynamics:
             return {}, {}
         values["FlexMaxAngle"] = 0.
         return values, {"rule":"Repeated native stiffness/damping triplet and same-family torque/spring medians",
-                        "cohort_car_ids":[r["Id"] for r in related]}
+                        "cohort_car_ids":[r["Id"] for r in related], **({"relaxed_peers":True} if relaxed else {})}
 
     def brakes(self, axle, type_id):
         rows = self.db.execute(

@@ -91,14 +91,28 @@ class NativeDataCarContract:
             # the body (FM3 AUD_A4Touring_08, a DTM silhouette).
             if not closed or not any(p.startswith(("bumperf", "hood")) for p in components):
                 raise ValueError("Source body closure and wheel coverage need a native classification")
-            body,body_evidence = self.mode(catalogue,flags,"Closed body/window groups and matching native catalogue class")
+            try:
+                body,body_evidence = self.mode(catalogue,flags,"Closed body/window groups and matching native catalogue class")
+            except ValueError:
+                # Small buckets (heavy trucks, buses: under four native cars) fall back to every native road car
+                # of the source's type; their closed-body plurality is the same (0, 0).
+                every = self.db.execute("SELECT * FROM Data_Car WHERE CarTypeID IN (1, ?) AND ContentId<>99 ORDER BY Id",
+                                        (original["CarTypeID"],)).fetchall()
+                body,body_evidence = self.mode(every,flags,"Closed body/window groups across native road cars")
+                body_evidence["bucket_samples"] = len(catalogue)
             if tuple(body.values()) != (0,0):
                 raise ValueError("Native body cohort conflicts with the source closed road body")
         road = self.db.execute("SELECT * FROM Data_Car WHERE CarTypeID=1 AND IsDrivable=1 ORDER BY Id").fetchall()
         camera,camera_evidence = self.mode(road,CAMERA,"Native road-car camera collision flag pair",.95)
         assist,assist_evidence = self.tcs(road,original["DriveTypeID"])
+        cohort = catalogue
         if len(catalogue)<5:
-            raise ValueError("Insufficient native catalogue cohort for road rating and puddle profiles")
+            # Buckets with under five native cars (heavy trucks, buses) draw the rating and puddle peers from
+            # every native car of the source's type; the PI/ride-height/mass distance still picks the nearest.
+            cohort = self.db.execute("SELECT * FROM Data_Car WHERE CarTypeID IN (1, ?) AND ContentId<>99 ORDER BY Id",
+                                     (original["CarTypeID"],)).fetchall()
+            if len(cohort)<5:
+                raise ValueError("Insufficient native catalogue cohort for road rating and puddle profiles")
         pi = original["PerformanceIndex"]
         ride = (original["FrontStockRideHeight"]+original["RearStockRideHeight"])/2
         mass = original["CurbWeight"]
@@ -107,7 +121,7 @@ class NativeDataCarContract:
             height = (row["FrontStockRideHeight"]+row["RearStockRideHeight"])/2
             return ((row["PerformanceIndex"]-pi)/.15)**2+((height-ride)/.075)**2+((row["CurbWeight"]-mass)/6)**2
 
-        peers = sorted(catalogue,key=lambda r:(distance(r),r["Id"]))[:9]
+        peers = sorted(cohort,key=lambda r:(distance(r),r["Id"]))[:9]
         ratings = {f:median(r[f] for r in peers) for f in
                    ("MaxUpgradeWizardPerfRating","MinOffRoadPerfRating","PuddleScale")}
         if not all(finite_between(v,0,2) for v in ratings.values()):
@@ -121,7 +135,8 @@ class NativeDataCarContract:
         return {**body,**camera,**assist,**ratings,**flags,"FamilyBodyID":family}, {
             "body":body_evidence,"camera":camera_evidence,"tcs":assist_evidence,
             "rating_and_puddle_projection":{"rule":"Native catalogue-conditioned medians, nearest PI, ride height and mass",
-                                            "cohort_car_ids":[r["Id"] for r in peers]},
+                                            "cohort_car_ids":[r["Id"] for r in peers],
+                                            **({"bucket_samples":len(catalogue)} if cohort is not catalogue else {})},
             "family":{"target":family_names[family],"target_support":family_count[family],
                       "source_id_in_fm4_taxonomy":original["FamilyBodyID"]},
             "ownership_flags":"Ordinary removable catalogue vehicle; single-player trial registers no auction service",

@@ -196,6 +196,17 @@ def calibrated(keys, ticks, samples=64):
     return out
 
 
+def steering_pivot(draws, authored):
+    """The authored steering hardpoint when it lies inside the wheel's bounds; otherwise (FH1 trucks
+    and buses leave hardpoint 9 at the origin) the wheel's vertex centroid, which rim_center then
+    moves onto the rim axis."""
+    best = min(d.lod for d in draws)
+    vertices = np.concatenate([d.positions for d in draws if d.lod == best]).astype(np.float64)
+    if authored is not None and np.all(vertices.min(0) <= authored) and np.all(vertices.max(0) >= authored):
+        return tuple(map(float, authored)), "hardpoint"
+    return tuple(map(float, vertices.mean(0))), "geometry"
+
+
 def steering_rotation(draws, pivot):
     best = min(d.lod for d in draws)
     vertices = np.concatenate([d.positions for d in draws if d.lod == best]).astype(np.float64)
@@ -238,16 +249,18 @@ def compile_motion(alias, ir, bones, points, grouped):
     cockpit, exterior = grouped["cockpit"], grouped["exterior"]
     attachments, report, payloads = {}, {"gauges": [], "unresolved": []}, {}
     steering = cockpit.get("steering_wheel") or exterior.get("steering_wheel")
-    if steering and 9 in points:
+    if steering:
         try:
-            rotation, axis = steering_rotation(steering, points[9].meters)
-            pivot = rim_center(steering, points[9].meters, axis)
+            authored, pivot_source = steering_pivot(steering, points[9].meters if 9 in points else None)
+            rotation, axis = steering_rotation(steering, authored)
+            pivot = rim_center(steering, authored, axis)
             i = len(bones)
             bones += [Bone("boneSteeringWheel",1,pivot,rotation),Bone("boneSteeringWheelSpindle",i)]
             attachments["steering_wheel"] = Attachment(i+1,pivot,rotation)
             report["steering"] = {"bone":"boneSteeringWheelSpindle", "pivot_m":pivot,
-                                  "authored_pivot_m":points[9].meters,
-                                  "axis_vehicle":axis, "source":points[9].source_asset, "runtime":"unverified"}
+                                  "authored_pivot_m":authored, "pivot_source":pivot_source,
+                                  "axis_vehicle":axis, "runtime":"unverified",
+                                  "source":points[9].source_asset if 9 in points else None}
         except ValueError as error:
             report["unresolved"].append({"role":"steering","reason":str(error)})
     else:

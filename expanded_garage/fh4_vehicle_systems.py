@@ -41,7 +41,22 @@ def hardpoints(root, ir):
         if part in result or not all(isfinite(v) for v in point):
             raise ValueError(f"Invalid FM4 hardpoint {part}")
         result[part] = Hardpoint(name, point, item["provenance"]["asset"], part)
+    # Unauthored lamp and steering hardpoints: FH1 trucks and buses leave the steering wheel at the origin, and
+    # FOR_F350SuperDuty_08's taillights sit at (0, 0.1, 0) and (0, 0.97, -0.23). A lamp pair counts only as
+    # mirror images; make_models fills dropped lamps from their exterior geometry.
+    for left, right in ((0, 1), (2, 3)):
+        a, b = result.get(left), result.get(right)
+        if a and b and not mirrored(a.meters, b.meters):
+            del result[left], result[right]
+    for part in (0, 1, 2, 3, 9):
+        if part in result and not any(result[part].meters):
+            del result[part]
     return result
+
+
+def mirrored(left, right, tolerance=0.05):
+    return (abs(left[0] + right[0]) <= tolerance and abs(left[1] - right[1]) <= tolerance
+            and abs(left[2] - right[2]) <= tolerance and abs(left[0]) >= 0.1)
 
 
 @lru_cache(maxsize=1)
@@ -181,7 +196,8 @@ def audit_trial_collision(data, contacts):
         raise ValueError("v27 static shell check requires four unloaded wheel contact points")
     positions = np.asarray([contacts[k] for k in sorted(contacts)])
     if (positions.shape != (4,3) or not np.isfinite(positions).all()
-            or not np.all((-0.5 < positions[:,1]) & (positions[:,1] < lo[1]))
+            # Heavy trucks sit high: FH1 KEN_T440_12 contacts lie 0.52 m below its shell floor.
+            or not np.all((-0.8 < positions[:,1]) & (positions[:,1] < lo[1]))
             or not np.all((lo[2] < positions[:,2]) & (positions[:,2] < hi[2]))):
         raise ValueError("Unloaded tire contact points fall outside the stock shell operating envelope")
     return {"shape_roles":[role for role,_ in clouds],"points":len(hull),"center_m":list(center),

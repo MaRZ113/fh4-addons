@@ -21,7 +21,7 @@ from .fh4_scene_contract import NativeCarSceneContract
 from .fh4_runtime_rig import NativeRuntimeRigCompiler, modelbin_view, verify_skeleton
 from . import fh4_ao_volume, fh4_dirt, fh4_driver_rig, fh4_livery, fh4_paint, fh4_wheel_model
 from .fh4_granny_animation import verify_gauge_graph
-from .fh4_material_contract import MaterialUse, surface_binding
+from .fh4_material_contract import MaterialUse, canonical, surface_binding
 from .fh4_motion import GAUGES
 from .fh4_wheel_transform import WheelTransformCompiler
 from . import fh4_vehicle_systems as systems
@@ -589,6 +589,10 @@ def load_draws(root, src, *, source_game="fm4"):
                         label = "gauge_needle"
                     elif label.casefold() == "z_gauge_emissive_alpha":
                         label = "gauge_emissive"
+                # FH1 trucks and buses name needle draws after their pose section (fuel_min, ...); the
+                # needle split and pose fit look for gauge_needle.
+                if kind == "cockpit" and canonical(label, kind, section["name"]) == "gauge_needle":
+                    label = "gauge_needle"
                 binding = surface_binding(label,kind,section["name"])
                 uv0 = uv(vertices[p["uv0"]][ids], draw["uv_transform"][:4])
                 if binding.member.startswith("specificuse/mirror"):
@@ -671,12 +675,21 @@ def fh4_model_box(data, blob):
 
 
 def driver_side_from(grouped):
-    steering = [d for k, ds in grouped["cockpit"].items() if k.casefold() == "steering_wheel" for d in ds]
-    if not steering:
+    # The cabin set first; FH1 trucks and vans (KEN_T440_12, BUS_TOUR_12, FOR_F350SuperDuty_08) ship no LOD0 wheel
+    # in the cockpit carbin, only the LOD1+ one in the main model, which motion already falls back to.
+    for kind in ("cockpit", "exterior"):
+        steering = [d for k, ds in grouped[kind].items() if k.casefold() == "steering_wheel" for d in ds]
+        if steering:
+            break
+    else:
         raise ValueError("Driver side needs the source steering wheel geometry")
     x = float(np.median(np.concatenate([d.positions[:, 0] for d in steering])))
     if abs(x) <= 0.05:
-        raise ValueError("Centred steering wheel: driver side is ambiguous")
+        # Centre seat (McLaren F1 GTR, single-seaters): the donor anchors hang off the wheel's own spindle, so
+        # the side only mirrors the donor's lateral offsets; the left-hand layout keeps them unmirrored.
+        if os.environ.get("EXPANDED_GARAGE_CENTRE_SEAT") == "reject":
+            raise ValueError("Centred steering wheel: driver side is ambiguous")
+        return "L"
     return "L" if x < 0 else "R"
 
 
@@ -1234,6 +1247,20 @@ def make_models(root, ir, identity, library):
     from . import fh4_running_ao
     running_mode = os.environ.get("EXPANDED_GARAGE_RUNNING_AO")
     running_ao = running_mode != "off" and (running_mode == "on" or smooth)
+    # A lamp pair dropped as unauthored (fh4_vehicle_systems.hardpoints) is refilled from the centres of its
+    # exterior lamps when those are mirror images (FH1 FOR_F350SuperDuty_08's taillightR is a centre lamp).
+    for pair in (((0, "headlightL"), (1, "headlightR")), ((2, "taillightL"), (3, "taillightR"))):
+        if any(part in points for part, _ in pair) or not all(grouped["exterior"].get(name) for _, name in pair):
+            continue
+        filled = {}
+        for part, name in pair:
+            lamp = grouped["exterior"][name]
+            lod = min(d.lod for d in lamp)
+            centre = np.concatenate([d.positions for d in lamp if d.lod == lod]).astype(np.float64).mean(0)
+            filled[part] = systems.Hardpoint(name, tuple(map(float, centre)), "exterior-lamp-geometry", part)
+        (_, a), (_, b) = sorted(filled.items())
+        if systems.mirrored(a.meters, b.meters):
+            points.update(filled)
     attachments, animation_payloads, motion = native_rig.bind_motion(aliases,ir,bones,points,grouped)
     driver_side = driver_side_from(grouped)
     driver_rig = fh4_driver_rig.add_driver_bones(bones, driver_side)
@@ -1311,7 +1338,9 @@ def make_models(root, ir, identity, library):
                 sheltered = kind == "exterior" and draw.name.endswith("_cabin")
                 mat = surface_binding(draw.source_material,"cockpit" if sheltered else kind,part_key)
                 if mat.member != draw.target_material:
-                    raise ValueError("Inconsistent material semantics during scene emission")
+                    raise ValueError("Inconsistent material semantics during scene emission: "
+                                     f"{kind}/{key}/{draw.name} {draw.source_material!r} binds {mat.member}, "
+                                     f"draw carries {draw.target_material}")
                 materials[(kind,key,draw.source_material)] = {"role":kind,"component":key,"source":draw.source_material,
                     "member":mat.member,"category":mat.use.value,"drive_resolved":mat.drive_resolved,
                     "fidelity":mat.fidelity,"trial_compatibility":mat.trial_compatibility}

@@ -2,6 +2,7 @@
 
 import json
 import math
+from statistics import median
 from pathlib import Path
 import numpy as np
 
@@ -152,7 +153,7 @@ class NativeDynamicsCompiler:
         load = physical.get("weight_fraction_front")
         if not finite_between(mass, 200, 15000) or not finite_between(load, 0.05, 0.95):
             raise ValueError("Invalid original mass or static load fraction")
-        if not finite_between(layout["ModelWheelbase"], 1, 8):
+        if not finite_between(layout["ModelWheelbase"], 1, 12):
             raise ValueError("Invalid original wheelbase")
         curve = physical.get("unmodified_torque_curve_rpm_nm")
         if not curve or any(not math.isfinite(torque) for rpm, torque in curve):
@@ -194,9 +195,10 @@ class NativeDynamicsCompiler:
             label, rule = "paddle", "FM4 Driver.HasPaddleShifter"
         elif (evidence := self.identify_gearbox(source,transmission)) is not None:
             label, rule = evidence["mode"], "manufacturer specification matched to FM4 mechanical evidence"
-        elif driver.get("HasPaddleShifter") == "0" and source.stock("List_UpgradeDrivetrainClutch") is not None:
+        elif driver.get("HasPaddleShifter") in ("0", None) and source.stock("List_UpgradeDrivetrainClutch") is not None:
             # FM4 non-paddle layouts include automatics. This is a candidate for an observed
-            # discrete, clutch-equipped road drivetrain and needs independent gearbox evidence.
+            # discrete, clutch-equipped road drivetrain and needs independent gearbox evidence. FM3 cars without
+            # the flag (BMW_M5GameStop_09) or without CarAttribs (AUD_A4Touring_08) take the same inference.
             label, rule = "stick", "discrete road gearbox and non-paddle FM4 driver rig; inferred"
             if source.record("Data_Car")["CarTypeID"] == 3:
                 # FH4 race cars (CarTypeID 3) mostly shift sequentially: 35 of 71 stock drivetrains.
@@ -293,6 +295,19 @@ class NativeDynamicsCompiler:
                         evidence["outer_annulus_measures"] = measures
                         if stored != measured:
                             evidence["stored_thickness_mm"] = {"value": stored, "native_range_mm": [low, high]}
+                if axle+"BrakeRotorThicknessMM" not in output:
+                    # No pair of measurable rotor annuli (FH1 BUS_TOUR_12: hub-covered rotors): the median stock
+                    # thickness of the 15 native rotors of this brake type nearest in diameter.
+                    size = output[axle+"BrakeSizeMM"]
+                    rows = self.db.execute(
+                        f"SELECT {axle}BrakeRotorThicknessMM FROM List_UpgradeBrakes WHERE IsStock=1 "
+                        f"AND {axle}BrakeTypeID=? AND {axle}BrakeRotorThicknessMM>0 "
+                        f"ORDER BY abs({axle}BrakeSizeMM-?), Id LIMIT 15", (native["BrakeTypeID"], size)).fetchall()
+                    if len(rows) >= 5:
+                        value = median(r[0] for r in rows)
+                        output[axle+"BrakeRotorThicknessMM"] = value
+                        evidence["native_size_median_mm"] = {"value": value, "samples": len(rows),
+                                                             "measured_corners": sorted(measures)}
             proof[axle] = evidence
         return output,proof,links
 

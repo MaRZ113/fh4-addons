@@ -421,9 +421,10 @@ def compile_vehicle(graph, vehicle, locale, tires, dynamics, buckets, families, 
         row = entry["record"]
         if table == "List_UpgradeDrivetrainTransmission":
             if not row["IsStock"] and type(row.get("NumGears")) is int:
-                # FM4 race gearboxes pad unused slots with -0.95 (stock rows use -1, as FH4 does).
+                # FM4 race gearboxes pad unused slots with -0.95 (stock rows use -1, as FH4 does); FM3
+                # BMW_M5GameStop_09's 6-speed upgrade keeps a stale 0.83 in slot 7.
                 row = {**row, **{f"GearRatio{i}": -1.0 for i in range(row["NumGears"], 9)
-                                 if isinstance(row.get(f"GearRatio{i}"), float) and row[f"GearRatio{i}"] < 0}}
+                                 if isinstance(row.get(f"GearRatio{i}"), float) and row[f"GearRatio{i}"] not in (-1, 0)}}
             ratios(row, original["NumGears"] if row["IsStock"] else None)
         _, cols = graph.schema(table)
         lookup = {col.casefold(): col for col in cols}
