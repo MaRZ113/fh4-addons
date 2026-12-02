@@ -32,7 +32,7 @@
 | FM6 | `G:\Forza_Folder\Forza Motorsport 6\FM6\Mount\media` | `db/GameDB.slt` | в базе (`import-fm6` требует DLC в смонтированной базе) |
 | FM7 | `G:\!Games\Forza Motorsport 7\media` | расшифрованная `.scratch/fm7-to-fh4/fleet11/work/fm7.sqlite` | в базе |
 | FH3 | `G:\!Games\Forza Horizon 3` | `.scratch/fh3-format/fh3.sqlite` | в базе |
-| FM5 | `F:\Forza_Folder\Forza Motorsport 5 Azimuth\FM5\Mount\media` | `db/gamedb.slt` | в базе (322 строки, 326 архивов машин) |
+| FM5 | `F:\Forza_Folder\Forza Motorsport 5\FM5\Mount\media` | `db/gamedb.slt` | в базе (322 строки, 326 архивов машин) |
 | FH2 | `F:\Forza_Folder\Forza Horizon 2\forzahorizon2\Mount\media` | `stripped/gamedbRC.slt` | в базе (354 строки). Отдельное дополнение Fast & Furious (`…\fastandfurious\Mount\media`, своя база на 54 машины) подмешано как DLC |
 
 Сопоставление с FH4 (`.scratch/reproduce/gamedbRC.pristine.sqlite`, `Data_Car`):
@@ -222,6 +222,8 @@ FM7 у многих машин сам ссылается на нативное �
 | Звук | свой банк `audio/fmod/durango/<car>.bank` у всех 96 | `audio/fmodanthem/durango/PG_<car>.bank` у 89 (нет у Transit, BoxTruck, BUS, Yaris) |
 | Шейдеры в архиве машины | общие | свои `.vso`/`.pso`/`.shaderbin` (приборка `int_gauges`) |
 | Материал приборки | у 30 | у 78 |
+
+Подробные профили и входной шаг `grub10.lift` — `FM5_SOURCE_PROFILE.md`, `FH2_SOURCE_PROFILE.md` (фаза 0).
 
 Вывод: FM5 ближе к FM6. Нужны чтение Grub 1.0, старые `Mesh`/`Modl`/`Skel`, лампы из материалов и карта
 событий звука по имени банка. FH2 вдобавок требует `physicsdefinition` v20, `lights.bin` v1 и раскладку `stripped/`.
