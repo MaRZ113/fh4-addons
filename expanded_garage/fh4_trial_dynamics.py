@@ -81,6 +81,8 @@ class TrialDynamics:
             peers = self.road_peers(relaxed=True)
             if len(peers)<5:
                 peers = self.road_peers(relaxed=True, any_shift=True)
+            if len(peers)<5:
+                peers = self.road_peers(relaxed=True, any_shift=True, any_placement=True)
         if len(peers)<5:
             return {}, {}
         values = {field: median(row[field] for row in peers) for field in SCALARS}
@@ -164,7 +166,6 @@ class TrialDynamics:
         import os
         if os.environ.get("EXPANDED_GARAGE_PEER_SUSPENSION") == "off":
             return {}, {}
-        peers = self.peers or (self.road_peers(relaxed=True, any_shift=True) if self.shift else [])
         column = "front_type" if axle == "Front" else "rear_type"
         paths = {kind: path for kind, path in self.db.execute(
             "SELECT SuspensionPhysicsTypeID,Path FROM List_SuspensionPhysicsType WHERE Name='ARTICULATED' AND length(Path)>0")}
@@ -175,13 +176,21 @@ class TrialDynamics:
                 JOIN List_SpringDamperPhysics p ON p.SpringDamperPhysicsID=s.{a}SpringDamperPhysicsID
                 WHERE s.IsStock=1 AND s.Ordinal<12000""")) for a in AXLES}
         other = "Rear" if axle == "Front" else "Front"
-        kinds = Counter(row[column] for row in peers if row[column] in paths
-                        and usage[axle][row[column]] > usage[other][row[column]])
-        if not kinds:
+        # Rear-engined 911/Beetle cohorts mount a different template on nearly every car: widen the cohort
+        # (any gearbox, then any engine placement) until one template has two votes.
+        cohorts = [lambda: self.peers or (self.road_peers(relaxed=True, any_shift=True) if self.shift else [])]
+        if self.shift:
+            cohorts += [lambda: self.road_peers(relaxed=True, any_shift=True),
+                        lambda: self.road_peers(relaxed=True, any_shift=True, any_placement=True)]
+        for cohort in cohorts:
+            peers = cohort()
+            kinds = Counter(row[column] for row in peers if row[column] in paths
+                            and usage[axle][row[column]] > usage[other][row[column]])
+            if kinds and kinds.most_common(1)[0][1] >= 2:
+                break
+        else:
             return {}, {}
         kind, support = kinds.most_common(1)[0]
-        if support < 2:
-            return {}, {}
         rows = self.db.execute(
             f"""SELECT p.UseProgressiveSpring,p.BumpStopHeight FROM List_SpringDamperPhysics p
                 JOIN List_UpgradeSpringDamper s ON s.{axle}SpringDamperPhysicsID=p.SpringDamperPhysicsID AND s.IsStock=1

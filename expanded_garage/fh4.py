@@ -1069,6 +1069,9 @@ def make_models(root, ir, identity, library):
     filtered = set()
     source_game = ir["vehicle"]["source_game"]
     gauge_poses = FH1_GAUGE_POSES if source_game == "fh1" else GAUGE_POSES
+    # Sections differing only in case (FM4 SAT_SkyRedLine_07 wingRace/wingrace, FH1 NIS_R390_HZN_98
+    # headlightR/headlightr) are one part: the first spelling keeps the draws of both.
+    spelling = {category: {} for category in grouped}
     for source in geometry["models"]:
         role = source["role"]
         kind = "exterior" if role.startswith("exterior") else "brake" if role in ("caliper", "rotor") else role
@@ -1076,6 +1079,7 @@ def make_models(root, ir, identity, library):
             if ((contract.use_component(role, section) or role=="cockpit" and section in gauge_poses)
                     and (kind == "wheel" or not draw.source_material.casefold().startswith(("blur", "chrome_blur")))
                     and 0 <= draw.lod <= 5):
+                section = spelling[kind].setdefault(section.casefold(), section)
                 grouped[kind][section].append(draw)
             else:
                 filtered.add((role, section, draw.source_material))
@@ -1263,6 +1267,10 @@ def make_models(root, ir, identity, library):
             points.update(filled)
     attachments, animation_payloads, motion = native_rig.bind_motion(aliases,ir,bones,points,grouped)
     driver_side = driver_side_from(grouped)
+    if not any(bone.name == "boneSteeringWheelSpindle" for bone in bones):
+        reasons = [item["reason"] for item in motion.get("unresolved", []) if item.get("role") == "steering"]
+        raise ValueError("Driver anchors need the steering spindle bone: "
+                         + ("; ".join(reasons) or "no steering_wheel geometry"))
     driver_rig = fh4_driver_rig.add_driver_bones(bones, driver_side)
     skel = f"scene/{aliases}_skeleton.modelbin"
     payloads = {skel: fh4_model.rig_model(bones), **animation_payloads}
@@ -1573,7 +1581,14 @@ def make_models(root, ir, identity, library):
         payloads["Locators.xml"] = systems.locator_xml(aliases, points, extra)
         identity["cockpit_camera"], driver_rig["cockpit_camera"] = cockpit_camera_offsets(bones, extra, driver_side)
         locator_names = authored | {item["name"] for item in extra}
-        avpins, driver_rig["autovista"] = fh4_driver_rig.autovista(points, locator_names, driver_side)
+        # Lamps without hardpoints (FM2 ACU_RLAspec_06: lamps moulded into the body) take the rig fit's lamp
+        # locators for the Autovista fit, whose donor has no wheel locators.
+        fitted = {item["name"]: item["matrix"][12:15] for item in extra}
+        view_points = dict(points)
+        for part, name in ((0, "headlightL"), (1, "headlightR"), (2, "taillightL"), (3, "taillightR")):
+            if part not in view_points and "carLocator_" + name in fitted:
+                view_points[part] = systems.Hardpoint(name, tuple(fitted["carLocator_" + name]), "donor-fit", part)
+        avpins, driver_rig["autovista"] = fh4_driver_rig.autovista(view_points, locator_names, driver_side)
         # Bisection (visual-48): the Integra, which gets no .avpins (right-hand drive), shows rain drops; the
         # SX4 and RUF, which do, never did. EXPANDED_GARAGE_AUTOVISTA=off ships none.
         if os.environ.get("EXPANDED_GARAGE_AUTOVISTA") == "off":

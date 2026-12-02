@@ -207,6 +207,10 @@ def steering_pivot(draws, authored):
     return tuple(map(float, vertices.mean(0))), "geometry"
 
 
+# Median steering axis over 400 dry-run cars whose wheel has a plane (10-90 %: Y -0.43..-0.21, Z 0.90..0.98).
+MEDIAN_COLUMN_AXIS = (0.0, -0.326654, 0.945141)
+
+
 def steering_rotation(draws, pivot):
     best = min(d.lod for d in draws)
     vertices = np.concatenate([d.positions for d in draws if d.lod == best]).astype(np.float64)
@@ -214,9 +218,14 @@ def steering_rotation(draws, pivot):
         raise ValueError("Authored steering hardpoint is outside source steering geometry")
     center = vertices.mean(0)
     _, singular, vh = np.linalg.svd(vertices-center,full_matrices=False)
-    if singular[-1] >= .65 * singular[1]:
+    if singular[-1] < .65 * singular[1]:
+        z = vh[-1] * (1 if vh[-1,2] > 0 else -1)
+    elif os.environ.get("EXPANDED_GARAGE_STEERING_AXIS") == "strict":
         raise ValueError("Source steering wheel does not have a stable rotation plane")
-    z = vh[-1] * (1 if vh[-1,2] > 0 else -1)
+    else:
+        # Race wheels (FM4 AUD_8_TTR_04, 911 GT3 Cup/RSR, FM3 Falcons) are boxy with a deep hub or display:
+        # no plane, and the least-variance direction is their height. Column axis of the converted cars instead.
+        z = np.array(MEDIAN_COLUMN_AXIS)
     q = np.array((-z[1],z[0],0.,1.+z[2]))
     return tuple(map(float,q/np.linalg.norm(q))), z.tolist()
 

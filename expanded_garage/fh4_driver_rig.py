@@ -25,10 +25,12 @@ STEERING = "boneSteeringWheelSpindle"
 FIT_PAIRS = {0: "carLocator_headlightL", 1: "carLocator_headlightR", 2: "carLocator_taillightL",
              3: "carLocator_taillightR", 9: "carLocator_steeringWheel"}
 # Width: headlights of FH1 FOR_F350SuperDuty_08 sit 1.41x and of KEN_T440_12 1.70x the donor's apart; FM4
-# FER_2_312PB_72's narrow lamps 0.69x.
-SCALE_LIMITS = (0.65, 1.8)
-# Length varies far more than width: FH1 BUS_TOUR_12 spans 1.87x the donor's lamp-to-lamp length.
-LENGTH_LIMITS = (0.7, 2.5)
+# FER_2_312PB_72's narrow lamps 0.69x, FH1 VW_IECorrado_95's 0.65x.
+SCALE_LIMITS = (0.6, 1.8)
+WHEEL_PAIRS = {5: "carLocator_wheelLF", 6: "carLocator_wheelRF", 7: "carLocator_wheelRR", 8: "carLocator_wheelLR"}
+# Length varies far more than width: FM4 SMA_ForTwo_12 spans 0.62x the donor's length, FH1 BUS_TOUR_12 up to
+# 3.44x (wheel-and-steering fit) and KEN_T440_12 2.63x.
+LENGTH_LIMITS = (0.55, 3.6)
 
 
 def load_rig():
@@ -142,6 +144,11 @@ def fit_axes(points, locators):
     # FH1 trucks and buses leave unauthored hardpoints at the origin; they carry no position.
     pairs = [(donor[name], np.array(points[part].meters)) for part, name in FIT_PAIRS.items()
              if part in points and name in donor and any(points[part].meters)]
+    if len(pairs) < 3:
+        # Too few lamp and steering hardpoints (FM2 cars with lamps moulded into the body): the wheel centres,
+        # always authored, where the donor has wheel locators.
+        pairs += [(donor[name], np.array(points[part].meters)) for part, name in WHEEL_PAIRS.items()
+                  if part in points and name in donor]
     if len(pairs) < 2:
         raise ValueError("Too few shared hardpoints for the locator transfer")
     src = np.array([p for p, _ in pairs])

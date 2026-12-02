@@ -9,6 +9,7 @@ silhouette, one mip, texture format 3. The XML is in mask-pixel space, so it car
 
 import io
 import os
+import re
 import struct
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -91,6 +92,21 @@ def read_mask(data):
     return width, height, fmt, data[offset:offset + size]
 
 
+def dedupe_attributes(text):
+    """Drop repeated attributes within each start tag (the first occurrence wins)."""
+    def tag(match):
+        seen = set()
+
+        def attribute(item):
+            name = item.group(1)
+            if name in seen:
+                return ""
+            seen.add(name)
+            return item.group(0)
+        return re.sub(r"""\s+([\w:.-]+)\s*=\s*("[^"]*"|'[^']*')""", attribute, match.group(0))
+    return re.sub(r"<[\w:.-]+(?:\s+[^<>]*?)?/?>", tag, text)
+
+
 def masks_from_source(files):
     """{member: bytes} from FM4 `liverymasks/*` raw members ({lower-case basename: bytes})."""
     from PIL import Image
@@ -101,8 +117,13 @@ def masks_from_source(files):
     text = xml.decode("utf-8-sig")
     if "<LiveryMasks" not in text or any(f"<{side.capitalize()} " not in text for side in SIDES):
         raise ValueError("FM4 masks.xml does not describe the six livery sides")
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        # FM3 AUD_4_R8_01's masks.xml repeats an attribute in one tag: keep the first of each.
+        xml = dedupe_attributes(text).encode("utf-8")
+        root = ET.fromstring(xml)
     out = {XML: xml}
-    root = ET.fromstring(xml)
     for side in SIDES:
         data = files.get(f"{side}.tga")
         if data is None:

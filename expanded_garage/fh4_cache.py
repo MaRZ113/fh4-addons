@@ -72,7 +72,13 @@ def cached_bytes(step, modules, inputs, compute):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(f".{os.getpid()}.tmp")
     temporary.write_bytes(data)
-    os.replace(temporary, path)
+    try:
+        os.replace(temporary, path)
+    except PermissionError:
+        # Windows: another process wrote the same key and is reading it; its bytes are the same.
+        temporary.unlink(missing_ok=True)
+        if not path.is_file():
+            raise
     return data
 
 

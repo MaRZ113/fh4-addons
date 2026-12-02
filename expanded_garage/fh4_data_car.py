@@ -89,19 +89,29 @@ class NativeDataCarContract:
             closed = {"body", "glassf"} <= components and ("glassr" in components or {"glasslf", "glassrf"} <= components)
             # Covered front wheels: a front bumper, or a hood on a closed shell whose bumpers are moulded into
             # the body (FM3 AUD_A4Touring_08, a DTM silhouette).
-            if not closed or not any(p.startswith(("bumperf", "hood")) for p in components):
+            covered = any(p.startswith(("bumperf", "hood")) for p in components)
+            if not covered or "body" not in components:
                 raise ValueError("Source body closure and wheel coverage need a native classification")
-            try:
-                body,body_evidence = self.mode(catalogue,flags,"Closed body/window groups and matching native catalogue class")
-            except ValueError:
-                # Small buckets (heavy trucks, buses: under four native cars) fall back to every native road car
-                # of the source's type; their closed-body plurality is the same (0, 0).
-                every = self.db.execute("SELECT * FROM Data_Car WHERE CarTypeID IN (1, ?) AND ContentId<>99 ORDER BY Id",
-                                        (original["CarTypeID"],)).fetchall()
-                body,body_evidence = self.mode(every,flags,"Closed body/window groups across native road cars")
-                body_evidence["bucket_samples"] = len(catalogue)
-            if tuple(body.values()) != (0,0):
-                raise ValueError("Native body cohort conflicts with the source closed road body")
+            if not closed:
+                # Speedsters, roof-down roadsters and open prototypes (FM4 MER_SLRStirlingMoss_10: no windscreen;
+                # FH1 MAZ_MX5SL_10, RAD_SR8LM_10: no rear or side panes) are classed as FH4's open roadsters
+                # (SHE_Cobra427_65, LOT_2Eleven_09, POR_550ASpyder_56): open cockpit, covered wheels.
+                body, body_evidence = self.mode(
+                    self.db.execute("SELECT * FROM Data_Car WHERE CarTypeID IN (1, ?) AND ContentId<>99 "
+                                    "AND IsOpenCockpit=1 AND IsOpenWheel=0 ORDER BY Id", (original["CarTypeID"],)).fetchall(),
+                    flags, "Native open-cockpit covered-wheel roadsters")
+            else:
+                try:
+                    body,body_evidence = self.mode(catalogue,flags,"Closed body/window groups and matching native catalogue class")
+                except ValueError:
+                    # Small buckets (heavy trucks, buses: under four native cars) fall back to every native road car
+                    # of the source's type; their closed-body plurality is the same (0, 0).
+                    every = self.db.execute("SELECT * FROM Data_Car WHERE CarTypeID IN (1, ?) AND ContentId<>99 ORDER BY Id",
+                                            (original["CarTypeID"],)).fetchall()
+                    body,body_evidence = self.mode(every,flags,"Closed body/window groups across native road cars")
+                    body_evidence["bucket_samples"] = len(catalogue)
+                if tuple(body.values()) != (0,0):
+                    raise ValueError("Native body cohort conflicts with the source closed road body")
         road = self.db.execute("SELECT * FROM Data_Car WHERE CarTypeID=1 AND IsDrivable=1 ORDER BY Id").fetchall()
         camera,camera_evidence = self.mode(road,CAMERA,"Native road-car camera collision flag pair",.95)
         assist,assist_evidence = self.tcs(road,original["DriveTypeID"])

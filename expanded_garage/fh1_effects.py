@@ -33,6 +33,9 @@ def factory_stripes(root, ir, alias, exterior, rows):
         height, width, _ = pixels.shape
         rgba = pixels[(uv[:, 1] * height).astype(int), (uv[:, 0] * width).astype(int)]
         covered = rgba[:, 3] >= 128
+        if not weight[covered].sum() > 0:
+            # This combination paints no stripe on the badge faces (FH1 AUD_A4Avant_04, CHR_PTCruiser_04).
+            continue
         colour = np.average(rgba[covered, :3], weights=weight[covered], axis=0)
         stripes[row["Sequence"]] = tuple(np.rint(colour).astype(int).tolist())
     return stripes

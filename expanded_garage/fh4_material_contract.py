@@ -36,7 +36,7 @@ LAMP_SURFACES = {"head_light", "head_light_lod0", "tail_light", "tail_light_lod0
 
 # Spelling variants and suffixes of known techniques (FM4/FH1 census of the cars FH4 lacks, phase 18):
 # the same shader under another name, a "2" copy, or occlusion/shadow flags on brake parts.
-TECHNIQUE_ALIASES = {"black_glass_breakable": "black_glass", "badge2": "badge", "misc2": "misc",
+TECHNIQUE_ALIASES = {"black_glass_breakable": "black_glass", "body2": "body_2", "badge2": "badge", "misc2": "misc",
                      "metal2": "metal", "matt_colors2": "matte_colors", "matte_colors2": "matte_colors", "matt_colors": "matte_colors",
                      "gauge_emissive_alpha": "gauge_emissive", "z_gauge_emissive_alpha": "gauge_emissive",
                      "numberplate": "numplate", "red_glass": "detail_glass_red", "light_glass": "lights_glass",
@@ -45,7 +45,9 @@ TECHNIQUE_ALIASES = {"black_glass_breakable": "black_glass", "badge2": "badge", 
                      "lights_gls_taillight2s": "lights_gls_taillightst",
                      "lights_gls_indicator_left": "detail_glass_amber",
                      "lights_gls_indicator_right": "detail_glass_amber",
-                     "lights_gls_noemit": "lights_gls_oldhead", "lights_gls_reverse_light": "lights_gls_oldhead"}
+                     "lights_gls_noemit": "lights_gls_oldhead", "lights_gls_reverse_light": "lights_gls_oldhead",
+                     "lights_gls_hidhead": "lights_gls_oldhead", "window_2": "window", "glass_2": "glass",
+                     "rubber_trim_2": "rubber_trim", "rubber_trime": "rubber_trim"}
 # FM4/FM3 brake atlas sections named by view (MAS_15_MC12_05, FM3 calipers): the brake atlas like `misc`.
 BRAKE_VIEW_NAMES = {"top", "back", "left_side", "right_side"}
 # FH1 cabin gauge needles whose technique is their pose's name (trucks: BUS_TOUR_12, CHE_Express2500Cargo_05).
@@ -182,7 +184,7 @@ def atlas_source(label, component_kind="", component=""):
     if os.environ.get("EXPANDED_GARAGE_SOURCE_ATLAS") == "off":
         return None
     name = canonical(label, component_kind, component)
-    if component_kind == "brake" and name in ("badge", "emblem"):
+    if component_kind == "brake" and name in ("badge", "emblem", "liverybadge"):   # liveryBadge: FM4 MAS_GranTurismoMC_10
         return "body"
     if component_kind == "brake" and name in BRAKE_ATLAS_GLOSS:
         return "body"
@@ -430,6 +432,10 @@ def surface_binding(label, component_kind="", component=""):
         if part.startswith("exhaust"):
             return bind("exterior_metal/chrome",fidelity="source_exhaust_finish_unresolved",
                         compatibility="trial-compatible")
+    if name == "misc" and component_kind == "cockpit" and part == "interior":
+        # FM2 cabin shells (DOD_77_ViperACR_05, POR_23_911GT3RSR_04): mixed trim, bound like `solid` there.
+        return bind("interior_plastic/plastic",fidelity="source_cabin_surface_mix_unresolved",
+                    compatibility="trial-compatible")
     if name == "misc" and component_kind == "cockpit" and part.startswith("hood"):
         return bind("exterior_misc/carpaint",fidelity="source_cockpit_hood_finish_unresolved",
                     compatibility="trial-compatible")

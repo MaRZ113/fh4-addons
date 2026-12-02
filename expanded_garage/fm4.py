@@ -98,6 +98,22 @@ def loose_entries(folder, prefix=""):
     return entries
 
 
+def zip_mounts(payloads):
+    r"""{archive name casefold: mount prefix} for string-table archives zipmount.xml mounts at
+    game:\Media\StringTables\ under another name (FM2 DLC7Overrides1_pri_156.zip). Other mounts keep the reader's
+    existing placement."""
+    path = child(payloads, "zipmount.xml")
+    if not path:
+        return {}
+    import xml.etree.ElementTree as ET
+    result = {}
+    for node in ET.fromstring(path.read_bytes()).iter("zip"):
+        mount = node.get("Mount", "").replace("\\", "/").casefold().removeprefix("game:/")
+        if mount.rstrip("/") == "media/stringtables":
+            result[node.get("Name", "").casefold()] = mount if mount.endswith("/") else mount + "/"
+    return result
+
+
 def dlc_entries(stack, reader, paths, stfs_tool):
     for path in paths:
         if path.is_file() and path.suffix.lower() != ".zip":
@@ -122,9 +138,14 @@ def dlc_entries(stack, reader, paths, stfs_tool):
             payloads = child(media, "DLCZips") or media
             archives = sorted(p for p in payloads.iterdir() if p.is_file()
                               and re.search(r"_pri_\d+\.zip$", p.name, re.I))
+            mounts = zip_mounts(payloads)
             for pack in archives:
                 entries = archive_entries(stack, reader, pack)
-                if pack.name.casefold().startswith("stringtables_"):
+                mount = mounts.get(pack.name.casefold())
+                if mount:
+                    # FM2 DLC string tables (DLC7Overrides1_pri_156.zip -> game:\Media\StringTables\).
+                    entries = {f"{mount}{k}": v for k, v in entries.items()}
+                elif pack.name.casefold().startswith("stringtables_"):
                     entries = {f"media/stringtables/{k}": v for k, v in entries.items()}
                 elif pack.name.casefold().startswith("carmodeltuning_"):
                     entries = {f"media/audio/cars/carmodeltuning/{k}": v for k, v in entries.items()}
