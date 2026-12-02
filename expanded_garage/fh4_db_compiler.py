@@ -469,6 +469,14 @@ def compile_vehicle(graph, vehicle, locale, tires, dynamics, buckets, families, 
                         # default height (median of 679 FH4 rows).
                         out["MinRideHeight"] = round(0.933 * data["DefRideHeight"], 4)
                         data = {**data, "MinRideHeight": out["MinRideHeight"]}
+                    for label in ("SpringRate", "DampenBumpRate", "DampenReboundRate"):
+                        low, nominal, high = (data[prefix + label] for prefix in ("Min", "Def", "Max"))
+                        if 0 < low and 0 < nominal and not low <= nominal <= high:
+                            # FM race and rally springs ship a default outside their own tuning range (FM4/FM3 908
+                            # rear 153.75 over a 150 cap, FH1 HPD Fit rear 18.1 under a 20 floor); the source game
+                            # clamps only the slider. The range widens to the stock value, which stays as authored.
+                            out["Min" + label], out["Max" + label] = min(low, nominal), max(high, nominal)
+                            data = {**data, "Min" + label: out["Min" + label], "Max" + label: out["Max" + label]}
                     out.update(dynamics.spring(data))
                     axle = field.removesuffix("SpringDamperPhysicsID")
                     if row["IsStock"] and old == spring_sources.get(axle):

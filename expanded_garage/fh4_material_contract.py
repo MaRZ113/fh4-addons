@@ -39,7 +39,7 @@ LAMP_SURFACES = {"head_light", "head_light_lod0", "tail_light", "tail_light_lod0
 TECHNIQUE_ALIASES = {"black_glass_breakable": "black_glass", "badge2": "badge", "misc2": "misc",
                      "metal2": "metal", "matt_colors2": "matte_colors", "matt_colors": "matte_colors",
                      "gauge_emissive_alpha": "gauge_emissive", "z_gauge_emissive_alpha": "gauge_emissive",
-                     "numberplate": "numplate", "red_glass": "detail_glass_red",
+                     "numberplate": "numplate", "red_glass": "detail_glass_red", "light_glass": "lights_glass",
                      "tail_light2": "tail_light", "tail_light_on": "tail_light", "headlight_paint": "paint",
                      "01___default": "frame", "lights_gls_tail_light": "lights_gls_taillightst",
                      "lights_gls_taillight2s": "lights_gls_taillightst",
@@ -321,10 +321,11 @@ def surface_binding(label, component_kind="", component=""):
         # FH1's spare lamp slot: geometry under a lights technique that no light function drives (R8 GT body
         # trim, Corvette and 500 bumpers). Drawn as an unlit reflector.
         return bind("exterior_metal/chrome", fidelity="source_reserved_lamp_unlit")
-    if component_kind == "cockpit" and part.startswith(("lexan", "glass")) and name in ("misc", "liverybadge"):
+    if (component_kind == "cockpit" and part.startswith(("lexan", "glass"))
+            and name in ("misc", "liverybadge", "race_livery_badge")):
         # Race-car polycarbonate side windows seen from the cabin (FM4 GT/LMP cars): `misc` is the pane,
         # `liverybadge` the decals printed on it.
-        if name == "liverybadge":
+        if name in ("liverybadge", "race_livery_badge"):   # FH1 HPD rally Fit: decals on the cabin glass
             return bind(EXTERIOR_STICKER, MaterialUse.FIDELITY, True, fidelity="source_cabin_lexan_decal")
         if name == "misc":
             return bind("interior_glass/gls_window_interior", MaterialUse.VISIBILITY, True)

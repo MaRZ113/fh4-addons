@@ -167,6 +167,13 @@ class NativeDynamicsCompiler:
             if car[field] in default_range and car["CarTypeID"] == 1:
                 projected[field] = 105.0
                 evidence[field] = "FH4 applies 105 to every exact stock pair in the 192-car comparison."
+        # Clamp once into the native Data_Car range, so the car and its spring upgrade rows carry the same value
+        # (NativeDefaults would clamp only Data_Car: FM4 PEU_10_908_11 SteerMaxAngle 30 -> 33 on the car alone).
+        for field in STEERING:
+            low, high = self.db.execute(f"SELECT min({field}), max({field}) FROM Data_Car").fetchone()
+            if low is not None and not low <= projected[field] <= high:
+                evidence[field] = f"native Data_Car range [{low}, {high}], source {projected[field]}"
+                projected[field] = min(max(projected[field], low), high)
         return {"forward_gears": car["NumGears"], "ratios_including_reverse": gearing,
                 "final_drive": trans["FinalDriveRatio"], "mass_kg": mass, "front_weight_fraction": load,
                 "source_curve_peak_torque_nm": peak_torque, "source_curve_peak_power_kw": peak_power,
@@ -276,8 +283,16 @@ class NativeDynamicsCompiler:
                 if len(measures)==2:
                     thickness = [r["thickness_mm"] for r in measures.values()]
                     if abs(thickness[0]-thickness[1])<=.5:
-                        output[axle+"BrakeRotorThicknessMM"] = sum(thickness)*.5
+                        # FH4 rotors span 15-36 mm (2096 native rows); a thinner FM rotor (Cayman R front 10.9 mm,
+                        # 512TR, Monte Carlo stock car) is stored at the native floor, as NativeDefaults would clamp it.
+                        low, high = self.db.execute(f"SELECT min({axle}BrakeRotorThicknessMM), "
+                                                    f"max({axle}BrakeRotorThicknessMM) FROM List_UpgradeBrakes").fetchone()
+                        measured = sum(thickness)*.5
+                        stored = min(max(measured, low), high)
+                        output[axle+"BrakeRotorThicknessMM"] = stored
                         evidence["outer_annulus_measures"] = measures
+                        if stored != measured:
+                            evidence["stored_thickness_mm"] = {"value": stored, "native_range_mm": [low, high]}
             proof[axle] = evidence
         return output,proof,links
 

@@ -133,7 +133,10 @@ def audit_mechanical(db, car, body, native):
     spring = owned_stock(db, "List_UpgradeSpringDamper", "Ordinal", car_id)
     if {k: car[k] for k in STEERING} != source["steering_target_fields"] or any(
             spring[k] != car[k] for k in STEERING if k in spring.keys()):
-        raise ValueError("Native steering controls disagree with the converted upgrade")
+        diff = {k: (source["steering_target_fields"].get(k), car[k], spring[k] if k in spring.keys() else None)
+                for k in STEERING if car[k] != source["steering_target_fields"].get(k)
+                or (k in spring.keys() and spring[k] != car[k])}
+        raise ValueError(f"Native steering controls disagree with the converted upgrade (target, car, upgrade): {diff}")
     owned_springs, owned_sways = {}, {}
     for axle in AXLES:
         physics, = db.execute("SELECT * FROM List_SpringDamperPhysics WHERE SpringDamperPhysicsID=? AND Ordinal=?",
@@ -158,8 +161,10 @@ def audit_mechanical(db, car, body, native):
             raise ValueError("Native brake rotor density does not match the semantic brake type")
         if spans := evidence.get("outer_annulus_measures"):
             expected = sum(r["thickness_mm"] for r in spans.values())/len(spans)
+            expected = evidence.get("stored_thickness_mm", {}).get("value", expected)
             if not math.isclose(expected,brakes[axle+"BrakeRotorThicknessMM"],abs_tol=1e-7):
-                raise ValueError("Native rotor thickness does not match the measured FM4 annulus")
+                raise ValueError("Native rotor thickness does not match the measured FM4 annulus: "
+                                 f"{axle} measured {expected!r}, stored {brakes[axle+'BrakeRotorThicknessMM']!r}")
     result = dict(native, catalogue_readback="structurally_verified")
     aero_keys = db.execute(
         """SELECT AeroPhysicsID FROM List_UpgradeCarBodyFrontBumper WHERE CarBodyID=?
