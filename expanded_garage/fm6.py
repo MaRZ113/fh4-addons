@@ -119,7 +119,7 @@ def stock_wheel_aliases(members, scene, wheel_media):
     return aliases
 
 
-def adapt_material_shaders(members, media, target):
+def adapt_material_shaders(members, media, target, families=NATIVE_SHADER_FAMILIES):
     """Bind recognized FM6 material families to FH4 shader scenarios and vertex declarations."""
     prefix = f"game:/media/cars/{media}/"
     adapted = {}
@@ -131,9 +131,9 @@ def adapt_material_shaders(members, media, target):
             continue
         original, = paths
         family = Path(original).stem
-        if family not in NATIVE_SHADER_FAMILIES:
+        if family not in families:
             raise ValueError(f"Unclassified FM6 local shader: {original}")
-        native = NATIVE_SHADER_FAMILIES[family]
+        native = families[family]
         path = f"game:/media/_library/shaders/{native}/{native}.shaderbin"
         if path not in target:
             raise ValueError(f"Missing FH4 shader for {original}")

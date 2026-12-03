@@ -81,7 +81,10 @@ class Source(fh2.Source):
         self.strings = {}
         self.cars = {p.stem.casefold(): p for p in (self.base / "cars").glob("*.zip")}
         self.banks = {p.stem.casefold(): p for p in (self.base / "audio/fmod/durango").glob("*.bank")}
-        self.thumbnails = [assets.Archive(stack, self.base / "ui/textures/Thumbnails.zip", reader)]
+        # Thumbnails of cars added by FM5 updates (May14Update.zip, ...) sit in the data_bound archives.
+        self.thumbnails = [assets.Archive(stack, p, reader) for p in
+                           [self.base / "ui/textures/Thumbnails.zip",
+                            *sorted((self.base / "ui/textures/data_bound").glob("*Update*.zip"))]]
         self.libraries = fm6.SourceLibraries(self, fh2.Lifted(assets.Libraries(stack, self.root, reader, fm7=False)))
         self.engine_events = {}
         # Light donors: FM6 cars and FM6's shared light preset library (FM5 has neither).

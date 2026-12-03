@@ -94,6 +94,14 @@ class CollisionTest(unittest.TestCase):
         self.assertEqual(envelope["shape_count"], 2)
         self.assertTrue(np.array_equal(np.unique(readback[0][1], axis=0), np.unique(floored, axis=0)))
 
+    def test_v20_accepts_separately_authored_elevated_hull(self):
+        floored = BOX.copy()
+        floored[:, 1] = np.maximum(BOX[:, 1], 0)
+        denser = np.concatenate([floored, [[0, .7, 2.2], [0, 1.3, 0]]]).astype(np.float32)
+        denser[:, 1] = np.maximum(denser[:, 1], .1)
+        _, report = durango.collision_v20(physics(20, [cloud(0x605, floored), cloud(0x305, denser)]))
+        self.assertEqual((report["source_point_count"], report["source_elevated_point_count"]), (8, 10))
+
     def test_v20_rejects_unrelated_second_cloud(self):
         other = BOX.copy() * 2
         with self.assertRaises(ValueError):

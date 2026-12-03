@@ -13,6 +13,7 @@ version differs from FM6's:
 """
 
 from pathlib import PurePosixPath
+import re
 import struct
 from hashlib import sha256
 
@@ -77,17 +78,25 @@ def collision_v20(data):
     if data[cursor:] != bytes(8) or [f for f, _ in clouds] != [0x605, 0x305]:
         raise ValueError("Expected the v20 chassis and elevated clouds with an 8-byte trailer")
     (_, points), (_, elevated) = clouds
-    if not np.isfinite(points).all() or points.shape != elevated.shape:
+    if not np.isfinite(points).all() or not np.isfinite(elevated).all():
         raise ValueError("Invalid v20 collision clouds")
     floor = float(elevated[:, 1].min())
-    if not (np.array_equal(points[:, [0, 2]], elevated[:, [0, 2]])
-            and np.array_equal(np.maximum(points[:, 1], np.float32(floor)), elevated[:, 1])):
+    if points.shape == elevated.shape:
+        derived = (np.array_equal(points[:, [0, 2]], elevated[:, [0, 2]])
+                   and np.array_equal(np.maximum(points[:, 1], np.float32(floor)), elevated[:, 1]))
+    else:
+        # A few FH2 cars (Fast & Furious DOD_ChargerFast7_15: 83 and 119 points) author the elevated hull on its
+        # own. FH4 v27 derives it from the chassis cloud, so only its extent is checked against the chassis.
+        derived = (np.allclose(points.min(0)[[0, 2]], elevated.min(0)[[0, 2]], atol=1e-3)
+                   and np.allclose(points.max(0), np.maximum(elevated.max(0), points.max(0)), atol=1e-3)
+                   and np.allclose(elevated.max(0), points.max(0), atol=1e-3))
+    if not derived:
         raise ValueError("v20 elevated cloud is not the floored chassis cloud")
     payload, result = build_collision(points)
     envelope, _, _ = read_collision(payload)
     result.update(source_version=20, source_point_count=len(points),
                   source_points_below_floor=int((points[:, 1] < 0).sum()),
-                  source_elevated_plane_m=round(floor, 4),
+                  source_elevated_plane_m=round(floor, 4), source_elevated_point_count=len(elevated),
                   output_shapes=envelope["shape_count"],
                   source_xyz_sha256=sha256(points.tobytes()).hexdigest())
     return payload, result
@@ -353,3 +362,46 @@ def transplant_lights(donor, donor_prefix, donor_members, donor_bones, prefix, m
     return bytes(out), {"attachments": len(out_attachments), "emitters": len(placed),
                         "dropped_emitters": len(emitters) - len(placed), "dropped_lod_overrides": len(overrides),
                         "lit_models": sorted(lit)}
+
+
+def neutral_missing_ao(members, media):
+    """White AO for Carbin-referenced ambient-occlusion swatches the archive lacks outside ``textures/ao/``.
+
+    FH2 traffic vehicles (PG_BoxTruck_14) name their baked AO ``textures/swatches/<car>_ao_ao_*.swatchbin`` and
+    do not ship it; ``fm7.convert_car`` only neutralises missing AO under ``textures/ao/``. Same 16x16 white
+    swatch, so the part renders unoccluded."""
+    from .fh4_presentation import swatch
+    prefix = f"game:/media/cars/{media}/"
+    added = []
+    for name, raw in list(members.items()):
+        if not name.endswith(".carbin"):
+            continue
+        for ref in sorted(assets.path_refs(raw, ("swatchbin",))):
+            relative = ref[len(prefix):] if ref.startswith(prefix) else None
+            if relative and relative not in members and re.search(r"_ao(_|\.)", PurePosixPath(relative).name):
+                members[relative] = swatch(relative, 16, 16, bytes([255]) * (16 * 16 * 4))
+                added.append(relative)
+    return added
+
+
+def local_shader_families(members, media, target):
+    """FH4 shader family for each FM5/FH2 car-local shader the car's materials bind.
+
+    FM5/FH2 ship each car's shaders inside its archive; FH4 has most families in ``_library/shaders`` under the
+    same name (badge_ch1difnormglossao, gls_litch2bump_ch1masktint, int_gauges, ...). The car-paint variants
+    (carpaint_noscrape, carpaint_bumpy, carpaint_nocrumple, ...) take FH4's carpaint_standard, as FM6's
+    carpaint_noscrape does. A family with neither stays unclassified (fm6.adapt_material_shaders reports it)."""
+    prefix = f"game:/media/cars/{media}/shaders/"
+    families = {}
+    for name, raw in members.items():
+        if not name.endswith(".materialbin"):
+            continue
+        for path in assets.path_refs(raw, ("shaderbin",)):
+            if not path.startswith(prefix):
+                continue
+            family = PurePosixPath(path).stem
+            if f"game:/media/_library/shaders/{family}/{family}.shaderbin" in target:
+                families[family] = family
+            elif family.startswith("carpaint"):
+                families[family] = "carpaint_standard"
+    return families

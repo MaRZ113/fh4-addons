@@ -54,6 +54,10 @@ class Source(fm6.Source):
         self.locale = assets.Archive(stack, self.base / "stripped/stringtables/EN.zip", reader)
         self.strings = {}
         self.cars = {p.stem.casefold(): p for p in (self.base / "cars").glob("*.zip")}
+        # The Fast & Furious install lacks the paired control car (HON_CivicTypeR_97): take it from the base game.
+        base_game = self.root.parent.parent / "forzahorizon2/Mount/media/cars"
+        if fm7.CONTROL.casefold() not in self.cars and base_game.is_dir():
+            self.cars[fm7.CONTROL.casefold()] = base_game / f"{fm7.CONTROL}.zip"
         bank_root = self.base / "audio/fmodanthem/durango"
         self.banks = {p.stem.casefold(): p for p in bank_root.glob("PG_*.bank")}
         self.thumbnails = [assets.Archive(stack, p, reader) for p in
@@ -92,8 +96,13 @@ class Source(fm6.Source):
             self._target = assets.Libraries(self.stack, self.fh4_root, self.reader, fm7=False)
         media = Path(str(archive.file)).stem.casefold()
         report = {"library_materials": durango.carry_library_materials(members, self.libraries, self._target, media)}
+        if neutral := durango.neutral_missing_ao(members, media):
+            report["neutral_missing_swatch_ao"] = neutral
         report.update(super().prepare_dependencies(archive, members))
         return report
+
+    def adapt_material_shaders(self, members, media, target):
+        return fm6.adapt_material_shaders(members, media, target, durango.local_shader_families(members, media, target))
 
     def engine_paths(self, event):
         config = self.base / "audio/cars" / f"{event}.xml"
