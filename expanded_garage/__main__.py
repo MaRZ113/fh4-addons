@@ -240,6 +240,26 @@ def main(argv=None):
     fm6_verify.add_argument("package", type=Path)
     fm6_verify.add_argument("--fh4-root", type=Path)
     fm6_verify.set_defaults(run=fm6.verify_command)
+    from . import fh2, fm5
+    for game, module, help_text in (("fm5", fm5, "Stage FM5 Xbox One vehicles for FH4 (FM6 path, Grub 1.0 lifted)"),
+                                    ("fh2", fh2, "Stage FH2 Xbox One vehicles for FH4 (FM6 path, Grub 1.0 lifted)")):
+        durango_import = sub.add_parser(f"import-{game}", help=help_text)
+        durango_import.add_argument(f"--{game}-root", required=True, type=Path)
+        durango_import.add_argument("--fh4-root", required=True, type=Path)
+        durango_import.add_argument("--out", required=True, type=Path)
+        durango_import.add_argument("--car", action="append", help=f"{game.upper()} media name; repeat for multiple cars")
+        durango_import.add_argument("--open-wheel-v29", action="store_true")
+        durango_import.add_argument("--crypto", type=Path, default=ROOT / ".scratch/phase1/ForzaCryptoTool.exe")
+        durango_import.add_argument("--studio", type=Path, default=ROOT / "tools/ForzaTech.Studio")
+        durango_import.add_argument("--source-tools", type=Path, default=DEFAULT_DSF)
+        if game == "fm5":
+            durango_import.add_argument("--fm6-root", type=Path,
+                                        help="FM6 install for light donors (default: Forza Motorsport 6/FM6 beside FM5)")
+        durango_import.set_defaults(run=module.command)
+        durango_verify = sub.add_parser(f"verify-{game}", help=f"Verify staged {game.upper()} payloads and FH4 preimages")
+        durango_verify.add_argument("package", type=Path)
+        durango_verify.add_argument("--fh4-root", type=Path)
+        durango_verify.set_defaults(run=module.verify_command)
     install = sub.add_parser("install", help="Deploy a qualified native package to a closed offline host")
     install.add_argument("--host", required=True, type=Path)
     install.add_argument("--package", required=True, type=Path)

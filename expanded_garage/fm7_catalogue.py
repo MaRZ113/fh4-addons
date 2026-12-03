@@ -127,7 +127,8 @@ class Catalogue:
         return {r["Id"]: self.remap.get((table, r["Id"]), r["Id"]) for r in self.rows[table]}
 
 
-def import_rows(source, target, name, locale, source_text, *, normalize_defaults=target_fields, enclosed_cabin=False):
+def import_rows(source, target, name, locale, source_text, *, normalize_defaults=target_fields, enclosed_cabin=False,
+                tire_families=TIRE_FAMILIES):
     original = source.execute("SELECT * FROM Data_Car WHERE MediaName=? COLLATE NOCASE", (name,)).fetchone()
     if original is None:
         raise ValueError(f"No FM7 catalogue row for {name}")
@@ -242,7 +243,7 @@ def import_rows(source, target, name, locale, source_text, *, normalize_defaults
     for tire in records["List_UpgradeTireCompound"]:
         source_tire = lookup(source, "List_TireCompound", "TireCompoundID", tire["TireCompoundID"])
         source_family = family_name(source_tire["DisplayName"])
-        target_family = TIRE_FAMILIES.get(source_family, source_family)
+        target_family = tire_families.get(source_family, source_family)
         native = target_compounds.get(target_family)
         if native is None:
             raise ValueError(f"No FH4 equivalent for {source_tire['DisplayName']}")

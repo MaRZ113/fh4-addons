@@ -71,6 +71,8 @@ def chunks(raw):
 def lift_chunk(chunk):
     if version(chunk.data) == (1, 0):  # MatI (and MATL) blobs nest a whole bundle of their own
         return fh4_model.Chunk(chunk.name, chunk.version, lift(chunk.data, vertices=False), chunk.meta)
+    if (chunk.name, chunk.version) == ("MNCL", (1, 0)):
+        return fh4_model.Chunk(chunk.name, (1, 1), manufacturer_colors_11(chunk.data), chunk.meta)
     rule = LIFTS.get(chunk.name)
     if rule is None or chunk.version == rule[1]:
         return chunk
@@ -78,6 +80,43 @@ def lift_chunk(chunk):
         raise ValueError(f"Unsupported {chunk.name} {chunk.version} in a Grub 1.0 bundle")
     tail = {"Mesh": IDENTITY_POSITION, "Modl": b"\0\0", "Skel": b"\0\0\0\0"}[chunk.name]
     return fh4_model.Chunk(chunk.name, rule[1], chunk.data + tail, chunk.meta)
+
+
+def manufacturer_colors_11(data):
+    """MNCL 1.0 -> 1.1 (manufacturercolors.bin): each layer's u16 id widens to u32 (FM6 and FH4 store 1.1).
+
+    Layout: u8 colour count; per colour a u8 layer count (2 for two-tone paints) and per layer the id (u16 in 1.0,
+    u32 in 1.1), three float RGB and a varint-length material path. Measured on ALF_Giulietta_11: FH2 780 bytes ->
+    FM6 798 (9 one-layer colours), every other byte identical."""
+    out = bytearray(data[:1])
+    for start, stop, layer in mncl_layers(data, 2):
+        out += data[start:layer] + struct.pack("<I", struct.unpack_from("<H", data, layer)[0]) + data[layer + 2:stop]
+    return bytes(out)
+
+
+def mncl_layers(data, id_size):
+    """(start, stop, id offset) of each MNCL layer record; ``start`` includes a colour's layer count byte."""
+    at, out = 1, []
+    for _ in range(data[0]):
+        layers, start = data[at], at
+        at += 1
+        for _ in range(layers):
+            layer = at
+            at += id_size + 12
+            length, shift = 0, 0
+            while True:
+                byte = data[at]
+                length |= (byte & 127) << shift
+                at += 1
+                shift += 7
+                if byte < 128:
+                    break
+            at += length
+            out.append((start, at, layer))
+            start = at
+    if at != len(data):
+        raise ValueError("Unexpected MNCL tail")
+    return out
 
 
 def lift(raw, *, vertices=True):

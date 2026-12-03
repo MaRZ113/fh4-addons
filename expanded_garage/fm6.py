@@ -378,10 +378,11 @@ def command(args):
     print(f"{len(report['cars'])} FM6 cars staged at {args.out.resolve()}")
 
 
-def verify_command(args):
+def verify_command(args, *, game="fm6", collision_version=13):
     report = fm7.verify_package(args.package, args.fh4_root)
-    if "fm6_database_sha256" not in report or report["unresolved_dependencies"]:
-        raise ValueError("Expected a complete FM6 package")
+    label = game.upper()
+    if f"{game}_database_sha256" not in report or report["unresolved_dependencies"]:
+        raise ValueError(f"Expected a complete {label} package")
     manifest = ET.parse(args.package / "work/zipmanifest.xml").getroot()
     mounts = {assets.key(entry.get("path", "")): entry.attrib for entry in manifest}
     uri = (args.package / "work/fh4.sqlite").resolve().as_uri() + "?mode=ro"
@@ -393,7 +394,7 @@ def verify_command(args):
             if rows != [(car["fh4_id"],)]:
                 raise ValueError(f"Wrong GameDB identity: {name}")
     for name, car in report["cars"].items():
-        if car["collision"]["source_version"] != 13:
+        if car["collision"]["source_version"] != collision_version:
             raise ValueError(f"Wrong source collision version: {name}")
         relative = f"media/cars/{name}.zip"
         path = args.package / "files" / relative
@@ -405,7 +406,7 @@ def verify_command(args):
         with ZipFile(path) as archive:
             bad = archive.testzip()
             if bad:
-                raise ValueError(f"Bad FM6 archive member: {name}/{bad}")
+                raise ValueError(f"Bad {label} archive member: {name}/{bad}")
             physics = archive.read("physicsdefinition.bin")
             version, = struct.unpack_from("<I", physics, 8)
             shape_count, = struct.unpack_from("<I", physics, 136)
@@ -424,7 +425,7 @@ def verify_command(args):
                 expected = (np.allclose(spindle, original, atol=0.002) if "rotated_meshes" in car["steering_basis"]
                             else fm6_motion.steering_basis_matches(spindle, original))
                 if not expected:
-                    raise ValueError(f"Wrong FM6 steering basis readback: {name}")
+                    raise ValueError(f"Wrong {label} steering basis readback: {name}")
             anchors = car.get("driver_anchors", {}).get("bones")
             if anchors:
                 rig = archive.read(f"scene/{name.casefold()}_skeleton.gr2")
@@ -441,7 +442,7 @@ def verify_command(args):
                     if (raw[:16] not in Source.granny_magics or struct.unpack_from("<3I", raw, 32) !=
                             (7, len(raw), zlib.crc32(raw[fm7.HEADER_SIZE:]))):
                         raise ValueError(f"Invalid animation container: {name}/{member}")
-    print(f"Verified {len(report['files'])} FM6 files for {len(report['cars'])} cars")
+    print(f"Verified {len(report['files'])} {label} files for {len(report['cars'])} cars")
 
 
 def validate_pc_swatch(raw):
