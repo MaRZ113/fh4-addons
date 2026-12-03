@@ -95,6 +95,15 @@ def shift_accepted(shift):
     return bool(shift) and (not shift["inferred"] or os.environ.get("EXPANDED_GARAGE_INFERRED_SHIFT") != "block")
 
 
+def clear_stale_slots(row):
+    """Unused gear slots past NumGears set to -1: FM4 race gearboxes pad them with -0.95, FM3
+    BMW_M5GameStop_09's 6-speed upgrade keeps 0.83 in slot 7 and FM4 PEU_207RC_07's stock 5-speed 0.82 in slot 6."""
+    if type(row.get("NumGears")) is not int:
+        return row
+    return {**row, **{f"GearRatio{i}": -1.0 for i in range(row["NumGears"], 9)
+                      if isinstance(row.get(f"GearRatio{i}"), float) and row[f"GearRatio{i}"] not in (-1, 0)}}
+
+
 def ratios(row, forward=None):
     count = row["NumGears"]
     if type(count) is not int or not 2 <= count <= 9 or forward is not None and forward + 1 != count:
@@ -139,7 +148,7 @@ class NativeDynamicsCompiler:
     def analyze(self, source):
         car = source.record("Data_Car")
         layout = source.record("Data_CarBody")
-        trans = source.stock("List_UpgradeDrivetrainTransmission")["record"]
+        trans = clear_stale_slots(source.stock("List_UpgradeDrivetrainTransmission")["record"])
         gearing = ratios(trans, car["NumGears"])
         for name in STEERING:
             if not finite_between(car.get(name), 0, 2000):
@@ -220,7 +229,7 @@ class NativeDynamicsCompiler:
         drive = source.record("Data_Drivetrain")["DrivetypeID"]
         body = source.record("Data_CarBody")
         weight = source.stock("List_UpgradeCarBodyWeight")["record"]["Mass"]
-        gears = ratios(transmission,car["NumGears"])
+        gears = ratios(clear_stale_slots(transmission),car["NumGears"])
         matches = []
         for profile in self.shift_profiles:
             if ((make,car["Displacement"],drive,car["EnginePlacementID"],len(gears)-1) !=

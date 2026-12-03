@@ -71,6 +71,13 @@ class NativeCarSceneContract:
                 # A stock row without a mesh is the bare body (NIS_Leaf_11: no stock wing, race wing optional):
                 # it stays the group's stock part with no models, so the upgrade group keeps one stock entry.
                 prior = self.selected.intersection(components)
+                if prior and not row["IsStock"] and any(
+                        part.family is family and part.label == label and part.components == components
+                        for part in self.parts):
+                    # The same variant listed twice at one level (FM4 PON_GTO_06 side skirts 83): kept once.
+                    self.unresolved.append({"table": family.table, "id": row["Id"], "label": label,
+                                            "reason": "duplicate source row of an already owned variant"})
+                    continue
                 if prior:
                     raise ValueError(f"Ambiguous FM4 upgrade geometry ownership: {sorted(prior)}")
                 self.selected.update(components)

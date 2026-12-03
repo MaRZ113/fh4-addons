@@ -1,6 +1,6 @@
 """Prepare source-owned hardpoints and native locator records."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from importlib.resources import files
 import json
@@ -51,6 +51,13 @@ def hardpoints(root, ir):
     for part in (0, 1, 2, 3, 9):
         if part in result and not any(result[part].meters):
             del result[part]
+    # A pair named the wrong way round (FM2 PRO_Spirra_06: headlightL at +X, its LF wheel at -X) is swapped by side.
+    if 5 in result and result[5].meters[0]:
+        left = result[5].meters[0] < 0
+        for a, b in ((0, 1), (2, 3)):
+            if a in result and b in result and (result[a].meters[0] < 0) != left and result[a].meters[0]:
+                result[a], result[b] = (replace(result[b], name=result[a].name, part_id=a),
+                                        replace(result[a], name=result[b].name, part_id=b))
     return result
 
 

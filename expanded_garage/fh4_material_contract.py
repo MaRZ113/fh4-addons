@@ -440,7 +440,8 @@ def surface_binding(label, component_kind="", component=""):
     if name == "misc" and component_kind == "cockpit" and part.startswith("hood"):
         return bind("exterior_misc/carpaint",fidelity="source_cockpit_hood_finish_unresolved",
                     compatibility="trial-compatible")
-    if re.fullmatch(r"material__\d+", name) and component_kind == "exterior" and part.startswith(("body", "bumper")):
+    # Default (`Material__N`) and stray LOD-named (`LOD1`: FM3 TOY_35_Supra_04 bumperFrameF LOD5) materials.
+    if re.fullmatch(r"material__\d+|lod\d+", name) and component_kind == "exterior" and part.startswith(("body", "bumper")):
         # 3ds Max default material left on a few far-LOD body triangles (FM3 SAL_11_S7R_02: 14-22 per LOD).
         return bind("exterior_misc/carpaint",fidelity="source_default_material_unresolved",
                     compatibility="trial-compatible")

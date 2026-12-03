@@ -674,7 +674,7 @@ def fh4_model_box(data, blob):
     raise ValueError("Modl blob without BBox")
 
 
-def driver_side_from(grouped):
+def driver_side_from(grouped, points=None):
     # The cabin set first; FH1 trucks and vans (KEN_T440_12, BUS_TOUR_12, FOR_F350SuperDuty_08) ship no LOD0 wheel
     # in the cockpit carbin, only the LOD1+ one in the main model, which motion already falls back to.
     for kind in ("cockpit", "exterior"):
@@ -682,6 +682,9 @@ def driver_side_from(grouped):
         if steering:
             break
     else:
+        if points and 9 in points:
+            # No drawn wheel (FH1 FOR_TaurusSHO_10): the authored steering hardpoint's side.
+            return "L" if points[9].meters[0] <= 0.05 else "R"
         raise ValueError("Driver side needs the source steering wheel geometry")
     x = float(np.median(np.concatenate([d.positions[:, 0] for d in steering])))
     if abs(x) <= 0.05:
@@ -1266,7 +1269,7 @@ def make_models(root, ir, identity, library):
         if systems.mirrored(a.meters, b.meters):
             points.update(filled)
     attachments, animation_payloads, motion = native_rig.bind_motion(aliases,ir,bones,points,grouped)
-    driver_side = driver_side_from(grouped)
+    driver_side = driver_side_from(grouped, points)
     if not any(bone.name == "boneSteeringWheelSpindle" for bone in bones):
         reasons = [item["reason"] for item in motion.get("unresolved", []) if item.get("role") == "steering"]
         raise ValueError("Driver anchors need the steering spindle bone: "
@@ -1349,7 +1352,7 @@ def make_models(root, ir, identity, library):
                     raise ValueError("Inconsistent material semantics during scene emission: "
                                      f"{kind}/{key}/{draw.name} {draw.source_material!r} binds {mat.member}, "
                                      f"draw carries {draw.target_material}")
-                materials[(kind,key,draw.source_material)] = {"role":kind,"component":key,"source":draw.source_material,
+                materials[(kind,key,draw.source_material,mat.member)] = {"role":kind,"component":key,"source":draw.source_material,
                     "member":mat.member,"category":mat.use.value,"drive_resolved":mat.drive_resolved,
                     "fidelity":mat.fidelity,"trial_compatibility":mat.trial_compatibility}
             supported = sorted({d.target_material for d in draws})

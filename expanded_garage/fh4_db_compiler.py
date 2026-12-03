@@ -11,7 +11,7 @@ from zipfile import ZipFile
 from .database_graph import DatabaseGraph, ident
 from .fh4_data_car import NativeDataCarContract, wheel_load_contract
 from .fh4_db import snapshot
-from .fh4_dynamics import NativeDynamicsCompiler, shift_accepted, TARGET_FIELDS, aero_offsets, drive_class, localized_rows, ratios
+from .fh4_dynamics import NativeDynamicsCompiler, shift_accepted, TARGET_FIELDS, aero_offsets, drive_class, localized_rows, ratios, clear_stale_slots
 from .fh4_trial_dynamics import TrialDynamics
 from .fh4_presentation import NativeLocalization, generate_art
 from .fh4_scene_contract import FAMILIES, NativeCarSceneContract
@@ -114,9 +114,14 @@ class Vehicle:
     identity: dict
 
 
+# Source makes FH4 files under another make, with no logo of their own in the source game: FH1's "VIP"
+# (DOD_ViperSRT10ACRX_12, SRT Viper) is Dodge in FH4 (native DOD_ViperSRT10ACR_08).
+MAKE_ALIASES = {"VIP": "DOD"}
+
+
 def register_manufacturer(graph, src, locale):
     make = src.record("List_CarMake")
-    code = make["ManufacturerCode"]
+    code = MAKE_ALIASES.get(make["ManufacturerCode"].upper(), make["ManufacturerCode"])
     matches = graph.db.execute("SELECT ID FROM List_CarMake WHERE ManufacturerCode=? COLLATE NOCASE",
                                (code,)).fetchall()
     if len(matches) > 1:
@@ -420,11 +425,7 @@ def compile_vehicle(graph, vehicle, locale, tires, dynamics, buckets, families, 
             continue
         row = entry["record"]
         if table == "List_UpgradeDrivetrainTransmission":
-            if not row["IsStock"] and type(row.get("NumGears")) is int:
-                # FM4 race gearboxes pad unused slots with -0.95 (stock rows use -1, as FH4 does); FM3
-                # BMW_M5GameStop_09's 6-speed upgrade keeps a stale 0.83 in slot 7.
-                row = {**row, **{f"GearRatio{i}": -1.0 for i in range(row["NumGears"], 9)
-                                 if isinstance(row.get(f"GearRatio{i}"), float) and row[f"GearRatio{i}"] not in (-1, 0)}}
+            row = clear_stale_slots(row)
             ratios(row, original["NumGears"] if row["IsStock"] else None)
         _, cols = graph.schema(table)
         lookup = {col.casefold(): col for col in cols}

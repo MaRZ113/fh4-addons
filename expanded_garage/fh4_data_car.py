@@ -19,6 +19,19 @@ def wheel_load_contract(mass, level):
     return {"Mass":mass,"MassLevel":level,"relative_mass_factor":WHEEL_MASS_LEVELS[level]}
 
 
+def body_covers_wheels(src):
+    """A one-piece body as wide as the front track (FM3 AUD_R15Ultimate_09: LMP roadster, every panel in `body`).
+    Single-seaters' bodies end well inside their wheels."""
+    from .fh4_vehicle_systems import hardpoints
+    bodies = [part for model in src.ir["sections"]["geometry"]["data"]["models"] if model["role"].startswith("exterior")
+              for part in model["components"] if part["name"].casefold() == "body" and "bounds_min" in part]
+    points = hardpoints(src.root, src.ir)
+    if not bodies or 5 not in points:
+        return False
+    half = max(max(abs(part["bounds_min"][0]), abs(part["bounds_max"][0])) for part in bodies)
+    return half >= abs(points[5].meters[0])
+
+
 class NativeDataCarContract:
     def __init__(self, db, *, imported=()):
         self.db = db
@@ -89,7 +102,9 @@ class NativeDataCarContract:
             closed = {"body", "glassf"} <= components and ("glassr" in components or {"glasslf", "glassrf"} <= components)
             # Covered front wheels: a front bumper, or a hood on a closed shell whose bumpers are moulded into
             # the body (FM3 AUD_A4Touring_08, a DTM silhouette).
-            covered = any(p.startswith(("bumperf", "hood")) for p in components)
+            # A fully glazed shell covers its wheels too (FM4 AUD_3_R18TDI_11: LMP coupe, bumpers in the body).
+            covered = (any(p.startswith(("bumperf", "hood")) for p in components) or closed
+                       or body_covers_wheels(src))
             if not covered or "body" not in components:
                 raise ValueError("Source body closure and wheel coverage need a native classification")
             if not closed:

@@ -35,7 +35,8 @@ MIN_CONSTANT_ROWS = 20
 
 # Measured geometry is not clamped: FH1 KEN_T440_12 (7.0 m) and BUS_TOUR_12 (8.3 m) exceed the longest native
 # wheelbase (6.7 m), and a clamped wheel position no longer matches the hub bones of the model.
-GEOMETRY_TABLES = {"CarPartPositions", "Data_CarBody"}
+# Mass and balance are measured too: FM4 FIA_Coupe_00 carries 68 % on the front axle (FH4 natives 28-67 %).
+GEOMETRY_TABLES = {"CarPartPositions", "Data_CarBody", "List_UpgradeCarBodyWeight"}
 
 
 def exempt(column):

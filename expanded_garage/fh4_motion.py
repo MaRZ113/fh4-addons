@@ -277,6 +277,18 @@ def compile_motion(alias, ir, bones, points, grouped):
                                   "source":points[9].source_asset if 9 in points else None}
         except ValueError as error:
             report["unresolved"].append({"role":"steering","reason":str(error)})
+    elif 9 in points:
+        # Steering wheel drawn only with a filtered material (FH1 FOR_TaurusSHO_10: `blur_lip` on every LOD):
+        # the bone at the authored hardpoint on the median column axis, with no mesh of its own.
+        pivot = tuple(map(float, points[9].meters))
+        z = np.array(MEDIAN_COLUMN_AXIS)
+        q = np.array((-z[1], z[0], 0., 1. + z[2]))
+        rotation = tuple(map(float, q / np.linalg.norm(q)))
+        i = len(bones)
+        bones += [Bone("boneSteeringWheel",1,pivot,rotation),Bone("boneSteeringWheelSpindle",i)]
+        report["steering"] = {"bone":"boneSteeringWheelSpindle", "pivot_m":pivot, "authored_pivot_m":pivot,
+                              "pivot_source":"hardpoint-without-geometry", "axis_vehicle":z.tolist(),
+                              "runtime":"unverified", "source":points[9].source_asset}
     else:
         report["unresolved"].append({"role":"steering","reason":"Missing source steering geometry or hardpoint"})
     ranges = gauge_ranges(ir)
