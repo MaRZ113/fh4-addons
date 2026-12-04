@@ -2,6 +2,8 @@
 
 from hashlib import sha256
 from io import BytesIO
+import os
+from pathlib import Path
 import struct
 from zipfile import ZipFile
 
@@ -196,4 +198,60 @@ def write_thumbnails(root,car_id,source_asset,width,height,rgba):
         target.write_bytes(payload)
         records.append({"path":path,"sha256":sha256(payload).hexdigest(),"source":source_asset,
                         "kind":"thumbnail_archive","car_id":car_id,"hires":bool(hires),"directory":directory})
+    return records
+
+
+def preferred_directory():
+    """Thumbnails that win over the source game's art: the game's own GarageThumbnail renders imported from the
+    save (`fh4_save_thumbnails`) or a placeholder, one `<MediaName>.png` each. EXPANDED_GARAGE_THUMBNAILS (a
+    directory, or `off`); default %LOCALAPPDATA%/expanded-garage/thumbnails."""
+    setting = os.environ.get("EXPANDED_GARAGE_THUMBNAILS")
+    if setting == "off":
+        return None
+    if setting:
+        return Path(setting)
+    base = os.environ.get("LOCALAPPDATA")
+    return (Path(base) if base else Path.home() / ".cache") / "expanded-garage" / "thumbnails"
+
+
+def preferred_thumbnail(media_name):
+    directory = preferred_directory()
+    path = directory / f"{media_name}.png" if directory else None
+    return path if path and path.is_file() else None
+
+
+def preferred_logo(code, kind):
+    """`<preferred dir>/manufacturers/<code>_<small|large>.png` for a make whose source game ships no logo
+    (FH1's tour bus make BUS)."""
+    directory = preferred_directory()
+    path = directory / "manufacturers" / f"{code}_{kind}.png" if directory else None
+    return path if path and path.is_file() else None
+
+
+def framed_archives(car_id, image):
+    """{(path, hires): {member: swatch}} from an image already in FH4's own frame (816x459, straight alpha, as the
+    game writes GarageThumbnail_<id>_<time>.bigThumb.png): resized only, never re-cropped."""
+    image = image.convert("RGBA")
+    return {(path, bool(hires)): {f"Thumbnail_{car_id}_{name}.swatchbin":
+                                  native_swatch(image, (w * (2 if hires else 1), h * (2 if hires else 1)),
+                                                straight_alpha=True)
+                                  for name, (w, h) in FLAVORS}
+            for hires, path in enumerate(thumbnail_archives(car_id))}
+
+
+def write_framed_thumbnails(root, car_id, png):
+    """Both mounted archives of `car_id` from a preferred thumbnail file; records as `write_thumbnails`."""
+    data = Path(png).read_bytes()
+    with Image.open(BytesIO(data)) as image:
+        archives = framed_archives(car_id, image)
+    records = []
+    for (path, hires), members in archives.items():
+        payload, _ = fh4_archive.pack(members)
+        directory = audit_archive(payload, car_id, hires)
+        target = Path(root) / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(payload)
+        records.append({"path": path, "sha256": sha256(payload).hexdigest(),
+                        "source": "preferred:" + sha256(data).hexdigest(), "kind": "thumbnail_archive",
+                        "car_id": car_id, "hires": hires, "directory": directory})
     return records

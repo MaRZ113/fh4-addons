@@ -13,7 +13,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from . import fh4_archive, fh4_model
-from .fh4_thumbnail import write_thumbnails
+from .fh4_thumbnail import preferred_logo, preferred_thumbnail, write_framed_thumbnails, write_thumbnails
 from .vehicle_ir import read_asset, sha256 as file_sha
 
 
@@ -315,16 +315,35 @@ def generate_art(output, vehicles, manufacturers, checkout=None):
         source = vehicle.ir["sections"]["physics"]["data"]["tables"]["List_CarMake"][0]["record"]
         code = source["ManufacturerCode"]
         textures = vehicle.ir["presentation"]["textures"]
-        jobs = [(next((t for t in textures if t["name"].startswith("thumbnails/")), None), None)]
+        preferred = preferred_thumbnail(vehicle.identity["media_name"])
+        if preferred:
+            # The game's own render (or a placeholder until the car is bought) wins over the source art.
+            emitted.extend(write_framed_thumbnails(output, car, preferred))
+        jobs = [] if preferred else [(next((t for t in textures if t["name"].startswith("thumbnails/")), None), None)]
         if code in manufacturers and code not in brands:
             brands.add(code)
             for kind, folder in (("small", "manufacturer_logos_i"), ("large", "manufacturer_logos_lg")):
                 # FM3 has no manufacturer_logos_lg and FM2 neither _i nor _lg: the plain manufacturer_logos one.
                 fallback = "/manufacturer_logos/"
                 jobs.append((next((t for t in textures if f"/{folder}/" in t["name"]), None)
-                             or next((t for t in textures if fallback and fallback in t["name"]), None),
+                             or next((t for t in textures if fallback and fallback in t["name"]), None)
+                             or preferred_logo(code, kind),
                              f"media/expanded_garage/manufacturers/{code}_{kind}.swatchbin"))
         for resource, target in jobs:
+            if isinstance(resource, Path):
+                # A make without source art: the logo file from the preferred folder.
+                from PIL import Image
+                with Image.open(resource) as image:
+                    image = image.convert("RGBA")
+                    width, height, rgba = image.width, image.height, image.tobytes()
+                payload = swatch(target, width, height, rgba)
+                path = output / target
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(payload)
+                emitted.append({"path": target, "sha256": sha256(payload).hexdigest(),
+                                "source": "preferred:" + file_sha(resource), "size": len(payload),
+                                "dimensions": (width, height)})
+                continue
             if codec is None or resource is None:
                 missing.append(target or f"Vehicle {car} native thumbnail pair")
                 continue
