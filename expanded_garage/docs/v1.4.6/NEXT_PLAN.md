@@ -1706,3 +1706,14 @@ Miura FM2 — дубль родной машины FH4. Флот побайтн�
   туристический автобус, Express Cargo, PT Cruiser, Durango, ShowCase 500 Abarth, Explorer, F-350, Focus ZX4,
   Taurus SHO, Yukon XL, Kenworth T440, ShowCase 205 T16, Camry, Corolla DX, RAV4, Ultima GTR, XC70, Beetle 04,
   IE Corrado). В игре не проверялась.
+- **wave-fh1-b** (2026-12-04): 21 машина FH1 без превью в источнике, 171 файл, хэши совпали; в базе 898 машин
+  (98 `EG_`). Превью — временные заглушки (модель, марка, год) из папки предпочтительных превью
+  (`fh4_thumbnail.preferred_directory`, по умолчанию `%LOCALAPPDATA%/expanded-garage/thumbnails/<MediaName>.png`);
+  марки без логотипа в FH1 (BUS, KEN) — текстовые логотипы `manufacturers/<код>_small|large.png` там же.
+  Настоящее превью: купить машину стоковой в заводском цвете, затем
+  `python -B .scratch/waves/thumbs_install.py <оверлей>` (`fh4_save_thumbnails`: самый свежий
+  `GarageThumbnail_<CarId>` из сейва → предпочтительная папка и `RC<id>.zip`/`RC<id>HiRes.zip`, оверлеем).
+  Вне волны только Taurus SHO (нет меша руля). 16 снимков уже купленных машин отложены
+  (`.scratch/waves/install-thumbs-01/pending`): часть снята на ранних сборках (хромированные RUF CTR2 и S7R).
+  Фоновая сборка FM4 ночью оборвалась вместе с сессией приложения, и `run_wave` отметил 183 несобранные машины
+  готовыми; теперь отметка ставится только при `validation.json`, сборка возобновлена.
