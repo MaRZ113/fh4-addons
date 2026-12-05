@@ -9,6 +9,9 @@ from .vehicle_ir import media_name
 
 ID_MIN, ID_MAX = 12000, 19999
 FH1_PILOT_ID_MIN = 12040
+# Tables whose primary key fh4_db_compiler sets to the car ordinal.
+CAR_KEYED_TABLES = ("List_Wheels", "CarRarities", "Data_Car_Buckets", "Data_Engine", "Data_Drivetrain",
+                    "CameraOverrides", "Data_Motor")
 
 
 def snapshot(path):
@@ -33,6 +36,12 @@ def reserve(registry, target, vehicle):
         content = base.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='OnDiscContent'").fetchone()
         occupied = {r[0] for r in base.execute("SELECT Id FROM Data_Car UNION SELECT ModelId FROM Data_Car"
                                                + (" UNION SELECT Id FROM OnDiscContent" if content else ""))}
+        # Every other table the compiler keys by the car ordinal: FH4 ships 721 List_Wheels rows (aftermarket and
+        # stock rims, SUB_BRZ_13 = 12240) inside the Expanded Garage range.
+        for table in CAR_KEYED_TABLES:
+            pk = [r[1] for r in base.execute(f"PRAGMA table_info({table})") if r[5] == 1]
+            if pk:
+                occupied.update(r[0] for r in base.execute(f"SELECT {pk[0]} FROM {table}"))
         if base.execute("SELECT 1 FROM Data_Car WHERE MediaName = ? COLLATE NOCASE", (alias,)).fetchone():
             raise ValueError(f"Target database already has the MediaName {alias}. Use a pristine baseline.")
         body_ids = {r[0] for r in base.execute("SELECT Id FROM Data_CarBody")}
