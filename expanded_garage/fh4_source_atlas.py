@@ -450,6 +450,46 @@ def rim_logo_mask(pixels):
     return mask
 
 
+def rim_logo_cover(pixels, base):
+    """(alpha 0..1, RGB) of the FM4 rim logos with clean edges. Coloured logos (Integra red H): each logo takes
+    the median colour of its saturated core, and its edge texels (red blended with the light cap) an alpha from
+    their saturation against the core's, so no cap-grey fringe stays opaque over the paint. Bright uncoloured
+    emblems (Suzuki/Toyota chrome) keep the binary mask, away from coloured logos and without 1-4 texel lines."""
+    from PIL import Image, ImageFilter
+    from scipy import ndimage
+    rgb = pixels[..., :3].astype(np.float32)
+    chroma = rgb.max(-1) - rgb.min(-1)
+    lum = rgb @ np.array([0.299, 0.587, 0.114], np.float32)
+    alpha = np.zeros(chroma.shape, np.float32)
+    colour = rgb.copy()
+    core = ndimage.binary_erosion(chroma > 60)
+    labels, count = ndimage.label(core)
+    if count:
+        near = ndimage.distance_transform_edt(labels == 0, return_distances=False, return_indices=True)
+        owner = labels[near[0], near[1]]
+        region = ndimage.binary_dilation(core, iterations=3)
+        for i in range(1, count + 1):
+            texels = labels == i
+            if texels.sum() < 12:
+                continue
+            mine = region & (owner == i)
+            colour[mine] = np.median(rgb[texels], axis=0)
+            alpha[mine] = np.clip(chroma[mine] / max(float(np.median(chroma[texels])), 1.0), 0, 1)
+    # Brighter than the rim level itself (`base`, sRGB luminance), not just than the neighbourhood: the rim texels
+    # around dark letters and hexagons (RUF, SX4) are brighter than their blurred surroundings but are rim.
+    bright = (lum > base + 25) & ~ndimage.binary_dilation(chroma > 25, iterations=4)
+    image = (Image.fromarray(bright.astype(np.uint8) * 255).filter(ImageFilter.MinFilter(5)).filter(ImageFilter.MaxFilter(5))
+             .filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.MinFilter(3)))
+    bright = np.asarray(image) > 0
+    holes, count = ndimage.label(ndimage.binary_fill_holes(bright) & ~bright)
+    if count:
+        sizes = ndimage.sum(np.ones_like(bright), holes, range(1, count + 1))
+        bright |= np.isin(holes, 1 + np.flatnonzero(sizes < 0.03 * bright.size))
+    alpha = np.where(bright, 1.0, alpha)
+    colour = np.where(bright[..., None], rgb, colour)
+    return alpha, colour
+
+
 def rim_paint_layer(pixels, base, scale):
     """RGBA layer over the rim paint (carpaint_standard livery blend: paint x (1 - alpha) + layer). Shading:
     black with alpha 1 - texel/rim level in linear light, so any paint (the FM4 stock colour or the player's)
@@ -466,9 +506,16 @@ def rim_paint_layer(pixels, base, scale):
         # paint; the soft baked gradients that read as unpainted patches under the player's paint are dropped.
         t = np.clip((shade - 0.5) / 0.3, 0, 1)
         shade = shade * t * t * (3 - 2 * t)
+    out = np.zeros(pixels.shape[:2] + (4,), np.uint8)
+    if os.environ.get("EXPANDED_GARAGE_RIM_LOGO_LINES") == "off":
+        # Soft-edged logos (rim_logo_cover): premultiplied over black shading, alpha = logo + shade outside it.
+        cover, logo_rgb = rim_logo_cover(pixels, base)
+        colour = srgb_to_linear(logo_rgb / 255) * scale
+        out[..., :3] = np.round(255 * np.clip(colour * cover[..., None], 0, 1) ** (1 / 2.2))
+        out[..., 3] = np.round(255 * (cover + (1 - cover) * shade))
+        return out
     logo = rim_logo_mask(pixels)
     colour = srgb_to_linear(rgb) * scale
-    out = np.zeros(pixels.shape[:2] + (4,), np.uint8)
     out[..., :3] = np.where(logo[..., None], np.round(255 * np.clip(colour, 0, 1) ** (1 / 2.2)), 0)
     out[..., 3] = np.round(255 * np.where(logo, 1.0, shade))
     return out
