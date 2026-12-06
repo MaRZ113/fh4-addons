@@ -453,6 +453,8 @@ def rim_paint_layer(pixels, base, scale):
     lum = srgb_to_linear(rgb @ np.array([0.299, 0.587, 0.114], np.float32))
     level = float(srgb_to_linear(np.float32(base / 255)))
     shade = np.clip(1 - lum / max(level, 1e-4), 0, 1)
+    if os.environ.get("EXPANDED_GARAGE_RIM_LAYER_SHADE") == "off":
+        shade = np.zeros_like(shade)   # logos only: the paint (stock or the player's) stays clean
     logo = rim_logo_mask(pixels)
     colour = srgb_to_linear(rgb) * scale
     out = np.zeros(pixels.shape[:2] + (4,), np.uint8)
