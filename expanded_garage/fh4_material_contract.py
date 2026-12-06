@@ -146,6 +146,14 @@ RIM_SOLID_FINISH = ({} if _os.environ.get("EXPANDED_GARAGE_RIM_FINISH") == "pres
                     else {0x74226c85: 1.0, 0x99cc69b1: 0.0, 0x86ef8fb1: 0.5, 0x2a57c2b6: 0.65})
 RIM_PAINT_SURFACES = (set() if _os.environ.get("EXPANDED_GARAGE_RIM_PAINT") == "off"
                       else {"rim", "outer_rim"})
+# Rim paint A/B per surface (2026-12-06): native rim MatIs carry no parameters at all (paint_white 70,
+# paint_matteblack 863, metalicpaint_* ~200 stock wheels) or, on wheel_paint, only colour and finish values; ours
+# carried the whole library block, texture slots included (0x3fdd205b is Prismacolor's flake normal). On the
+# fleet-ao-10 screenshots the bare paint_matteblack barrel took Prismacolor fully, the overridden face did not.
+# EXPANDED_GARAGE_RIM_AB="rim=wheelmaterials/metalicpaint_lightgrey:none;outer_rim=wheelmaterials/paint_white:colour":
+# per surface the preset and its MatI: none (no parameters, as native) or colour (only the base colour).
+RIM_AB = {name.strip(): tuple(rest.split(":")) for name, rest in
+          (item.split("=") for item in _os.environ.get("EXPANDED_GARAGE_RIM_AB", "").split(";") if item.strip())}
 # Inside one carpaint_standard MatI the diffuse switch replaces the paint with the texture colour (fleet-ao-09:
 # aluminium under black pearl; fleet-ao-10: the alpha layer drew every rim black). Native liveries are separate
 # models over the paint; the FM4 rim atlas rides over the rim the same way: copies of the rim triangles
@@ -256,6 +264,8 @@ def surface_binding(label, component_kind="", component=""):
         return bind(GRILLE_MESH, MaterialUse.FIDELITY, True, fidelity="source_grille_mask")
     if source == "wheel" and name in RIM_LAYERS:
         return bind(EXTERIOR_STICKER, MaterialUse.FIDELITY, True, fidelity="source_wheel_layer")
+    if source == "wheel" and name in RIM_AB:
+        return bind(RIM_AB[name][0], MaterialUse.RUNTIME, fidelity="source_wheel_paint_ab")
     if source == "wheel" and name in RIM_PAINT_SURFACES:
         return bind(RIM_PAINT, MaterialUse.RUNTIME, fidelity="source_wheel_paint")
     if source == "wheel":

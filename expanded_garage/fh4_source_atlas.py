@@ -15,7 +15,7 @@ import numpy as np
 from . import fh4_mtpr
 from .fh4_material_contract import (ATLAS_PLASTIC_GLOSS, BRAKE_ATLAS_GLOSS, EXTERIOR_ATLAS_GLOSS,
                                     EXTERIOR_ATLAS_MATERIAL, EXTERIOR_ATLAS_PLASTIC, EXTERIOR_STICKER, GRILLE_MESH,
-                                    COCKPIT_ATLAS_MATERIAL, RIM_PAINT, RIM_PAINT_COLOR, RIM_PAINT_DIFFUSE,
+                                    COCKPIT_ATLAS_MATERIAL, RIM_AB, RIM_PAINT, RIM_PAINT_COLOR, RIM_PAINT_DIFFUSE,
                                     RIM_LAYERS, RIM_PAINT_TEXTURE_SWITCH, RIM_SOLID_FINISH, SHARED_FRAME_GLOSS,
                                     STRIPE_PAINT, TINTED_LENSES, WHEEL_ATLAS_GLOSS, WHEEL_ATLAS_SURFACES, atlas_source)
 
@@ -554,6 +554,19 @@ def parameters(root, ir, alias, library, grouped):
             diffuse = textures.swatch(suffix, "rimlayer", rim_scale, base=level)
             opacity = textures.swatch(suffix, "rimlayeralpha", rim_scale, base=level)
             out[key] = badge_parameters(library, diffuse, opacity, RIM_LAYER_GLOSS)
+            continue
+        if source == "wheel" and name in RIM_AB:
+            # A/B: no MatI parameters (native) or only the FM4 base colour.
+            if RIM_AB[name][1] == "none":
+                continue
+            from .fh4 import library_mtpr
+            body, version = library_mtpr(library, member)
+            colour = rim_paint_colour(textures.pixels(suffix), grouped, name, far, scale)
+            if colour is None:
+                continue
+            records, trailer = fh4_mtpr.parse(body, version)
+            only = fh4_mtpr.build([r for r in records if r[0] == RIM_PAINT_COLOR], trailer, version)
+            out[key] = (tuple(version), fh4_mtpr.patch(only, {RIM_PAINT_COLOR: colour}, version))
             continue
         if library_member == RIM_PAINT:
             # Paint colour: the FM4 rim level (the player's rim paint replaces it), solid finish; the atlas rides
