@@ -152,8 +152,10 @@ RIM_PAINT_SURFACES = (set() if _os.environ.get("EXPANDED_GARAGE_RIM_PAINT") == "
 # fleet-ao-10 screenshots the bare paint_matteblack barrel took Prismacolor fully, the overridden face did not.
 # EXPANDED_GARAGE_RIM_AB="rim=wheelmaterials/metalicpaint_lightgrey:none;outer_rim=wheelmaterials/paint_white:colour":
 # per surface the preset and its MatI: none (no parameters, as native) or colour (only the base colour).
+# Default since rim-ab-04 (owner, 2026-12-07: paints fully under Prismacolor and matte, stock FM4 tone kept).
+RIM_AB_DEFAULT = "rim=wheelmaterials/metalicpaint_lightgrey:colour;outer_rim=wheelmaterials/metalicpaint_lightgrey:colour"
 RIM_AB = {name.strip(): tuple(rest.split(":")) for name, rest in
-          (item.split("=") for item in _os.environ.get("EXPANDED_GARAGE_RIM_AB", "").split(";") if item.strip())}
+          (item.split("=") for item in (_os.environ.get("EXPANDED_GARAGE_RIM_AB", RIM_AB_DEFAULT) if _os.environ.get("EXPANDED_GARAGE_RIM_AB") != "legacy" else "").split(";") if item.strip())}
 # Inside one carpaint_standard MatI the diffuse switch replaces the paint with the texture colour (fleet-ao-09:
 # aluminium under black pearl; fleet-ao-10: the alpha layer drew every rim black). Native liveries are separate
 # models over the paint; the FM4 rim atlas rides over the rim the same way: copies of the rim triangles

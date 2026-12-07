@@ -435,7 +435,7 @@ def rim_logo_mask(pixels):
     blur = np.asarray(Image.fromarray(np.clip(lum, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(6)),
                       np.float32)
     bright = lum - blur > 30
-    if os.environ.get("EXPANDED_GARAGE_RIM_LOGO_LINES") == "off":
+    if os.environ.get("EXPANDED_GARAGE_RIM_LOGO_LINES", "off") == "off":
         # Thin bright lines (the 1-2 texel highlight between the Integra cap and its dark groove) are shading
         # edges, not emblems: an opening drops them from the brightness test; coloured logos stay whole.
         bright = np.asarray(Image.fromarray(bright.astype(np.uint8) * 255).filter(ImageFilter.MinFilter(5))
@@ -501,13 +501,13 @@ def rim_paint_layer(pixels, base, scale):
     shade = np.clip(1 - lum / max(level, 1e-4), 0, 1)
     if os.environ.get("EXPANDED_GARAGE_RIM_LAYER_SHADE") == "off":
         shade = np.zeros_like(shade)   # logos only: the paint (stock or the player's) stays clean
-    elif os.environ.get("EXPANDED_GARAGE_RIM_LAYER_SHADE") == "dark":
+    elif os.environ.get("EXPANDED_GARAGE_RIM_LAYER_SHADE", "dark") == "dark":
         # Only the deep detail (grooves, gaps, dark emblem grounds: under ~40% of the rim level) darkens the
         # paint; the soft baked gradients that read as unpainted patches under the player's paint are dropped.
         t = np.clip((shade - 0.5) / 0.3, 0, 1)
         shade = shade * t * t * (3 - 2 * t)
     out = np.zeros(pixels.shape[:2] + (4,), np.uint8)
-    if os.environ.get("EXPANDED_GARAGE_RIM_LOGO_LINES") == "off":
+    if os.environ.get("EXPANDED_GARAGE_RIM_LOGO_LINES", "off") == "off":
         # Soft-edged logos (rim_logo_cover): premultiplied over black shading, alpha = logo + shade outside it.
         cover, logo_rgb = rim_logo_cover(pixels, base)
         colour = srgb_to_linear(logo_rgb / 255) * scale
@@ -538,7 +538,7 @@ def rim_median_srgb(pixels, grouped, name, far):
                  np.clip((uv[:, 0] * width).astype(int), 0, width - 1), :3].astype(np.float32) / 255
     # EXPANDED_GARAGE_RIM_LEVEL=p<N>: the N-th percentile, the rim's unshaded level (the median sits in the baked
     # shading: Integra 0.33 linear against 0.63 on its spokes; native FH4 Acura preset 0.41 after PaintScale).
-    level = os.environ.get("EXPANDED_GARAGE_RIM_LEVEL", "")
+    level = os.environ.get("EXPANDED_GARAGE_RIM_LEVEL", "p80")
     if level.startswith("p"):
         return np.percentile(rgb, float(level[1:]), axis=0)
     return np.median(rgb, axis=0)
