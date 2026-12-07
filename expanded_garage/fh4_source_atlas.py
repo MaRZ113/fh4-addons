@@ -601,7 +601,7 @@ def parameters(root, ir, alias, library, grouped):
         if source in ATLASES:
             suffix = ATLASES[source][1 if far else 0]
             if textures.pixels(suffix) is None:
-                suffix = ATLASES[source][0]
+                suffix = ATLASES[source][0 if far else 1]   # the other LOD's atlas (FM2: wheel.xds only)
         else:
             suffix = GRILLE_SOURCES[source]
         scale = wheel_scales.get(name, 1.0) if source == "wheel" else 1.0

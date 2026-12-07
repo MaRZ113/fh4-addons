@@ -2028,7 +2028,7 @@ def rim_layer_overlays(root, ir, draws):
     FM4 rim atlas's shading and logos over the paintable rim, as native livery models lie over the body paint.
     Only for cars whose IR carries the wheel atlas (no sticker without its texture)."""
     from .fh4_material_contract import RIM_LAYERS, surface_binding as bind_surface
-    if not RIM_LAYERS or raw_member(root, ir, "/wheel_lod0.xds") is None:
+    if not RIM_LAYERS or (raw_member(root, ir, "/wheel_lod0.xds") or raw_member(root, ir, "/wheel.xds")) is None:
         return []
     out = []
     for d in list(draws):
