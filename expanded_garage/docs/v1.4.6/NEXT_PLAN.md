@@ -1760,3 +1760,12 @@ EG_RUF_CTR2_95.zip (база не менялась, базовая пересб�
   сборка без переменных побайтно равна установленной rim-ab-04. Центральная крышка SX4 — техника FM4
   `wheel_emblem` на текстурированном бейдже, не перекрашивается, как нативные wheel_badge/emblem. Осталось:
   пересобрать диски флота волнами, ближний диск FM2 без `wheel_lod0.xds`.
+- **Флот пересобран с дисками ab-04** (2026-12-07/08, `.scratch/waves/rebuild_rims.py <wave>`: компиляция поверх
+  снимка и реестра своей волны, ставятся только изменённые архивы, overlay `rims-<wave>`; хеши совпали):
+  wave-fh1 61, wave-fh1-b 19 из 21, wave-fm3 64, wave-fm2 80, wave-fm4 246. GameDB везде прежняя. У FM2 кроме
+  дисков изменились ближние детали (кузов, тормоза, капот, фары): FM2 везёт один атлас на материал, и до
+  a32e4e8 ближний LOD не находил `*_lod0.xds` и терял цвет FM; теперь берёт атлас другого LOD.
+- **Пилоты** (`.scratch/waves/rebuild_pilots.sh`, overlay `rims-pilots`, 11 архивов): BMW M3 GTR, GTX1, Apollo,
+  Leaf, S281, Prius (fleet-ao-13), Cayman (cayman-16: `EXTERIOR_AO=smooth`, реестр cayman-15), Aveo, 550
+  Maranello, LMP01, S7R (fm3-unique-08: `smooth`, реестр fm3-unique-02, кэш fm3-unique-03). Изменились только
+  колесо и слой диска. CTR2, Integra, SX4 побайтно равны установленной rim-ab-04.
