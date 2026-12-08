@@ -680,6 +680,17 @@ def wheel_paint_scales(root, ir):
     return scales
 
 
+def cabin_badge_scale(root, ir):
+    """FM4 `cockpit_badge` texel scale (linear; shared Normal.xml 0.5, the car's ShaderSettings.xml first), as the
+    other cabin classes get it in fh4.cockpit_atlas_parameters. Unscaled, the AST_Vanquish_01 horn-pad wings (atlas
+    fill 95, pad 98 under bump_plastic x 0.3) rendered three times the pad's brightness: a grey filled badge where
+    FM4 shows light strokes on the dark pad (owner, fix-07). EXPANDED_GARAGE_CABIN_BADGE_SCALE=off: 1."""
+    if os.environ.get("EXPANDED_GARAGE_CABIN_BADGE_SCALE") == "off":
+        return 1.0
+    from .fh4 import cockpit_texel_scales, raw_member
+    return min(1.0, max(0.0, cockpit_texel_scales(raw_member(root, ir, "/shadersettings.xml")).get("badge", 1.0)))
+
+
 def parameters(root, ir, alias, library, grouped):
     """(car-wide {(MatI name, library member): (version, MTPR)}, {(kind, component): {...}} per-component
     lens tints, {archive member: swatchbin}) for every surface bound to an FM4 source texture."""
@@ -789,7 +800,8 @@ def parameters(root, ir, alias, library, grouped):
             out[key] = _block(library, library_member, {
                 "CH1DiffColTextureSwitchBool": 1, "CH1NormalMapSwitchBool": 0, "CH1LocalAOSwitchBool": 0,
                 "CH1OpacityMaskSwitchBool": 0, "DiffuseColorGroupColorParam": (1.0, 1.0, 1.0, 1.0),
-                "GlossA_floatVal": CABIN_BADGE_GLOSS, "GlossB_floatVal": CABIN_BADGE_GLOSS}, {DIFFUSE: diffuse})
+                "GlossA_floatVal": CABIN_BADGE_GLOSS, "GlossB_floatVal": CABIN_BADGE_GLOSS,
+                "DiffTintColorParam": (*(cabin_badge_scale(root, ir),) * 3, 1.0)}, {DIFFUSE: diffuse})
         elif library_member == GRILLE_MESH:
             out[key] = _block(library, library_member, {"CH1OpacityMaskSwitchBool": 1},
                               {OPACITY: textures.swatch(suffix, "opac")})
