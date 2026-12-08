@@ -725,7 +725,7 @@ def parameters(root, ir, alias, library, grouped):
             continue
         if library_member == EXTERIOR_ATLAS_PLASTIC:
             gloss = (WHEEL_ATLAS_GLOSS if source == "wheel" and name in WHEEL_ATLAS_SURFACES else
-                     SHARED_FRAME_GLOSS if source == "bumper_frame" else ATLAS_PLASTIC_GLOSS.get(name) or BRAKE_ATLAS_GLOSS.get(name, 0.5))
+                     SHARED_FRAME_GLOSS if source in ("bumper_frame", "grille1", "grille2") else ATLAS_PLASTIC_GLOSS.get(name) or BRAKE_ATLAS_GLOSS.get(name, 0.5))
             out[key] = _block(library, library_member, {
                 "CH1DiffColTextureSwitchBool": 1, "CH1NormalMapSwitchBool": 0, "CH1LocalAOSwitchBool": 0,
                 "DiffuseColorGroupColorParam": (1.0, 1.0, 1.0, 1.0), "GlossA_floatVal": gloss}, {DIFFUSE: diffuse})
@@ -787,3 +787,59 @@ def parameters(root, ir, alias, library, grouped):
             tuple(version), block)
     return out, per_component, textures.payloads
 
+
+
+def uncovered_lamps(root, ir, alias, grouped, car_parameters):
+    """{(kind, component): {(lamp MatI, lights_smooth_ch1): (version, MTPR)}}: red FM4 lamps no red lens covers
+    take the lamp atlas colour on the diffuse path when off.
+
+    FM4 lamp techniques draw the atlas colour (ALF_Mito_09 LED ring, tail_light_lod0: 133/0/1); the native lit
+    reflector's metal path shows chrome when off, and only a red lens over it (detail_glass_red, most cars) made
+    it red. The Mito ring sits behind a clear `glass` cover and read white (owner, 2026-12-08).
+    EXPANDED_GARAGE_UNCOVERED_LAMPS=off keeps the metal reflector."""
+    from . import fh4_model, fh4_mtpr
+    if os.environ.get("EXPANDED_GARAGE_UNCOVERED_LAMPS") == "off" or os.environ.get("EXPANDED_GARAGE_LAMP_TEXTURE") == "off":
+        return {}
+    textures = Textures(root, ir, alias)
+    red = {name for name, (_, colour) in fh4_model.LAMP_FUNCTIONS.items() if colour == fh4_model.RED}
+    tints = lens_tints(grouped, textures)
+    # Red in linear light is r far above g (amber 174/52/4 sRGB is still 0.05 g/r linear): amber lenses never cover.
+    covered = {component for (kind, component, label), tint in tints.items()
+               if kind == "exterior" and label != "detail_glass_amber" and tint[0] > 30 * max(tint[1], tint[2])}
+    covered |= {c.casefold() for c, draws in grouped.get("exterior", {}).items()
+                if any(d.source_material.casefold() in ("detail_glass_red", "red_glass") for d in draws)}
+    out = {}
+    member = fh4_model.LAMP_MATERIAL
+    for component, draws in grouped.get("exterior", {}).items():
+        key = component.casefold()
+        if not key.startswith("taillight"):
+            continue
+        side = key[len("taillight"):]
+        if key in covered or f"glass{side}tl" in covered:
+            continue
+        for far in (False, True):
+            chosen = [d for d in draws if d.source_material.casefold() in red and (d.lod > 0) == far
+                      and d.target_material.lower() == member]
+            if not chosen:
+                continue
+            suffixes = ATLASES["lights"][::-1] if far else ATLASES["lights"]
+            pixels = next((textures.pixels(s) for s in suffixes if textures.pixels(s) is not None), None)
+            if pixels is None:
+                continue
+            height, width = pixels.shape[:2]
+            uv = np.concatenate([d.uv0[d.indices].mean(axis=1) for d in chosen]) % 1
+            texels = pixels[np.clip((uv[:, 1] * height).astype(int), 0, height - 1),
+                            np.clip((uv[:, 0] * width).astype(int), 0, width - 1), :3].astype(float) / 255
+            colour = (texels ** 2.2).mean(axis=0)
+            if colour[0] < 0.02 or colour[0] < 2 * max(colour[1], colour[2]):
+                continue
+            for label in sorted({d.source_material.casefold() for d in chosen}):
+                name = label + FAR if far else label
+                entry = car_parameters.get((name, member)) or car_parameters.get((label, member))
+                if entry is None:
+                    continue
+                version, block = entry
+                out.setdefault(("exterior", key), {})[(name, member)] = (version, fh4_mtpr.patch(
+                    block, {fh4_model.LAMP_USE_METAL: 0,
+                            fh4_model.LAMP_DIFFUSE_COLOR: (*(float(round(c, 4)) for c in colour), 1.0)}, version))
+    return out

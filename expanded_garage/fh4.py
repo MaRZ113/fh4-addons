@@ -579,6 +579,16 @@ def moving_pose_draws(housing, maximum):
                 and m.positions.shape == d.positions.shape and np.array_equal(m.indices, d.indices)]
         if same and min(float(np.abs(m.positions - d.positions).max()) for m in same) > 1e-3:
             out.append(d)
+            continue
+        if not same:
+            # The same part saved in another vertex order (Gallardo speed_min/speed_max plastic, 74 triangles each,
+            # while the tach pair matched): compare the boxes.
+            alike = [m for m in maximum if m.source_material.casefold() == d.source_material.casefold()
+                     and m.lod == d.lod and len(m.indices) == len(d.indices)]
+            box = np.r_[d.positions.min(axis=0), d.positions.max(axis=0)]
+            if alike and min(float(np.abs(np.r_[m.positions.min(axis=0), m.positions.max(axis=0)] - box).max())
+                             for m in alike) > 1e-3:
+                out.append(d)
     return out
 
 
@@ -630,8 +640,9 @@ def load_draws(root, src, *, source_game="fm4"):
                     uv0 = mirror_uv(positions)
                 uv1 = uv(vertices[p["uv1"]][ids], draw["uv_transform"][4:])
                 indices = compact.reshape(-1, 3)
-                # ALF_Mito_09 strips run their V along the wire (0.25-0.46) with U fixed: one texel across, too.
-                if binding.member.endswith("defrostlines.materialbin") and np.ptp(uv0, axis=0).min() < 0.01:
+                # A pane sheet reading one atlas column (ALF_Mito_09, AST_DB7Zagato_03: U fixed, V across the
+                # wires) is no strip: pointed at one texel it drew a solid sheet (owner, fix02); it takes the sheet path.
+                if binding.member.endswith("defrostlines.materialbin") and np.ptp(uv0, axis=0).max() < 0.01:
                     # FM4 heater wires are real strips sampling one atlas texel; native defrostlines tiles
                     # a stripe opacity mask (defrostlines_001_opac: 64x32, opaque rows 12-13) over the pane.
                     # Point the strips at the opaque row (owner, visual-29: rear-glass lines missing).
@@ -1180,6 +1191,11 @@ def make_models(root, ir, identity, library):
         # detail_glass_clear): two translucent layers in one bucket, drawn in a distance order that flipped with the
         # camera, so the ribs came and went (owner, cayman-15). The cover's triangles over the housing's translucent
         # layers are dropped too, leaving one layer at every pixel.
+        # Lenses modelled in the body (FM4 LAM_Gallardo_05: the tail lamps' detail_glass_red/clear are body draws,
+        # under the glassLTL cover): the same layering, the rear texture came and went (owner, 2026-12-08).
+        body_key = next((k for k in grouped["exterior"] if k.casefold() == "body"), None)
+        body_lenses = [d for d in grouped["exterior"].get(body_key, ()) if d.transparent and
+                       d.source_material.casefold().startswith(("detail_glass", "lights_glass", "lights_gls"))]
         for (_, lamp), keys in lamps.items():
             group = [d for key in keys for d in grouped["exterior"][key]]
             # Tail lamps only: on headlights it would open a third of the Integra cover (reflections gone).
@@ -1188,8 +1204,17 @@ def make_models(root, ir, identity, library):
             for key in keys:
                 draws = grouped["exterior"][key]
                 under = housing if key.casefold().startswith("glass") else ()
-                draws[:] = [d for d in (uncovered_lamp_glass(d, group, reach=0.015 if under else 0.012, under=under)
+                draws[:] = [d for d in (uncovered_lamp_glass(d, group, reach=0.015 if under else 0.012, under=under,
+                                                             islands=lamp == "tl")
                                         for d in draws) if d is not None]
+                if lamp == "tl" and body_lenses and key.casefold().startswith("glass"):
+                    # The body's lenses lie 1-8 cm under the cover (Gallardo red lens median 14 mm, clear 83 mm).
+                    draws[:] = [d for d in (uncovered_lamp_glass(d, body_lenses, reach=BODY_LENS_REACH_M,
+                                                                 under=body_lenses, islands=True)
+                                        for d in draws) if d is not None]
+        # A cover dropped whole leaves its part empty: no model for it.
+        for key in [k for k, v in grouped["exterior"].items() if not v]:
+            del grouped["exterior"][key]
     # Translucent layers of a lamp housing (taillightL detail_glass_clear/red) under its cover glass (glassLTL):
     # as two models FH4 sorted them by distance, and with the cover first the inner lens failed the depth test, so
     # its ribbed texture came and went with the camera angle (owner: FM3 Cayman, 550 GTS). The housing's
@@ -1266,6 +1291,9 @@ def make_models(root, ir, identity, library):
         root, ir, identity["media_name"], library, grouped)
     car_parameters.update(source_parameters)
     texture_payloads.update(source_payloads)
+    for part, entries in fh4_source_atlas.uncovered_lamps(root, ir, identity["media_name"], grouped,
+                                                          car_parameters).items():
+        component_parameters.setdefault(part, {}).update(entries)
     if source_game == "fm4" and os.environ.get("EXPANDED_GARAGE_SOURCE_FINISH") == "on":
         settings = fh4_source_atlas.finish_settings(root,ir)
         car_parameters = {key:(version,fh4_source_atlas.source_finish(block,version,*key,settings))
@@ -1440,7 +1468,13 @@ def make_models(root, ir, identity, library):
                 bone, translation, rotation = 0, (0.0, 0.0, 0.0), (0., 0., 0., 1.)
             near = view_split(kind, part_key)
             parameters = {**car_parameters, **component_parameters.get((kind, part_key.casefold()), {})}
-            payloads[path], mask = fh4_model.assemble(draws, component_rig, rigid_bone, shadows=kind != "cockpit",
+            # Native cabins cast shadows (BMW_X5M_11: Shadow meshes on dash, doors, seats, console); ours did
+            # not, and with the panes shadowless too (visual-32) the sun lit the road and the cabin through the
+            # car (owner, 2026-12-08: X6 M, 8C). Transparent draws still cast none (fh4_model.assemble).
+            # EXPANDED_GARAGE_COCKPIT_SHADOW=off: no cabin shadows, as before.
+            cabin_shadow = os.environ.get("EXPANDED_GARAGE_COCKPIT_SHADOW") != "off"
+            payloads[path], mask = fh4_model.assemble(draws, component_rig, rigid_bone,
+                                                      shadows=kind != "cockpit" or cabin_shadow,
                                                       fill_near=near == "fill", parameters=parameters,
                                                       # Native exterior bytes 18-19 (01 01) deform the mesh under
                                                       # damage from data our models lack: panels skewed whole on
@@ -1722,7 +1756,62 @@ def joined_lamp_glass(exterior):
     return moved
 
 
-def uncovered_lamp_glass(draw, draws, reach=0.012, under=()):
+BODY_LENS_REACH_M = 0.10
+COVER_ISLAND_SHARE = 0.2
+
+
+def lenses_under(draw, lenses, reach):
+    """Triangles of `draw` with a centre of a `lenses` triangle 1.5 mm to `reach` under them."""
+    c = draw.positions[draw.indices].astype(np.float64)
+    a, ab, ac = c[:, 0], c[:, 1] - c[:, 0], c[:, 2] - c[:, 0]
+    normal = np.cross(ab, ac)
+    normal /= np.linalg.norm(normal, axis=1, keepdims=True) + 1e-12
+    d00, d01, d11 = np.sum(ab * ab, 1), np.sum(ab * ac, 1), np.sum(ac * ac, 1)
+    den = np.where(np.abs(d00 * d11 - d01 * d01) < 1e-18, 1e-18, d00 * d11 - d01 * d01)
+    centres = np.concatenate([d.positions[d.indices].astype(np.float64).mean(axis=1) for d in lenses])
+    hit = np.zeros(len(c), bool)
+    for start in range(0, len(centres), 256):
+        q = centres[start:start + 256][:, None] - a[None]
+        along = np.abs(np.sum(q * normal[None], axis=2))
+        d20, d21 = np.sum(q * ab[None], axis=2), np.sum(q * ac[None], axis=2)
+        v = (d11[None] * d20 - d01[None] * d21) / den[None]
+        w = (d00[None] * d21 - d01[None] * d20) / den[None]
+        ok = (v >= -0.02) & (w >= -0.02) & (v + w <= 1.02) & (along >= 0.0015) & (along <= reach)
+        hit |= ok.any(axis=0)
+    return hit
+
+
+def cover_islands(draw, covered):
+    """`covered` grown to whole connected islands (welded at 0.1 mm) whose covered area share reaches
+    COVER_ISLAND_SHARE; islands below it are uncovered."""
+    tris = draw.indices.reshape(-1, 3)
+    _, weld = np.unique(np.round(draw.positions.astype(np.float64) * 1e4).astype(np.int64), axis=0,
+                        return_inverse=True)
+    weld = weld.ravel()
+    parent = np.arange(weld.max() + 1)
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    for a, b, c in weld[tris]:
+        ra, rb, rc = find(a), find(b), find(c)
+        parent[rb] = ra
+        parent[find(rc)] = ra
+    island = np.array([find(weld[t[0]]) for t in tris])
+    p = draw.positions[tris].astype(np.float64)
+    area = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1) / 2
+    out = np.zeros_like(covered)
+    for root in np.unique(island):
+        members = island == root
+        total = area[members].sum()
+        if total > 0 and area[members & covered].sum() / total >= COVER_ISLAND_SHARE:
+            out |= members
+    return out
+
+
+def uncovered_lamp_glass(draw, draws, reach=0.012, under=(), islands=False):
     """`draw` without the clear-glass triangles lying 1.5 mm to `reach` over a tinted lens of the same lamp and LOD,
     or over any of `under` (a cover glass over its housing's translucent layers)."""
     if not draw.target_material.endswith("gls_clear.materialbin"):
@@ -1749,8 +1838,19 @@ def uncovered_lamp_glass(draw, draws, reach=0.012, under=()):
         w = (d00[None] * d21 - d01[None] * d20) / den[None]
         inside = (v >= -0.05) & (w >= -0.05) & (v + w <= 1.05)
         covered[start:start + 256] = np.any(inside & (along >= 0.0015) & (along <= reach), axis=1)
+    if islands:
+        # And the cover triangles a lens triangle's centre lies under: a large cover triangle over small lens
+        # triangles has its own centre off every lens (LAM_Gallardo_05: 6% found forward, 62% of the area this way).
+        covered |= lenses_under(draw, lenses, reach)
     if not covered.any():
         return draw
+    if islands and os.environ.get("EXPANDED_GARAGE_LAMP_COVER_ISLANDS") != "off":
+        # Whole islands of the cover: dropped triangle by triangle, the rest of the cover reflected the sky in
+        # triangular patches (owner, 2026-12-08: LAM_Murcielago_05, 25% of the cover gone). An island goes when
+        # at least COVER_ISLAND_SHARE of its area lies over the layers, else it stays whole.
+        covered = cover_islands(draw, covered)
+        if not covered.any():
+            return draw
     keep = draw.indices[~covered]
     if not len(keep):
         return None

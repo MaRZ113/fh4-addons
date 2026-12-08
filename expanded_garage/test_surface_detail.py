@@ -226,7 +226,8 @@ class SourceAtlasTests(unittest.TestCase):
         emblem = surface_binding("emblem", "cockpit", "hooda")
         self.assertEqual((emblem.member, emblem.transparent), ("exterior_misc/sticker_mfr_cutsom.materialbin", True))
         self.assertEqual(surface_binding("rim", "wheel", "wheel").member, "wheelmaterials/metalicpaint_lightgrey.materialbin")
-        self.assertEqual(surface_binding("grille1", "exterior", "hoodb").member,
+        self.assertEqual(surface_binding("grille1", "exterior", "hoodb").member, plastic)
+        self.assertEqual(surface_binding("grille1_alpha", "exterior", "hoodb").member,
                          "exterior_metal/metal_ch1_custom.materialbin")
         self.assertEqual(surface_binding("detail_glass_amber", "exterior", "bumperFk").member,
                          "exterior_glass/gls_colored.materialbin")

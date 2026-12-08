@@ -267,6 +267,13 @@ def surface_binding(label, component_kind="", component=""):
         return bind(EXTERIOR_ATLAS_PLASTIC, MaterialUse.FIDELITY, fidelity="source_exterior_atlas")
     if source == "bumper_frame":
         return bind(EXTERIOR_ATLAS_PLASTIC, MaterialUse.FIDELITY, fidelity="source_shared_bumper_frame")
+    if source in ("grille1", "grille2") and name in ("grille1", "grille2") and os.environ.get(
+            "EXPANDED_GARAGE_GRILLE") != "alpha":
+        # FM4 `grille1`/`grille2` draw the Shared tile's colour: grey wire, holes baked black (rgb 0 under alpha
+        # 0); only the `_alpha` techniques cut the holes. Cut out, the Gallardo engine-bay mesh showed the
+        # missing parts behind it (owner, 2026-12-08: opaque in FM4). Textured plastic, as the bumper frame.
+        # EXPANDED_GARAGE_GRILLE=alpha: every grille alpha-tested, as before.
+        return bind(EXTERIOR_ATLAS_PLASTIC, MaterialUse.FIDELITY, fidelity="source_grille_tile")
     if source in ("grille1", "grille2"):
         return bind(GRILLE_MESH, MaterialUse.FIDELITY, True, fidelity="source_grille_mask")
     if source == "wheel" and name in RIM_LAYERS:
@@ -275,6 +282,11 @@ def surface_binding(label, component_kind="", component=""):
         return bind(RIM_AB[name][0], MaterialUse.RUNTIME, fidelity="source_wheel_paint_ab")
     if source == "wheel" and name in RIM_PAINT_SURFACES:
         return bind(RIM_PAINT, MaterialUse.RUNTIME, fidelity="source_wheel_paint")
+    if source == "wheel" and name == "wheel_emblem" and os.environ.get("EXPANDED_GARAGE_WHEEL_EMBLEM") != "opaque":
+        # Spoke stickers are quads over the rim (FM3 ACU_ForzaNSX_05 VOLK / RAYS: 4 triangles) whose atlas alpha is
+        # the decal: letters and their white outline. Opaque they drew the light atlas ground as white boxes
+        # (owner, fix02). The sticker cut by that alpha; EXPANDED_GARAGE_WHEEL_EMBLEM=opaque: as before.
+        return bind(EXTERIOR_STICKER, MaterialUse.FIDELITY, True, fidelity="source_wheel_emblem_alpha")
     if source == "wheel":
         return bind(WHEEL_ATLAS, MaterialUse.RUNTIME, fidelity="source_wheel_atlas")
     if source == "lights" and name in TINTED_LENSES:
