@@ -636,6 +636,12 @@ def load_draws(root, src, *, source_game="fm4"):
                     label = "gauge_needle"
                 binding = surface_binding(label,kind,section["name"])
                 uv0 = uv(vertices[p["uv0"]][ids], draw["uv_transform"][:4])
+                if source_game == "fm2" and os.environ.get("EXPANDED_GARAGE_FM2_FLIP_V") != "off":
+                    # FM2 textures run V the other way from FM4: the SEA_5_CupraGT_05 atlas holds mirrored and
+                    # straight copies of its XBOX / SEAT art, and only 1 - V puts the straight ones on the hood
+                    # and Repsol on the rear quarters as FM2 shows them (owner's FM2 shots); the grille logo, rim
+                    # lip and brake art read flipped before.
+                    uv0 = np.column_stack([uv0[:, 0], 1.0 - uv0[:, 1]]).astype(uv0.dtype)
                 if binding.member.startswith("specificuse/mirror"):
                     uv0 = mirror_uv(positions)
                 uv1 = uv(vertices[p["uv1"]][ids], draw["uv_transform"][4:])
@@ -1810,8 +1816,13 @@ def dark_paint_split(root, ir, grouped):
     on carpaint they took the player's paint (owner, 2026-12-08). EXPANDED_GARAGE_DARK_PAINT=off."""
     from .fh4_source_atlas import ATLASES, Textures
     textures = Textures(root, ir, ir["vehicle"]["media_name"])
-    for kind in ("exterior", "cockpit"):
+    # Cockpit copies only (mirrors, pillars): on the exterior and the hoods the stripe overlay (atlas_stripe_overlays)
+    # already draws the opaque atlas texels, the black ones included; split there, the POR_997GT3RS_07 side
+    # lettering lost the triangles under it (owner, fix05).
+    for kind in ("cockpit",):
         for key, draws in grouped[kind].items():
+            if key.casefold().startswith("hood"):
+                continue
             out = []
             for d in draws:
                 if not d.target_material.lower().endswith("carpaint.materialbin") or len(d.indices) == 0:
