@@ -509,6 +509,30 @@ def rim_logo_cover(pixels, base):
     return alpha, colour
 
 
+def solidity(mask):
+    """Area of `mask` over the area of its convex hull."""
+    from scipy.spatial import ConvexHull
+    ys, xs = np.nonzero(mask)
+    if len(xs) < 10:
+        return 0.0
+    try:
+        hull = ConvexHull(np.c_[xs, ys])
+    except Exception:
+        return 0.0
+    return float(len(xs) / max(hull.volume, 1.0))
+
+
+def cap_disc(mask):
+    """A round centre cap: near-square box filled like a disc (pi/4), convex, under 30% of the atlas."""
+    ys, xs = np.nonzero(mask)
+    if not len(xs):
+        return False
+    w, h = int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1
+    fill = len(xs) / (w * h)
+    return (0.85 < w / h < 1.18 and 0.7 < fill < 0.86 and len(xs) < 0.3 * mask.size
+            and solidity(mask) > 0.85)
+
+
 def rim_logo_blobs(pixels, base):
     """(alpha 0..1, RGB) of the rim logos as whole emblems with their own texel colours (rim-ab-05). A logo is a
     compact patch of fine detail: texels off their 3-texel neighbourhood or coloured, closed by 7 texels, holes
@@ -543,6 +567,15 @@ def rim_logo_blobs(pixels, base):
         bg = np.median(rgb[ring], axis=0) if ring.any() else np.full(3, base, np.float32)
         bg_lum = float(bg @ np.array([0.299, 0.587, 0.114], np.float32))
         strong = mine & ((lum < bg_lum - 40) | (chroma > 40))
+        light = mine & (lum > bg_lum + 40) & (chroma <= 40)
+        if (os.environ.get("EXPANDED_GARAGE_RIM_LIGHT_LOGO") != "off" and light.sum() > 0.15 * mine.sum()
+                and (mine & (chroma > 40)).sum() > 0.01 * mine.sum() and cap_disc(mine)):
+            # An emblem with large light parts well above its ground (AST_Virage_12: white wings on a silver cap):
+            # open to the rim through the cap, they were dropped and only the green lettering stayed (owner; FH1
+            # shows the whole cap). The patch is drawn as the atlas has it, cap and all.
+            alpha[mine] = 1.0
+            colour[mine] = rgb[mine]
+            continue
         # Components of the not-strong texels; those touching the outside of the patch are open to the rim.
         open_labels, _ = ndimage.label(~strong)
         outside = np.unique(open_labels[ring | ~ndimage.binary_dilation(mine, iterations=1)])

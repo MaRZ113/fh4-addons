@@ -138,6 +138,43 @@ def meter_steps(scene, binding, base):
     return out
 
 
+def gear_plateaus(scene, renders, samples=281):
+    """[(gear, fraction)] of a PROGRESS gear slide read off its steady steps: R, N, 1..n (n + 2 steps), N, 1..n
+    (n + 1) or 1..n; None for named slides or another count."""
+    dash = scene.dash
+    if [s["name"] for s in dash.slides.get(scene.gear, [])] != ["Master Slide", "PROGRESS"]:
+        return None
+    region = np.ptp(np.stack([r[..., :3] for r in renders]).astype(np.int16), axis=0).max(axis=-1) > 12
+    box = _bbox(region)
+    if box is None:
+        return None
+    x0, y0, x1, y1 = box
+    frames = []
+    scene.state()
+    for f in np.linspace(0.0, 1.0, samples):
+        dash.set_slide(scene.gear, "PROGRESS", frac=float(f))
+        frames.append(scene.render()[y0:y1, x0:x1, :3].astype(np.int16))
+    steady = [i for i in range(1, samples - 1)
+              if np.abs(frames[i] - frames[i - 1]).max() <= 4 and np.abs(frames[i + 1] - frames[i]).max() <= 4]
+    runs, run = [], []
+    for i in steady:
+        if run and i != run[-1] + 1:
+            runs.append(run)
+            run = []
+        run.append(i)
+    if run:
+        runs.append(run)
+    # The ends hold too: a step at 0 or 1 has only one neighbour inside the slide.
+    if np.abs(frames[1] - frames[0]).max() <= 4 and (not runs or runs[0][0] > 1):
+        runs.insert(0, [0])
+    if np.abs(frames[-1] - frames[-2]).max() <= 4 and (not runs or runs[-1][-1] < samples - 2):
+        runs.append([samples - 1])
+    centres = [float(np.linspace(0.0, 1.0, samples)[r[len(r) // 2]]) for r in runs]
+    n = scene.gears
+    names = {n + 2: [-1, 0, *range(1, n + 1)], n + 1: [0, *range(1, n + 1)], n: list(range(1, n + 1))}.get(len(centres))
+    return list(zip(names, centres)) if names else None
+
+
 def gear_pictures(scene, base):
     """[(gear, left, top, RGBA crop)] of a gear-picture meter (METER_GEAR: LAM_Gallardo_05 lights the gear in a
     1-6 strip), and `base` with that strip unlit. Each gear is rendered; the per-pixel minimum over the gears is
@@ -149,9 +186,21 @@ def gear_pictures(scene, base):
     for gear in range(1, scene.gears + 1):
         scene.state(gear=str(gear))
         renders.append(scene.render())
+    plateaus = gear_plateaus(scene, renders)
+    if plateaus:
+        # The symbols of the PROGRESS slide (AST_Vanquish_01: R, N, 1-6 on 8 steps of a dot-matrix with fades) at
+        # their own steps; (gear - 1) / (n - 1) of the scene reader read one gear back and had no R (owner, fix04).
+        gears, renders = [], []
+        for gear, fraction in plateaus:
+            scene.state()
+            scene.dash.set_slide(scene.gear, "PROGRESS", frac=fraction)
+            renders.append(scene.render())
+            gears.append(gear)
+    else:
+        gears = list(range(1, scene.gears + 1))
     unlit = np.min(np.stack(renders), axis=0)
     out, lit = [], np.zeros(base.shape[:2], bool)
-    for gear, image in enumerate(renders, 1):
+    for gear, image in zip(gears, renders):
         changed = np.abs(image[..., :3].astype(np.int16) - unlit[..., :3]).max(axis=-1) > 12
         box = _bbox(changed)
         if box is None:
@@ -182,7 +231,7 @@ def _window(lo, hi):
     """Opacity 1 on [lo, hi) of the 1 s timeline, 0 elsewhere (the native AnalogGear storyboards)."""
     def t(x):
         return f"0:0:{min(max(x, 0.0), 1.0):.3f}"
-    keys = [("0", 0.0), (t(lo - 0.002), 0.0), (t(lo), 1.0)]
+    keys = [("0", 1.0)] if lo <= 0 else [("0", 0.0), (t(lo - 0.002), 0.0), (t(lo), 1.0)]
     keys += [("0:0:1", 1.0)] if hi >= 1.0 else [(t(hi - 0.002), 1.0), (t(hi), 0.0), ("0:0:1", 0.0)]
     return "".join(f'\n\t\t\t\t<EasingDoubleKeyFrame KeyTime="{k}" Value="{v:g}"/>' for k, v in keys)
 
@@ -258,7 +307,7 @@ def page(alias, scene, units=unit_flags(())):
         span = max_gear - min_gear
         animations = []
         for gear, left, top, crop in gears:
-            name = f"Gear_{gear}"
+            name = {-1: "Gear_R", 0: "Gear_N"}.get(gear, f"Gear_{gear}")
             image(name, crop, left, top)
             images[-1] = images[-1].replace("/>", ' Opacity="0"/>')
             centre = (gear - min_gear) / span

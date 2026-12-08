@@ -1584,6 +1584,14 @@ def make_models(root, ir, identity, library):
             if corner in corners:
                 bone = corners[corner]["hub" if key.lower().startswith("caliper") else "spindle"]
                 origin = corners[corner]["origin_m"]
+                shift = rear_brake_shift(rows, wheel_model) if corner.endswith(("LR", "RR")) else 0.0
+                if shift:
+                    # One wheel model (the LF one) on every corner: the source scales the wheel by its axle's tyre
+                    # width, so a wider rear wheel's face stands that much further out from its hub. Keep the rear
+                    # brakes as far behind the face as in the source (AST_Virage_12 245/295 mm: the rear caliper
+                    # reached into the spokes; owner). The geometry moves: the placement must stay on the bone.
+                    step = np.array([shift if corner.startswith("L") else -shift, 0.0, 0.0], np.float32)
+                    draws = [replace(d, positions=np.asarray(d.positions + step, dtype=np.float32)) for d in draws]
                 # Native right-side brakes (FOR_FiestaST_14, ACU_RSXTypeS_02) are placed turned 180 degrees about Y,
                 # like the right wheels, with the model in that turned frame. Ours sat unturned and the right discs
                 # showed their hub hat outboard (owner, visual-51 RUF). EXPANDED_GARAGE_BRAKE_TURN=off: unturned.
@@ -1820,6 +1828,16 @@ def dark_paint_split(root, ir, grouped):
                 rgb = pixels[np.clip((samples[..., 1] * h).astype(int), 0, h - 1),
                              np.clip((samples[..., 0] * w).astype(int), 0, w - 1), :3].astype(np.float32)
                 dark = (rgb @ np.array([0.299, 0.587, 0.114], np.float32) < DARK_PAINT_LUMA).all(axis=1)
+                # Every texel under the triangle (its UV box) black and opaque: a black decal band with the letters
+                # cut out of it (POR_997GT3RS_07 "GT3 RS", alpha < 255 at its edges) keeps its paint; the corner
+                # test turned the triangles over the letters black (owner, fix04d).
+                for t in np.flatnonzero(dark):
+                    lo = np.floor(corners[t].min(axis=0) * (w, h)).astype(int)
+                    hi = np.ceil(corners[t].max(axis=0) * (w, h)).astype(int) + 1
+                    box = pixels[max(lo[1], 0):min(hi[1], h), max(lo[0], 0):min(hi[0], w)]
+                    if box.size and ((box[..., :3].astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)).max()
+                                     >= DARK_PAINT_LUMA or box[..., 3].min() < 250):
+                        dark[t] = False
                 if not dark.any():
                     out.append(d)
                     continue
@@ -2261,6 +2279,10 @@ def atlas_stripe_overlays(root, ir, draws, cache={}):
             continue
         alpha = atlas_alpha("/nodamage_lod0.xds" if d.lod == 0 else "/nodamage.xds")
         if alpha is None:
+            # FM2 ships nodamage.xds only, LOD0 included (SEA_5_CupraGT_05: no livery shells, the stock pink
+            # placeholder colour showed; owner).
+            alpha = atlas_alpha("/nodamage.xds" if d.lod == 0 else "/nodamage_lod0.xds")
+        if alpha is None:
             continue
         if race:
             # FM4 race cars carry one stock colour of class 24 ("Odd", BMW_6_M3GTR_01): the colour stands for the
@@ -2351,6 +2373,22 @@ def livery_draws(draws):
         return draws, []
     livery = [d for d in draws if d.source_material.casefold() in (RACE_LIVERY, RACE_LIVERY_BADGE)]
     return [d for d in draws if d.source_material.casefold() not in (RACE_LIVERY, RACE_LIVERY_BADGE)], livery
+
+
+def rear_brake_shift(rows, wheel_model):
+    """Metres to move the rear brakes inboard: the hub-to-face distance of the LF wheel model times (rear tyre
+    width / front tyre width - 1); 0 for equal widths, a rotor-face spindle or EXPANDED_GARAGE_REAR_BRAKE_SHIFT=off."""
+    if (not wheel_model or os.environ.get("EXPANDED_GARAGE_REAR_BRAKE_SHIFT") == "off"
+            or os.environ.get("EXPANDED_GARAGE_BRAKE_MOUNT", "hub") == "face"):
+        return 0.0
+    try:
+        car, = rows_for(rows, "Data_Car")
+        front, rear = float(car["FrontTireWidthMM"]), float(car["RearTireWidthMM"])
+    except Exception:
+        return 0.0
+    if front <= 0 or rear <= front:
+        return 0.0
+    return float(-wheel_model["outer_face_m"]) * (rear / front - 1.0)
 
 
 def brake_mounts(brakes):
