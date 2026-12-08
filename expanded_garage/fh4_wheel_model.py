@@ -16,6 +16,8 @@ whole source width onto 0..1 deepened the dish about fivefold.
 
 from dataclasses import replace
 
+import os
+
 import numpy as np
 
 from .fh4_model import WHEEL_FACE_DEPTH, Bone
@@ -114,7 +116,10 @@ def normalise(draws, mount_x=None):
     spindle = float(-outer)
     if mount_x is not None and outer < mount_x < inner:
         spindle = float(mount_x - outer)
-    if spindle > WHEEL_FACE_DEPTH:
+    # The bone stays in metres: the barrel stretch only shapes the mesh. Stretched with it, a rotor face past the
+    # metric zone put the brakes that far again inside the wheel (owner, 2026-12-08: PRO_Spirra_06 face 0.131 m,
+    # bone 0.263; ACU_66_ARX02a_09 0.169/0.328; BER_Mantide_10 0.144/0.290). EXPANDED_GARAGE_SPINDLE=stretched.
+    if spindle > WHEEL_FACE_DEPTH and os.environ.get("EXPANDED_GARAGE_SPINDLE") == "stretched":
         spindle = WHEEL_FACE_DEPTH + (spindle - WHEEL_FACE_DEPTH) * barrel_scale
     bones = [Bone("<root>", -1), Bone("spindle", 0, (spindle, 0.0, 0.0)), Bone("root", 0)]
     receipt = {"rim_radius_m": min(radius.values()), "lod_rim_radius_m": {str(k): v for k, v in sorted(radius.items())},

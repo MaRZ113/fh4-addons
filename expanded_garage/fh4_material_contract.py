@@ -209,7 +209,7 @@ def atlas_source(label, component_kind="", component=""):
     if not exterior_like(component_kind, component):
         return None
     if name in ATLAS_PLASTIC_GLOSS or name in ("emblem", "badge", "liverybadge", "stripe_badge", "race_livery",
-                                                  "race_livery_badge"):
+                                                  "race_livery_badge", DEFROST_SHEET):
         return "body"
     if name.startswith(("grille1", "grille2")):
         return name[:7]
@@ -218,6 +218,11 @@ def atlas_source(label, component_kind="", component=""):
     if name in TINTED_LENSES or name == "reflector":
         return "lights"
     return None
+
+
+# FM4 heater wires drawn as a sheet whose atlas alpha holds the lines (LEX_CT200h_11: dark copper colour, three
+# thin lines in the nodamage_lod0 alpha): the atlas colour cut by its alpha, like the badge stickers.
+DEFROST_SHEET = "defrost_sheet"
 
 
 def cockpit_atlas_surface(label, component_kind, component):
@@ -252,7 +257,7 @@ def surface_binding(label, component_kind="", component=""):
         # FM4 race livery (fh4.race_livery): native race-car livery shell on the full-colour atlas; its decal
         # stickers (liveryBadge) on the atlas cut by its alpha.
         return bind(STRIPE_PAINT, MaterialUse.FIDELITY, True, fidelity="source_" + name)
-    if source == "body" and name in ("emblem", "badge", "liverybadge"):
+    if source == "body" and name in ("emblem", "badge", "liverybadge", DEFROST_SHEET):
         # Integra "Type R" side and rear stickers are `badge` draws: the atlas alpha is the lettering (owner,
         # visual-51: white surround with the opaque badge shader).
         return bind(EXTERIOR_STICKER, MaterialUse.FIDELITY, True, fidelity="source_exterior_atlas_alpha")

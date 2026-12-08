@@ -119,9 +119,34 @@ class Vehicle:
 MAKE_ALIASES = {"VIP": "DOD"}
 
 
+# FM2 makes that FH4 and FM4 lack, by media-name prefix.
+FM2_MAKE_NAMES = {"PRO": "Proto Motors"}
+
+
 def register_manufacturer(graph, src, locale):
     make = src.record("List_CarMake")
     code = MAKE_ALIASES.get(make["ManufacturerCode"].upper(), make["ManufacturerCode"])
+    vehicle = src.ir.get("vehicle", {})
+    prefix = str(vehicle.get("media_name", "")).split("_")[0].upper()
+    if vehicle.get("source_game") == "fm2" and prefix and prefix != code.upper() and os.environ.get(
+            "EXPANDED_GARAGE_FM2_MAKE") != "source":
+        # The FM2 catalogue's make rows are those of another ID space: POR_997GT2_DLC came out RUF, ACU_RLAspec_06
+        # Audi, SEA_5_CupraGT_05 and PRO_Spirra_06 Koenigsegg (owner, 2026-12-08). FM2 media names start with
+        # the make code.
+        known = graph.db.execute("SELECT ID FROM List_CarMake WHERE ManufacturerCode=? COLLATE NOCASE",
+                                 (prefix,)).fetchall() or [r for r in graph.rows.values() if r.key.table == "List_CarMake"
+                                                           and r.values["ManufacturerCode"].casefold() == prefix.casefold()]
+        if known or prefix in FM2_MAKE_NAMES:
+            code = prefix
+            if not known:
+                name = FM2_MAKE_NAMES[prefix]
+                logo = f"game:\\media\\expanded_garage\\manufacturers\\{code}"
+                return graph.add("List_CarMake", 20000 + sum(map(ord, code)), code,
+                                 {"DisplayName": locale.encode("List_CarMake", "DisplayName", code, name),
+                                  "ManufacturerCode": code, "CountryID": make["CountryID"], "IconPathBase": name,
+                                  "Profile": locale.encode("List_CarMake", "Profile", code, ""),
+                                  "IconPath": logo + "_small.swatchbin", "IconPathLarge": logo + "_large.swatchbin"},
+                                 "FM2 make by media-name prefix", (graph.key("List_Country", make["CountryID"]),))
     matches = graph.db.execute("SELECT ID FROM List_CarMake WHERE ManufacturerCode=? COLLATE NOCASE",
                                (code,)).fetchall()
     if len(matches) > 1:

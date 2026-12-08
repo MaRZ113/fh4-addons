@@ -21,7 +21,7 @@ from .fh4_scene_contract import NativeCarSceneContract
 from .fh4_runtime_rig import NativeRuntimeRigCompiler, modelbin_view, verify_skeleton
 from . import fh4_ao_volume, fh4_dirt, fh4_driver_rig, fh4_livery, fh4_paint, fh4_wheel_model
 from .fh4_granny_animation import verify_gauge_graph
-from .fh4_material_contract import MaterialUse, canonical, surface_binding
+from .fh4_material_contract import DEFROST_SHEET, MaterialUse, canonical, surface_binding
 from .fh4_motion import GAUGES
 from .fh4_wheel_transform import WheelTransformCompiler
 from . import fh4_vehicle_systems as systems
@@ -569,12 +569,43 @@ def mirror_uv(positions):
                     axis=1).astype(np.float32)
 
 
+def moving_pose_draws(housing, maximum):
+    """Non-needle draws of a gauge's min pose that move to its max pose: the needle body itself. LAM_Gallardo_05
+    draws the needle in `plastic` (74 triangles) with a 2-triangle `gauge_needle` glow line; kept as static housing,
+    only the glow turned (owner, 2026-12-08). Static parts (centre caps) sit identically in both poses."""
+    out = []
+    for d in housing:
+        same = [m for m in maximum if m.source_material.casefold() == d.source_material.casefold() and m.lod == d.lod
+                and m.positions.shape == d.positions.shape and np.array_equal(m.indices, d.indices)]
+        if same and min(float(np.abs(m.positions - d.positions).max()) for m in same) > 1e-3:
+            out.append(d)
+    return out
+
+
+def popup_skipped(names):
+    """Casefolded section names of the pop-up lamp state not drawn. FM2/FM3 carry both states as sections
+    (headlightLup + headlightLdown: ACU_42_NSX_02, FM2 RX-7/Supra/MR2) and we drew both at once, the closed lids
+    through the raised lamps (owner, 2026-12-08). Native FH4 pop-ups (HON_NSXR_92, LAM_Countach_88) are one
+    headlight model raised by animation, which we do not carry yet: keep the closed state.
+    EXPANDED_GARAGE_POPUP=up keeps the raised lamps, =both the old behaviour."""
+    keep = os.environ.get("EXPANDED_GARAGE_POPUP", "down")
+    if keep == "both":
+        return set()
+    names = {n.casefold() for n in names}
+    drop = "up" if keep == "down" else "down"
+    other = "down" if drop == "up" else "up"
+    return {n for n in names if n.endswith(drop) and n[:-len(drop)] + other in names}
+
+
 def load_draws(root, src, *, source_game="fm4"):
     arrays = root / src["arrays"]
     if src["arrays"] != f'geometry/{src["raw"]}.npz' or sha256(arrays) != src["arrays_sha256"]:
         raise ValueError(f"Invalid array resource for {src['member']}")
+    popups = popup_skipped(section["name"] for section in src["components"])
     with np.load(arrays, allow_pickle=False) as vertices:
         for section in src["components"]:
+            if section["name"].casefold() in popups:
+                continue
             for draw in section["draws"]:
                 triangles = vertices[draw["triangles"]]
                 ids, compact = np.unique(triangles, return_inverse=True)
@@ -599,11 +630,18 @@ def load_draws(root, src, *, source_game="fm4"):
                     uv0 = mirror_uv(positions)
                 uv1 = uv(vertices[p["uv1"]][ids], draw["uv_transform"][4:])
                 indices = compact.reshape(-1, 3)
-                if binding.member.endswith("defrostlines.materialbin") and np.ptp(uv0, axis=0).max() < 0.01:
+                # ALF_Mito_09 strips run their V along the wire (0.25-0.46) with U fixed: one texel across, too.
+                if binding.member.endswith("defrostlines.materialbin") and np.ptp(uv0, axis=0).min() < 0.01:
                     # FM4 heater wires are real strips sampling one atlas texel; native defrostlines tiles
                     # a stripe opacity mask (defrostlines_001_opac: 64x32, opaque rows 12-13) over the pane.
                     # Point the strips at the opaque row (owner, visual-29: rear-glass lines missing).
                     uv0 = np.tile(np.asarray(DEFROST_LINE_UV, dtype=uv0.dtype), (len(uv0), 1))
+                elif (binding.member.endswith("defrostlines.materialbin")
+                      and os.environ.get("EXPANDED_GARAGE_DEFROST_SHEET") != "native"):
+                    # A sheet with a 2-D UV: the wires are the atlas alpha. Stretched over the native stripe tile
+                    # they drew one smeared band on the CT200h (owner, 2026-12-08).
+                    label = DEFROST_SHEET
+                    binding = surface_binding(label, kind, section["name"])
                 # EXPANDED_GARAGE_DETAIL_UV=source keeps FM4's second UV as TEXCOORD1 (bisection switch).
                 if (kind == "exterior" and not binding.transparent and draw["material"].casefold() in TRIM_SURFACES
                         and os.environ.get("EXPANDED_GARAGE_TRIM_NORMALS") == "on"):
@@ -1080,7 +1118,8 @@ def make_models(root, ir, identity, library):
         kind = "exterior" if role.startswith("exterior") else "brake" if role in ("caliper", "rotor") else role
         for section, draw in load_draws(root, source, source_game=source_game):
             if ((contract.use_component(role, section) or role=="cockpit" and section in gauge_poses)
-                    and (kind == "wheel" or not draw.source_material.casefold().startswith(("blur", "chrome_blur")))
+                    and (kind == "wheel" and os.environ.get("EXPANDED_GARAGE_WHEEL_BLUR") != "off"
+                         or not draw.source_material.casefold().startswith(("blur", "chrome_blur")))
                     and 0 <= draw.lod <= 5):
                 section = spelling[kind].setdefault(section.casefold(), section)
                 grouped[kind][section].append(draw)
@@ -1088,6 +1127,14 @@ def make_models(root, ir, identity, library):
                 filtered.add((role, section, draw.source_material))
     if not grouped["exterior"]:
         raise ValueError("No source exterior geometry available")
+    if not any(d.lod == 0 for draws in grouped["exterior"].values() for d in draws):
+        # FH1 BUS_TOUR_12 ships a near carbin of placeholder draws only (no UV bounds, no vertices); the game drew
+        # LOD1 up close. Without LOD0 we showed only the shadow, tyres and the proxy (owner, 2026-12-08): the
+        # finest exterior LOD of each part stands in for LOD0. EXPANDED_GARAGE_NEAR_FROM_FAR=off.
+        if os.environ.get("EXPANDED_GARAGE_NEAR_FROM_FAR") != "off":
+            for key, draws in grouped["exterior"].items():
+                finest = min(d.lod for d in draws)
+                draws += [replace(d, lod=0, name=d.name + "_near") for d in draws if d.lod == finest]
     # Stripes painted into the body atlas (FH1 FOR_GTX1_06: nodamage_<scheme> alpha over 14.5% of the body):
     # native FOR_GT_05 draws them as separate livery models over the body (carpaint_livery_stripe, slot flag 2).
     if os.environ.get("EXPANDED_GARAGE_ATLAS_STRIPES") != "off":
@@ -1413,6 +1460,9 @@ def make_models(root, ir, identity, library):
                         continue
                     needles = [d for d in draws if d.source_material.casefold()=="gauge_needle"]
                     housing = [d for d in draws if d.source_material.casefold()!="gauge_needle"]
+                    moving = moving_pose_draws(housing, grouped[kind].get(key[:-4] + "_max", ()))
+                    needles += moving
+                    housing = [d for d in housing if all(d is not m for m in moving)]
                     if housing:
                         emit(kind,key+"_housing",housing+gauge_backing(housing,kind,key+"_housing"))
                     if needles:
@@ -1490,11 +1540,13 @@ def make_models(root, ir, identity, library):
     nonstock = {name for part in contract.parts if not part.stock for name in part.components}
     # Native licence plate and plate lamp in the FM4 plate recess (fh4_plate; EXPANDED_GARAGE_PLATE=off).
     from . import fh4_plate
-    if plate_omitted(rows) and os.environ.get("EXPANDED_GARAGE_PLATE") != "on":
+    omitted = plate_omitted(rows) if os.environ.get("EXPANDED_GARAGE_PLATE") != "on" else False
+    if omitted is True:
         plate_payloads, driver_rig["plate"] = {}, {"generated": False, "reason": "race car or hypercar class"}
     else:
         plate_payloads, driver_rig["plate"] = fh4_plate.plate_models(
-            Path(library).parents[1], fh4_plate.plate_draws(grouped["exterior"], nonstock))
+            Path(library).parents[1], fh4_plate.plate_draws(grouped["exterior"], nonstock),
+            require_recess=omitted == "recess")
     with ZipFile(library) as archive:
         available = {name.casefold(): name for name in archive.namelist()}
         for member, data in sorted(plate_payloads.items()):
@@ -1718,7 +1770,14 @@ def plate_omitted(rows):
     car, = rows_for(rows, "Data_Car")
     drive, = rows_for(rows, "Data_Drivetrain")
     buckets = {(catalogue_bucket(car, drive) or "").casefold(), (learned_bucket(car) or "").casefold()}
-    return car["CarTypeID"] == 3 or bool(buckets & PLATELESS_BUCKETS)
+    if car["CarTypeID"] == 3:
+        return True
+    if not buckets & PLATELESS_BUCKETS:
+        return False
+    # A learned class is a nearest-neighbour vote on year, weight and PI: the tuned FH1 Abarth 500 SS ShowCase
+    # came out "extreme track toys" and lost its plate (owner, 2026-12-08). Such cars keep a plate where the
+    # rear shows a measured recess or a plate lamp (fh4_plate require_recess); none is forced into a vent.
+    return "recess"
 
 
 STRIPE_OFFSET_M = 0.001

@@ -490,6 +490,62 @@ def rim_logo_cover(pixels, base):
     return alpha, colour
 
 
+def rim_logo_blobs(pixels, base):
+    """(alpha 0..1, RGB) of the rim logos as whole emblems with their own texel colours (rim-ab-05). A logo is a
+    compact patch of fine detail: texels off their 3-texel neighbourhood or coloured, closed by 7 texels, holes
+    filled, opened by 5 so 1-4 texel shading lines (NSX spoke highlights) and smooth baked gradients (the X6 M spoke
+    face) stay rim. Inside a patch, alpha grows with the texel's distance from the rim around it (median of a
+    4-texel ring outside the patch) and the colour is un-blended from that rim, so multi-coloured emblems (BMW
+    roundel, Alfa badge, M stripes, the carbon VOLK cap) keep every colour. Light uncoloured texels reachable from
+    outside the patch without crossing dark or coloured ones (the white sticker rim round VOLK/RAYS) stay paint;
+    enclosed ones (BMW letters and quarters) stay logo."""
+    from PIL import Image, ImageFilter
+    from scipy import ndimage
+    rgb = pixels[..., :3].astype(np.float32)
+    chroma = rgb.max(-1) - rgb.min(-1)
+    lum = rgb @ np.array([0.299, 0.587, 0.114], np.float32)
+    blur = np.stack([ndimage.uniform_filter(rgb[..., c], 3) for c in range(3)], -1)
+    detail = (np.linalg.norm(rgb - blur, axis=-1) > 18) | (chroma > 50)
+
+    def morph(mask, size, op):
+        return np.asarray(Image.fromarray(mask.astype(np.uint8) * 255).filter(op(size))) > 0
+    patch = morph(morph(detail, 7, ImageFilter.MaxFilter), 7, ImageFilter.MinFilter)
+    patch = ndimage.binary_fill_holes(patch)
+    patch = morph(morph(patch, 5, ImageFilter.MinFilter), 5, ImageFilter.MaxFilter)
+    alpha = np.zeros(lum.shape, np.float32)
+    colour = rgb.copy()
+    labels, count = ndimage.label(patch)
+    for i in range(1, count + 1):
+        mine = labels == i
+        # Thinner than ~10 texels everywhere: a shading band (highlight beside its shadow), not an emblem.
+        if mine.sum() < 60 or ndimage.distance_transform_edt(mine).max() < 5:
+            continue
+        ring = ndimage.binary_dilation(mine, iterations=4) & ~patch
+        bg = np.median(rgb[ring], axis=0) if ring.any() else np.full(3, base, np.float32)
+        bg_lum = float(bg @ np.array([0.299, 0.587, 0.114], np.float32))
+        strong = mine & ((lum < bg_lum - 40) | (chroma > 40))
+        # Components of the not-strong texels; those touching the outside of the patch are open to the rim.
+        open_labels, _ = ndimage.label(~strong)
+        outside = np.unique(open_labels[ring | ~ndimage.binary_dilation(mine, iterations=1)])
+        exterior = mine & ~strong & np.isin(open_labels, outside[outside > 0])
+        diff = np.linalg.norm(rgb - bg, axis=-1)
+        a = np.clip((diff - 12) / 40, 0, 1)
+        # Uncoloured texels that are not dark: logo only in enclosed islands that are a minor part of their emblem
+        # (BMW letters, quarters and silver ring, the M letter: under 40% of the patch); a pad filling most of it
+        # (the cap round the Integra H, the SX4 disc) is rim with baked shading. Both sit only 0-20 levels off the
+        # rim, so the share decides.
+        pads = mine & ~strong & ~exterior
+        if pads.any():
+            sizes = np.bincount(open_labels[pads])
+            big = np.flatnonzero(sizes > 0.4 * mine.sum())
+            exterior |= pads & np.isin(open_labels, big)
+        a[exterior] = 0
+        alpha[mine] = a[mine]
+        fg = bg + (rgb - bg) / np.maximum(a, 1e-3)[..., None]
+        colour[mine] = np.clip(fg[mine], 0, 255)
+    return alpha, colour
+
+
 def rim_paint_layer(pixels, base, scale):
     """RGBA layer over the rim paint (carpaint_standard livery blend: paint x (1 - alpha) + layer). Shading:
     black with alpha 1 - texel/rim level in linear light, so any paint (the FM4 stock colour or the player's)
@@ -509,7 +565,8 @@ def rim_paint_layer(pixels, base, scale):
     out = np.zeros(pixels.shape[:2] + (4,), np.uint8)
     if os.environ.get("EXPANDED_GARAGE_RIM_LOGO_LINES", "off") == "off":
         # Soft-edged logos (rim_logo_cover): premultiplied over black shading, alpha = logo + shade outside it.
-        cover, logo_rgb = rim_logo_cover(pixels, base)
+        logos = rim_logo_cover if os.environ.get("EXPANDED_GARAGE_RIM_LOGO", "blobs") == "ab04" else rim_logo_blobs
+        cover, logo_rgb = logos(pixels, base)
         colour = srgb_to_linear(logo_rgb / 255) * scale
         out[..., :3] = np.round(255 * np.clip(colour * cover[..., None], 0, 1) ** (1 / 2.2))
         out[..., 3] = np.round(255 * (cover + (1 - cover) * shade))

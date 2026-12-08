@@ -19,6 +19,8 @@ FAMILIES = (
     Family("List_UpgradeCarBodySideSkirt", 37, ("skirtl", "skirtr"), 82),
     Family("List_UpgradeRearWing", 9, ("wing",), 55, 81),
 )
+REAR_BUMPER = "List_UpgradeCarBodyRearBumper"
+EXHAUST_PREFIXES = ("exhaust", "exhaustl", "exhaustr")
 VIEW_ONLY = {"speed_min", "speed_max", "speed_mid", "tach_min", "tach_max", "tach_mid",
              "fuel_min", "fuel_max", "fuel_mid", "boost_min", "boost_max", "boost_mid", "cagerace"}
 
@@ -64,6 +66,13 @@ class NativeCarSceneContract:
                     suffix = None
                 components = tuple(prefix + suffix for prefix in family.prefixes
                                    if suffix is not None and prefix + suffix in exterior)
+                if family.table == REAR_BUMPER and components:
+                    # FM4 exhaust tips per rear bumper variant share its letter (ACU_NSX_05 exhaustLe/Re with
+                    # bumperRe: 508 of 585 stock `a` tips and 74 of 84 others have their bumper); drawn always,
+                    # the variant tips doubled the stock ones (owner, 2026-12-08).
+                    tips = tuple(prefix + suffix for prefix in EXHAUST_PREFIXES if prefix + suffix in exterior)
+                    components += tips
+                    self.reserved_components.update(tips)
                 if not components and not row["IsStock"]:
                     self.unresolved.append({"table": family.table, "id": row["Id"], "label": label,
                                             "reason": "no matching source mesh for this variant"})

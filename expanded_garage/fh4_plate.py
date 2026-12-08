@@ -33,11 +33,16 @@ MIN_RECESS_M = 0.004   # a recessed candidate beats any flat one
 PROBE = (0.20, 0.07)   # smaller than any plate
 PLANE_TOLERANCE_M = 0.003
 PLANE_TOLERANCES_M = (0.003, 0.002, 0.0015, 0.001)
-PLATE_WIDTH, PLATE_HEIGHT = (0.28, 0.70), (0.09, 0.24)
+# 0.27: the square-plate pad of BMW_Z4sDrive28i_12 (0.275 x 0.17 m, 10 mm deep, in the dark bumper cavity) is the
+# niche of the native sDrive35is; at 0.28 the plate went on the boot lid at the badge (owner, 2026-12-08).
+PLATE_WIDTH, PLATE_HEIGHT = (0.27, 0.70), (0.09, 0.24)
 HOLDS_PLATE = (0.33, 0.13)
 EU_MIN_WIDTH = 0.48    # a recess this wide takes the 520 mm EU plate, narrower ones the 305 mm US plate
 MAX_SLOPE = 0.6        # dz/dy of an accepted recess (about 31 degrees from vertical)
 MAX_PLATE_LAMP_GAP = 0.12  # from the top edge of the recess to the lens
+MIN_PLATE_Y = 0.18     # plate centre height (m); lower is the diffuser or the exhaust bay
+FRAMED = 0.9           # a framed pad stays under this share of the size limits; a panel reaching it was cut by them
+PROUD_M = 0.002        # a framed pad may stand at most this far proud of the body around it
 STANDOFF_M = 0.004     # plate centre in front of the recess plane
 # dz/dy of the donor plate faces (plane fit of the LODS0 base mesh: Fiesta normal 0, 0.319, -0.948; ACU 0, 0.091, -0.996)
 DONOR_SLOPE = {"EU": 0.336, "US": 0.091}
@@ -131,7 +136,8 @@ def find_recess(draws):
     gy, gx = np.mgrid[0:depth.shape[0], 0:depth.shape[1]]
     centre_column = int(np.searchsorted(xs, 0.0))
     half, rows = int(PROBE[0] / 2 / STEP), int(PROBE[1] / STEP)
-    best, seen = None, set()
+    best, framed, seen = None, None, set()
+    debug = [] if os.environ.get("EXPANDED_GARAGE_PLATE_DEBUG") else None
     for j in range(0, len(ys) - rows, 2):
         patch = depth[j:j + rows, centre_column - half:centre_column + half]
         if not np.isfinite(patch).all():
@@ -168,6 +174,11 @@ def find_recess(draws):
         plate_sized = PLATE_WIDTH[0] <= width <= PLATE_WIDTH[1] and PLATE_HEIGHT[0] <= height <= PLATE_HEIGHT[1]
         if abs(slope) > MAX_SLOPE:
             continue
+        if os.environ.get("EXPANDED_GARAGE_PLATE_RANK") != "panel" and (
+                GRID_Y[0] + (box[0] + box[1]) / 2 * STEP < MIN_PLATE_Y):
+            # The exhaust bay between the tail pipes (LAM_Murcielago_05: 0.11 m up) or the diffuser is no plate
+            # recess; the plate sat in the exhaust (owner, 2026-12-08). Deep recesses stay (ALF_8CSpider_10: 49 mm).
+            continue
         centre_row, centre_col = (box[0] + box[1]) / 2, (box[2] + box[3]) / 2
         y = float(GRID_Y[0] + centre_row * STEP)
         z = float(coef[0] * centre_col + coef[1] * centre_row + coef[2])
@@ -186,11 +197,28 @@ def find_recess(draws):
         elif holds:
             # No recess (SX4: the plate panel between the tail lamps is one flat pressing): the largest flat
             # panel on the axis that holds a plate.
-            rank = (2, -width * height)
+            rank = (3, -width * height)
+            if (plate_sized and width < FRAMED * PLATE_WIDTH[1] and height < FRAMED * PLATE_HEIGHT[1]
+                    and sunk > -PROUD_M and (framed is None or rms < framed[0][1])):
+                framed = ((2, rms), candidate)
         else:
+            if debug is not None:
+                debug.append(((9, rms), box, candidate))
             continue
         if best is None or rank < best[0]:
             best = (rank, candidate)
+        if debug is not None:
+            debug.append((rank, box, candidate))
+    if debug is not None:
+        np.save(Path(os.environ["EXPANDED_GARAGE_PLATE_DEBUG"]) / f"plate_{os.getpid()}_{len(triangles)}.npy",
+                np.array({"xs": xs, "ys": ys, "depth": depth, "lamps": lamps, "candidates": debug,
+                          "best": best}, dtype=object), allow_pickle=True)
+    if (best and best[0][0] == 3 and framed and os.environ.get("EXPANDED_GARAGE_PLATE_RANK") != "panel"
+            and (best[1]["size_m"][0] >= FRAMED * PLATE_WIDTH[1] or best[1]["size_m"][1] >= FRAMED * PLATE_HEIGHT[1])):
+        # The largest flat panel was cut by the size limits (BMW_M135i_13: the tailgate, 0.69 x 0.24 m): the
+        # flattest plate-sized flat that ends on its own on every side and is not proud of the body wins, the
+        # bumper plate pad (0.33 x 0.15 m; owner, 2026-12-08).
+        best = framed
     return best[1] if best else None
 
 

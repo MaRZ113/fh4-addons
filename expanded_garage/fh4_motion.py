@@ -30,6 +30,10 @@ class Attachment:
     rotation: tuple = (0., 0., 0., 1.)
 
 
+RIGID_SHARE = 0.035   # pose fit and pivot readback tolerance, share of the needle length
+AXIS_SPREAD = 0.04    # third singular value of the stacked (I - R): ACU_NSX_97 tach 0.035
+
+
 def fit_rotation(first, after):
     centers = first.mean(0), after.mean(0)
     a, singular, b = np.linalg.svd((after-centers[1]).T @ (first-centers[0]))
@@ -40,7 +44,9 @@ def fit_rotation(first, after):
     offset = centers[1] - matrix @ centers[0]
     worst = np.linalg.norm(first @ matrix.T + offset - after, axis=1).max()
     # 0.2 mm on a ~10 cm needle: FM4 stores the poses in half floats/quantised positions (GUM_ApolloS_10 30-80 um).
-    if worst > 2e-4:
+    # Coarser stores reach 3% of the needle (ACU_NSX_97: 0.8 mm on 2.7 cm, 1.6 mm on 5.5 cm) and the needles stayed
+    # static (owner, 2026-12-08); a different mesh misses by its own length.
+    if worst > max(2e-4, RIGID_SHARE * float(np.ptp(first, axis=0).max())):
         raise ValueError(f"Needle samples are not a matched rigid mesh ({worst:.6f} m)")
     return matrix, offset, float(worst)
 
@@ -56,9 +62,35 @@ def needle_draws(cockpit, label):
     return poses
 
 
+def body_draws(cockpit, label):
+    """Per pose, the finest non-needle draws whose topology matches across min/mid/max and that move: the needle
+    body (LAM_Gallardo_05 `plastic`, 83 vertices), whose 2-triangle glow line has 5/6/4 vertices in the three
+    poses and failed the topology check (owner, 2026-12-08: tachometer static)."""
+    states = [[d for d in cockpit.get(f"{label}_{s}", ()) if d.source_material.casefold() != "gauge_needle"]
+              for s in ("min", "mid", "max")]
+    if not all(states):
+        return None
+    lod = min(d.lod for d in states[0])
+    picked = [[], [], []]
+    for d in (d for d in states[0] if d.lod == lod):
+        twins = [next((e for e in other if e.lod == lod and e.source_material == d.source_material
+                       and e.positions.shape == d.positions.shape and np.array_equal(e.indices, d.indices)), None)
+                 for other in states[1:]]
+        if all(t is not None for t in twins) and float(np.abs(twins[1].positions - d.positions).max()) > 1e-3:
+            for i, x in enumerate((d, *twins)):
+                picked[i].append(x)
+    return picked if picked[0] else None
+
+
 def needle_pose(cockpit, label):
     poses = needle_draws(cockpit, label)
     a, b, c = poses
+    mismatch = not (len(a) == len(b) == len(c)) or any(
+        not np.array_equal(d.indices, e.indices) or d.positions.shape != e.positions.shape
+        for sampled in (b, c) for d, e in zip(a, sampled))
+    if mismatch and (body := body_draws(cockpit, label)):
+        poses = body
+        a, b, c = poses
     if not (len(a) == len(b) == len(c)):
         raise ValueError("Needle sample draw counts differ")
     for sampled in (b, c):
@@ -70,11 +102,12 @@ def needle_pose(cockpit, label):
     matrix = np.vstack([np.eye(3)-r for r, _, _ in fs])
     shifts = np.concatenate([t for _,t,_ in fs])
     _, singular, vt = np.linalg.svd(matrix,full_matrices=False)
-    if singular[1] < .05 or singular[2] > .020:
+    if singular[1] < .05 or singular[2] > AXIS_SPREAD:
         raise ValueError("Needle transforms do not share a stable rotation axis")
     axis = vt[-1]
     pivot = np.linalg.lstsq(np.vstack([matrix,axis]),np.append(shifts,axis @ a.mean(0)),rcond=None)[0]
-    if np.max(np.abs(matrix @ pivot - shifts)) > 8e-5 or np.linalg.norm(a.mean(0)-pivot) > .15:
+    length = float(np.ptp(a, axis=0).max())
+    if np.max(np.abs(matrix @ pivot - shifts)) > max(8e-5, RIGID_SHARE * length) or np.linalg.norm(a.mean(0)-pivot) > .15:
         raise ValueError("Needle pivot fails original motion readback")
 
     def signed_angle(r):
@@ -164,7 +197,57 @@ def add_gauge_reference(root, ir, reference_root, reference):
     return accepted
 
 
+def merged_ticks(ticks):
+    """Source dial ticks made usable; each quirk failed the monotonic check and left the needle static (owner,
+    2026-12-08: 8C Spider). The list repeated whole for every dial of a cluster (DEV_GTX_10, FJ Cruiser): the
+    first run only. Sweep outside 0..1 (POR_CaymanR_12 (0, -1), PEU_206RC_04 -0.005): dropped below -0.01, else
+    clamped. A value repeated one tick apart (ALF_8CSpider_10 Speed 53.6 at 0.565 and 0.57): merged at the mean
+    sweep. A tick whose value falls back (BMW_30CSL_71 98.3 before 67.1): dropped."""
+    first = []
+    for value, param in ticks:
+        if first and value < first[-1][0] and param < first[-1][1]:
+            break
+        first.append((value, param))
+    cleaned = []
+    for value, param in first:
+        if -0.01 <= param <= 1.01 and not (cleaned and value < cleaned[-1][0] - 1e-6):
+            cleaned.append((value, min(max(param, 0.0), 1.0)))
+    out = []
+    for value, param in cleaned:
+        if out and abs(value - out[-1][0]) <= 1e-6 * max(1.0, abs(value)):
+            out[-1] = (out[-1][0], (out[-1][1] * out[-1][2] + param) / (out[-1][2] + 1), out[-1][2] + 1)
+        else:
+            out.append((value, param, 1))
+    return [(v, p) for v, p, _ in out]
+
+
+def physics_value(ir, table, field):
+    rows = ir["sections"].get("physics", {}).get("data", {}).get("tables", {}).get(table) or []
+    value = rows[0].get("record", {}).get(field) if rows else None
+    return float(value) if isinstance(value, (int, float)) and math.isfinite(value) and value > 0 else None
+
+
+def estimated_ticks(ir, ranges):
+    """Linear dials for needles without source calibration: FM3 carries none (ACU_ForzaNSX_05: needles drawn in
+    their min/mid/max poses, but no Gauges ticks), so they stayed static (owner, 2026-12-08). Tach to the redline
+    plus 12% rounded up to 1000 RPM, speed to the sim top speed rounded up to 20 mph, fuel 0..1. The dial print
+    may differ; EXPANDED_GARAGE_GAUGE_ESTIMATE=off keeps such needles static."""
+    if os.environ.get("EXPANDED_GARAGE_GAUGE_ESTIMATE") == "off":
+        return {}
+    out = {}
+    redline = physics_value(ir, "List_UpgradeEngineCamshaft", "RedlineRPM")
+    if redline and not ranges.get("Tach"):
+        out["Tach"] = [(0.0, 0.0), (math.ceil(redline * 1.12 / 1000) * 1000, 1.0)]
+    top = physics_value(ir, "Data_Car", "SimTopSpeed")
+    if top and not ranges.get("Speed"):
+        out["Speed"] = [(0.0, 0.0), (math.ceil(top / 0.44704 / 20) * 20 * 0.44704, 1.0)]
+    if not ranges.get("Fuel"):
+        out["Fuel"] = [(0.0, 0.0), (1.0, 1.0)]
+    return out
+
+
 def parameter_remap(ticks, label):
+    ticks = merged_ticks(ticks)
     if len(ticks) < 2 or ticks[-1][0] <= 0 or not all(math.isfinite(v) and 0 <= p <= 1 for v,p in ticks):
         raise ValueError("A source gauge needs ordered, finite calibration ticks")
     if any(v1 <= v0 or p1 < p0 for (v0,p0),(v1,p1) in zip(ticks,ticks[1:])):
@@ -292,12 +375,14 @@ def compile_motion(alias, ir, bones, points, grouped):
     else:
         report["unresolved"].append({"role":"steering","reason":"Missing source steering geometry or hardpoint"})
     ranges = gauge_ranges(ir)
+    estimated = estimated_ticks(ir, ranges)
     reference = ir["sections"]["structure"]["data"].get("gauge_reference", {})
     for key, label, clip, bone, parameter in GAUGES:
         try:
             pivot, keys, fit = needle_pose(cockpit,key)
             inherited = reference.get("gauges", {}).get(label) if not ranges.get(label) else None
-            max_input, ticks = parameter_remap(inherited["ticks"] if inherited else ranges.get(label, []), parameter)
+            source = inherited["ticks"] if inherited else ranges.get(label) or estimated.get(label, [])
+            max_input, ticks = parameter_remap(source, parameter)
         except ValueError as error:
             report["unresolved"].append({"role":clip,"reason":str(error)})
             continue
@@ -311,6 +396,8 @@ def compile_motion(alias, ir, bones, points, grouped):
         payloads[member] = animation_clip(clip,bone,pivot,calibrated(keys,ticks))
         report["gauges"].append({"clip":clip,"bone":bone,"input":parameter,"input_max":max_input,
                                  "packed_remap":ticks, "pivot_m":pivot, "member":member, **fit})
+        if not inherited and not ranges.get(label):
+            report["gauges"][-1]["calibration"] = "estimated"
         if inherited:
             report["gauges"][-1]["calibration_reference"] = {"source_game": reference["source_game"],
                 "provenance": reference["provenance"], **inherited}
