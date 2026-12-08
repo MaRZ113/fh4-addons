@@ -104,8 +104,9 @@ ATLAS_PLASTIC_GLOSS = {"plastic": 0.4, "plastic2": 0.4, "frame": 0.45, "matte": 
                        "misc": 0.5, "engine": 0.4, "dullplastic": 0.2, "cage": 0.4}
 # Brake models: caliper/rotor/hub (FM4 `brake` on RUF, `misc` on Integra) draw the disc and caliper pictures
 # of the same atlas (SX4 hub UVs centre on the disc drawn at 0.12, 0.68 of nodamage_LOD0).
+# matte_colors on brakes (POR_997GT3RS_07 calipers, rotors) went to carpaint and took the body colour (owner).
 BRAKE_ATLAS_GLOSS = {"caliper": 0.55, "rotor": 0.7, "drum": 0.7, "hub": 0.45, "brake": 0.7, "misc": 0.6, "metal": 0.7,
-                    "front": 0.55}
+                    "front": 0.55, "matte_colors": 0.5}
 # FM4 `emblem` blends the atlas art over the paint by the atlas alpha (Integra "Type R": letters on alpha 255,
 # white background on alpha 0 shows the yellow body). Native alpha-tested sticker: diffuse + opacity mask.
 EXTERIOR_STICKER = "exterior_misc/sticker_mfr_cutsom"
@@ -299,6 +300,9 @@ def surface_binding(label, component_kind="", component=""):
         return bind(EXTERIOR_ATLAS_MATERIAL, MaterialUse.FIDELITY, fidelity="source_lamp_atlas")
     if exterior_like(component_kind, component) and name in EXTERIOR_ATLAS_GLOSS:
         return bind(EXTERIOR_ATLAS_MATERIAL, MaterialUse.FIDELITY, fidelity="source_exterior_atlas")
+    if name == "body_dark":
+        # Paint triangles on black body-atlas texels (fh4.dark_paint_split): FM4 paint x black atlas.
+        return bind("wheelmaterials/paint_glossblack", MaterialUse.FIDELITY, fidelity="source_dark_paint")
     if name in {"body","body_2","body_3","paint","matte_colors","race_kit_red"}:
         return bind("exterior_misc/carpaint",MaterialUse.RUNTIME)
     if name in {"tire","tyre"}:

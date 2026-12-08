@@ -1133,6 +1133,12 @@ def make_models(root, ir, identity, library):
                          or not draw.source_material.casefold().startswith(("blur", "chrome_blur")))
                     and 0 <= draw.lod <= 5):
                 section = spelling[kind].setdefault(section.casefold(), section)
+                # Wheel blur MatIs go by the native names (blur_rim / blur_lip: ACU_NSX_16, ALF_8C_08, FOR_FiestaST_14):
+                # FH1 chrome_blur_rim / chrome_blur_lip stayed drawn at rest with the wheel badge texture over the
+                # whole rim (owner, ALF_ZagatoTZ3Stradale_12). EXPANDED_GARAGE_BLUR_NAMES=source keeps them.
+                if (kind == "wheel" and draw.source_material.casefold().startswith("chrome_blur_")
+                        and os.environ.get("EXPANDED_GARAGE_BLUR_NAMES") != "source"):
+                    draw = replace(draw, source_material=draw.source_material[len("chrome_"):])
                 grouped[kind][section].append(draw)
             else:
                 filtered.add((role, section, draw.source_material))
@@ -1146,6 +1152,8 @@ def make_models(root, ir, identity, library):
             for key, draws in grouped["exterior"].items():
                 finest = min(d.lod for d in draws)
                 draws += [replace(d, lod=0, name=d.name + "_near") for d in draws if d.lod == finest]
+    if source_game != "fm2" and os.environ.get("EXPANDED_GARAGE_DARK_PAINT") != "off":
+        dark_paint_split(root, ir, grouped)
     # Stripes painted into the body atlas (FH1 FOR_GTX1_06: nodamage_<scheme> alpha over 14.5% of the body):
     # native FOR_GT_05 draws them as separate livery models over the body (carpaint_livery_stripe, slot flag 2).
     if os.environ.get("EXPANDED_GARAGE_ATLAS_STRIPES") != "off":
@@ -1526,7 +1534,8 @@ def make_models(root, ir, identity, library):
                 stripes = factory_stripes(root, ir, aliases, grouped["exterior"], colors)
             # Race liveries: each colour's slot 2 names exterior_misc/carpaint_livery (KOE_CCGT_08, PEU_207Super2000_07);
             # without it the livery models never drew, in Autoshow or the garage (owner, livery-03).
-            livery = race_livery(ir) and os.environ.get("EXPANDED_GARAGE_LIVERY_SLOT") != "off"
+            livery = race_livery(ir, root) and os.environ.get("EXPANDED_GARAGE_LIVERY_SLOT") != "off"
+            fh4_paint.LIBRARY = library
             payloads["ManufacturerColors.bin"], paint = fh4_paint.manufacturer_colors(colors, set(available), stripes,
                                                                                       livery=livery)
         wheel = [d for draws in grouped["wheel"].values() for d in draws]
@@ -1756,6 +1765,59 @@ def joined_lamp_glass(exterior):
     return moved
 
 
+DARK_PAINT = "body_dark"
+DARK_PAINT_MATERIAL = "wheelmaterials/paint_glossblack.materialbin"
+DARK_PAINT_LUMA = 40
+
+
+def subset_draw(draw, keep):
+    """`draw` with only the triangles where `keep` is set, vertices compacted; None if none are kept."""
+    tris = draw.indices.reshape(-1, 3)[keep]
+    if not len(tris):
+        return None
+    used, remap = np.unique(tris, return_inverse=True)
+    pick = lambda a: None if a is None else a[used]
+    return replace(draw, positions=draw.positions[used], normals=draw.normals[used], uv0=draw.uv0[used],
+                   uv1=draw.uv1[used], uv2=pick(draw.uv2), color=pick(draw.color),
+                   indices=remap.reshape(-1, 3).astype(draw.indices.dtype))
+
+
+def dark_paint_split(root, ir, grouped):
+    """Painted triangles (body, body_2, body_3 -> carpaint) whose atlas is black at every corner and the centre
+    become gloss black. FM4 multiplies the paint by the body atlas (nodamage[_LOD0]): POR_CaymanR_12 mirror caps
+    (cockpit `mirrorL/R` body) and rear wing (`winga` body_2) sit on black texels and stay black in every colour;
+    on carpaint they took the player's paint (owner, 2026-12-08). EXPANDED_GARAGE_DARK_PAINT=off."""
+    from .fh4_source_atlas import ATLASES, Textures
+    textures = Textures(root, ir, ir["vehicle"]["media_name"])
+    for kind in ("exterior", "cockpit"):
+        for key, draws in grouped[kind].items():
+            out = []
+            for d in draws:
+                if not d.target_material.lower().endswith("carpaint.materialbin") or len(d.indices) == 0:
+                    out.append(d)
+                    continue
+                order = ATLASES["body"] if d.lod == 0 else ATLASES["body"][::-1]
+                pixels = next((p for p in (textures.pixels(s) for s in order) if p is not None), None)
+                if pixels is None:
+                    out.append(d)
+                    continue
+                h, w = pixels.shape[:2]
+                corners = d.uv0[d.indices.reshape(-1, 3)] % 1
+                samples = np.concatenate([corners, corners.mean(axis=1, keepdims=True)], axis=1)
+                rgb = pixels[np.clip((samples[..., 1] * h).astype(int), 0, h - 1),
+                             np.clip((samples[..., 0] * w).astype(int), 0, w - 1), :3].astype(np.float32)
+                dark = (rgb @ np.array([0.299, 0.587, 0.114], np.float32) < DARK_PAINT_LUMA).all(axis=1)
+                if not dark.any():
+                    out.append(d)
+                    continue
+                lit = subset_draw(d, ~dark)
+                if lit is not None:
+                    out.append(lit)
+                out.append(replace(subset_draw(d, dark), source_material=DARK_PAINT, target_material=DARK_PAINT_MATERIAL,
+                                   transparent=False))
+            draws[:] = out
+
+
 BODY_LENS_REACH_M = 0.10
 COVER_ISLAND_SHARE = 0.2
 
@@ -1881,13 +1943,42 @@ def plate_omitted(rows):
 
 
 STRIPE_OFFSET_M = 0.001
+LIVERY_BADGE_LIFT_M = 0.0015   # race decal shells over the livery shell
 STRIPE_MIN_SHARE = 0.02    # FM4 road bodies: 0-1 % of body triangles over atlas alpha (SX4 0, BMW 0, Apollo 1)
 RACE_LIVERY = "race_livery"
 RACE_LIVERY_BADGE = "race_livery_badge"
 LIVERY_MODEL = "livery"
 
 
-def race_livery(ir):
+RACE_LIVERY_MIN_TINT = 0.02   # tinted share; below it a HasRaceLivery car has a plain atlas (0-0.1% in the fleet)
+RACE_LIVERY_CHECKED = {}
+
+
+def livery_tint_share(root, ir):
+    """Share of the LOD0 body texels (nodamage_LOD0 under `body` / `race_livery`) that tint the paint."""
+    from .fh4_source_atlas import ATLASES, Textures
+    textures = Textures(root, ir, ir["vehicle"]["media_name"])
+    pixels = next((p for p in (textures.pixels(s) for s in ATLASES["body"]) if p is not None), None)
+    if pixels is None:
+        return 1.0
+    h, w = pixels.shape[:2]
+    samples = []
+    for model in ir["sections"]["geometry"]["data"]["models"]:
+        if not model["role"].startswith("exterior"):
+            continue
+        for _, d in load_draws(root, model, source_game=ir["vehicle"]["source_game"]):
+            if d.lod == 0 and d.source_material.casefold() in ("body", RACE_LIVERY):
+                uv = d.uv0[d.indices.reshape(-1, 3)].mean(axis=1) % 1
+                samples.append(pixels[np.clip((uv[:, 1] * h).astype(int), 0, h - 1),
+                                      np.clip((uv[:, 0] * w).astype(int), 0, w - 1), :3].astype(np.float32))
+    if not samples:
+        return 1.0
+    rgb = np.concatenate(samples)
+    lum = rgb @ np.array([0.299, 0.587, 0.114], np.float32)
+    return float(((lum < 200) | (np.ptp(rgb, axis=1) > 40)).mean())
+
+
+def race_livery(ir, root=None):
     """FM4 race cars (Data_Car.HasRaceLivery, BMW_6_M3GTR_01) paint their factory livery into the body atlas RGB
     (paint = colour x atlas): the stars, roof and nose colours and sponsor art, with alpha 0 there. Native race
     cars (PEU_207Super2000_07, KOE_CCGT_08) draw it as separate shells over the paint with
@@ -1896,8 +1987,17 @@ def race_livery(ir):
     alpha-cut stickers showed, owner)."""
     if os.environ.get("EXPANDED_GARAGE_RACE_LIVERY") == "off":
         return False
+    key = (ir.get("vehicle", {}).get("source_game"), ir.get("vehicle", {}).get("media_name"))
+    if key in RACE_LIVERY_CHECKED:
+        return RACE_LIVERY_CHECKED[key]
     tables = ir.get("sections", {}).get("physics", {}).get("data", {}).get("tables", {})
     if any(int(r.get("record", {}).get("HasRaceLivery") or 0) for r in tables.get("Data_Car", ())):
+        # The flag alone is not a livery: FM3 POR_Cayenne_09 carries HasRaceLivery 1 on a plain white body atlas
+        # (0% tinted texels; POR_31_911GT3RSR_05 45%) and the white livery shell hid every paint but the mirrors
+        # (owner). EXPANDED_GARAGE_LIVERY_CHECK=off: the flag decides.
+        if root is not None and os.environ.get("EXPANDED_GARAGE_LIVERY_CHECK") != "off":
+            RACE_LIVERY_CHECKED[key] = livery_tint_share(root, ir) >= RACE_LIVERY_MIN_TINT
+            return RACE_LIVERY_CHECKED[key]
         return True
     # FM3 has no HasRaceLivery; its race cars carry the same single "Odd" (class 24) stock colour with the
     # livery in the body atlas (FER_11_550Maranello_05, SAL_11_S7R_02, PAN_50_LMP01_02).
@@ -2115,7 +2215,7 @@ def atlas_stripe_overlays(root, ir, draws, cache={}):
     """Copies of the body triangles lying on opaque texels of the car atlas, 1 mm out, as `stripe_badge`
     (race cars: on livery texels, as `race_livery`; their liveryBadge decal shells join the livery)."""
     from .fh4_material_contract import surface_binding as bind_surface
-    race = race_livery(ir)
+    race = race_livery(ir, root)
     label = RACE_LIVERY if race else "stripe_badge"
 
     def atlas_alpha(suffix):
@@ -2214,8 +2314,13 @@ def race_livery_badges(ir, grouped):
             for i, d in enumerate(draws):
                 if d.source_material.casefold() == "liverybadge":
                     binding = bind_surface(RACE_LIVERY_BADGE, kind, key)
+                    # Above the livery shell (body copy STRIPE_OFFSET_M out): the decals lie closer to the body and
+                    # sank under it in pieces (owner: FM3/FM4 race Porsches, torn sponsor names).
+                    offset = 0.0 if os.environ.get("EXPANDED_GARAGE_BADGE_LIFT") == "off" else LIVERY_BADGE_LIFT_M
+                    n = d.normals / (np.linalg.norm(d.normals, axis=1, keepdims=True) + 1e-12)
                     draws[i] = replace(d, source_material=RACE_LIVERY_BADGE, target_material=binding.member,
-                                       transparent=binding.transparent)
+                                       transparent=binding.transparent,
+                                       positions=np.asarray(d.positions + n * offset, dtype=np.float32))
                     moved += 1
     return moved
 
@@ -2233,10 +2338,15 @@ def livery_draws(draws):
 def brake_mounts(brakes):
     """Hub-frame X of each corner's brake mounting plane: the outboard face of its rotor (hat), LOD0.
 
-    Left corners face outward along -X, right corners along +X (FM4 hub frames). Empty with
-    EXPANDED_GARAGE_BRAKE_MOUNT=hub (pre-visual-54: spindle at the hub centre, rotors on the hub).
+    Left corners face outward along -X, right corners along +X (FM4 hub frames).
+
+    Off by default (empty: spindle at the hub centre). The game seats the wheel by its `spindle` bone on the
+    corner's spindle, where our brakes keep their FM4 hub-centre origin; a spindle at the rotor face put the
+    wheel that far inboard and the AST_DB7Zagato_03 hub hat (r 0.121 m) filled the wheel centre; the hub-centre
+    A/B was right (owner, fix03). The visual-54 RUF deep disc came from the barrel stretch of that spindle,
+    gone since fix01b. EXPANDED_GARAGE_BRAKE_MOUNT=face: the visual-54 rotor-face spindle.
     """
-    if os.environ.get("EXPANDED_GARAGE_BRAKE_MOUNT") == "hub":
+    if os.environ.get("EXPANDED_GARAGE_BRAKE_MOUNT", "hub") != "face":
         return {}
     mounts = {}
     for key, draws in brakes.items():

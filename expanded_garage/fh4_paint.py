@@ -56,6 +56,53 @@ def calibrated(rgb):
     return tuple(255 * fit["scale"] * (c / 255) ** fit["gamma"] for c in rgb)
 
 
+LIBRARY = None          # Materials.zip path (fh4.make_models), for the paints' own colours
+PAINT_COLOR = 0xc0cb2820  # carcolors base colour, float4 linear
+
+
+@lru_cache(maxsize=None)
+def material_rgb(member):
+    """sRGB 0..255 of a library paint's base colour, or None."""
+    if LIBRARY is None:
+        return None
+    from .fh4 import library_mtpr
+    from . import fh4_mtpr
+    try:
+        block, version = library_mtpr(LIBRARY, member)
+        records, _ = fh4_mtpr.parse(block, version)
+    except Exception:
+        return None
+    for name, kind, _, raw in records:
+        if kind == 1 and name == PAINT_COLOR:
+            return tuple(255 * min(max(c, 0.0), 1.0) ** (1 / 2.2) for c in struct.unpack_from("<3f", raw, len(raw) - 16))
+    return None
+
+
+def _hue_sat(rgb):
+    import colorsys
+    h, _, v = colorsys.rgb_to_hsv(*(c / 255 for c in rgb))
+    lo, hi = min(rgb), max(rgb)
+    return h * 360, (hi - lo) / hi if hi > 0 else 0.0
+
+
+def consistent(member, entry):
+    """The palette swatch and the material's own base colour agree: palette swatches come from native colour
+    records, some of a car's other tone (carcolors/silvermiuratrim: swatch 188,204,66 green, the paint grey;
+    the FM4 POR_CaymanR_12 peridot green became silver, owner). Metallic bases are darker than their swatch,
+    so only saturation and hue are compared. EXPANDED_GARAGE_PAINT_CHECK=off: palette only."""
+    import os
+    # carcolors_pbc metallics take their look from flake/pearl layers, not the base colour: only plain carcolors/.
+    own = material_rgb(member) if member.startswith("carcolors/") else None
+    if own is None or os.environ.get("EXPANDED_GARAGE_PAINT_CHECK") == "off":
+        return True
+    (h1, s1), (h2, s2) = _hue_sat(entry["rgb"]), _hue_sat(own)
+    if abs(s1 - s2) > 0.35:
+        return False
+    if s1 > 0.3 and s2 > 0.3 and min(abs(h1 - h2), 360 - abs(h1 - h2)) > 40:
+        return False
+    return True
+
+
 def nearest_material(rgb, metallic, available):
     """The FH4 material native cars use for this FM4 colour; otherwise the closest paint (calibrated colour) in
     the paint folders, never one of the opposite finish first.
@@ -68,12 +115,12 @@ def nearest_material(rgb, metallic, available):
     raw = os.environ.get("EXPANDED_GARAGE_PAINT_MATCH") == "raw"
     known = paint_map()["colors"].get("%02x%02x%02x" % tuple(rgb), {}) if not raw else {}
     for member, _ in sorted(known.items(), key=lambda item: (-item[1], item[0])):
-        if member in available and member in palette() and paint(member):
+        if member in available and member in palette() and paint(member) and consistent(member, palette()[member]):
             return member
     target = rgb if raw else calibrated(rgb)
     opposite = "solid" if metallic else "metallic"
     candidates = [(m, e) for m, e in palette().items() if m in available
-                  and (raw or paint(m))]
+                  and (raw or (paint(m) and consistent(m, e)))]
     if not candidates:
         raise ValueError("No native paint material from the palette exists in the shared library")
     # Only the opposite finish is pushed back: most carcolors/ names carry no finish word.

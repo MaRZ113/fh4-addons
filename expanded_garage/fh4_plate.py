@@ -115,7 +115,9 @@ def find_recess(draws):
     recessed candidate of plate size (flattest first), then the largest flat panel that holds a plate."""
     triangles = []
     for d in draws:
-        if d.transparent:
+        # Grille meshes are see-through for the probe: opaque since fix03 (FM4 grille1/2 tile colour), the
+        # LAM_Gallardo_05 centre mesh the plate sits on became a surface and the plate went up (owner, fix03).
+        if d.transparent or d.source_material.casefold().startswith(("grille1", "grille2")):
             continue
         t = d.positions[d.indices].astype(np.float64)
         n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])

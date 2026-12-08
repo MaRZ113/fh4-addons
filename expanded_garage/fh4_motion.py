@@ -51,6 +51,30 @@ def fit_rotation(first, after):
     return matrix, offset, float(worst)
 
 
+def shape_rotation(first, after):
+    """(matrix, offset, error) turning the point set `first` onto `after` about the normal of its plane, without
+    vertex correspondence: the needle's direction (centre to tip) in each pose sets the angle, the error is the
+    largest nearest-point distance after the move."""
+    centres = first.mean(0), after.mean(0)
+    _, _, vt = np.linalg.svd(first - centres[0], full_matrices=False)
+    normal = vt[2]
+
+    def direction(points, centre):
+        tip = points[np.argmax(np.linalg.norm(points - centre, axis=1))] - centre
+        tip -= normal * (tip @ normal)
+        return tip / (np.linalg.norm(tip) + 1e-12)
+    u, v = direction(first, centres[0]), direction(after, centres[1])
+    angle = math.atan2(normal @ np.cross(u, v), u @ v)
+    k = np.array([[0, -normal[2], normal[1]], [normal[2], 0, -normal[0]], [-normal[1], normal[0], 0]])
+    matrix = np.eye(3) + math.sin(angle) * k + (1 - math.cos(angle)) * (k @ k)
+    offset = centres[1] - matrix @ centres[0]
+    moved = first @ matrix.T + offset
+    worst = float(np.sqrt(((moved[:, None] - after[None]) ** 2).sum(-1)).min(axis=1).max())
+    if worst > max(2e-4, RIGID_SHARE * float(np.ptp(first, axis=0).max())):
+        raise ValueError(f"Needle shapes do not match by rotation ({worst:.6f} m)")
+    return matrix, offset, worst
+
+
 def needle_draws(cockpit, label):
     poses = []
     for state in ("min", "mid", "max"):
@@ -93,12 +117,17 @@ def needle_pose(cockpit, label):
         a, b, c = poses
     if not (len(a) == len(b) == len(c)):
         raise ValueError("Needle sample draw counts differ")
-    for sampled in (b, c):
-        if any(not np.array_equal(d.indices, e.indices) or d.positions.shape != e.positions.shape
-               for d,e in zip(a,sampled,strict=True)):
-            raise ValueError("Needle poses have incompatible topology")
-    a, b, c = (np.concatenate([d.positions for d in ds], axis=0).astype(np.float64) for ds in poses)
-    fs = [fit_rotation(a,b),fit_rotation(a,c)]
+    same = all(np.array_equal(d.indices, e.indices) and d.positions.shape == e.positions.shape
+               for sampled in (b, c) for d, e in zip(a, sampled, strict=True))
+    if same:
+        a, b, c = (np.concatenate([d.positions for d in ds], axis=0).astype(np.float64) for ds in poses)
+    elif os.environ.get("EXPANDED_GARAGE_NEEDLE_SHAPE_FIT") != "off":
+        # The same needle saved with another vertex count and triangle order (ALF_ZagatoTZ3Stradale_12 tach_min 98
+        # vertices, mid/max 96): no vertex correspondence; fitted by shape (owner: tach needle static).
+        a, b, c = (np.concatenate([d.positions for d in ds], axis=0).astype(np.float64) for ds in poses)
+    else:
+        raise ValueError("Needle poses have incompatible topology")
+    fs = [fit_rotation(a,b),fit_rotation(a,c)] if same else [shape_rotation(a, b), shape_rotation(a, c)]
     matrix = np.vstack([np.eye(3)-r for r, _, _ in fs])
     shifts = np.concatenate([t for _,t,_ in fs])
     _, singular, vt = np.linalg.svd(matrix,full_matrices=False)

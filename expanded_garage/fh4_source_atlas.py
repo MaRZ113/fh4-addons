@@ -269,6 +269,9 @@ def grey_dilate(rgb, steps):
     return out
 
 
+BADGE_DETAIL_STD = 10.0
+
+
 def badge_outline(pixels, width=BADGE_EDGE_TEXELS, reach=12):
     """Atlas RGB with each alpha shape filled by the local colour around it, except its inner rim (which takes
     the logo colour spread over the antialiased edge): the FM4 cabin logo as a raised outline on the pad."""
@@ -287,6 +290,22 @@ def badge_outline(pixels, width=BADGE_EDGE_TEXELS, reach=12):
     fill = box(total) / np.maximum(box(count), 1e-9)[..., None]
     out = np.where(solid[..., None], fill, rgb)
     out = np.where(edge[..., None], grey_dilate(pixels[..., :3], width).astype(np.float64), out)
+    if os.environ.get("EXPANDED_GARAGE_CABIN_BADGE_DETAIL") != "off":
+        # A logo with a picture inside (AST_Vanquish_01 steering wings: luminance std 23 inside the rim) keeps its
+        # atlas RGB; filled with the pad colour it read as an empty wing outline (owner). Flat logos (BMW 0.7-1.1,
+        # the visual-57 RUF horn pad) keep the outline.
+        from scipy import ndimage
+        labels, count = ndimage.label(solid)
+        if count:
+            inner = solid & ~edge
+            lum = rgb @ np.array([0.299, 0.587, 0.114])
+            index = np.arange(1, count + 1)
+            sizes = ndimage.sum(inner, labels, index)
+            mean = ndimage.sum(lum * inner, labels, index) / np.maximum(sizes, 1)
+            square = ndimage.sum(lum * lum * inner, labels, index) / np.maximum(sizes, 1)
+            std = np.sqrt(np.maximum(square - mean * mean, 0))
+            detailed = np.r_[False, (sizes > 20) & (std > BADGE_DETAIL_STD)]
+            out = np.where(detailed[labels][..., None], rgb, out)
     return np.clip(np.rint(out), 0, 255).astype(np.uint8)
 
 
@@ -789,6 +808,9 @@ def parameters(root, ir, alias, library, grouped):
 
 
 
+LAMP_METAL_COLOR = 0x57c321a6   # lights_smooth_ch1 float4, donor (0.0015, 0.0015, 0.0015, 1)
+
+
 def uncovered_lamps(root, ir, alias, grouped, car_parameters):
     """{(kind, component): {(lamp MatI, lights_smooth_ch1): (version, MTPR)}}: red FM4 lamps no red lens covers
     take the lamp atlas colour on the diffuse path when off.
@@ -796,9 +818,12 @@ def uncovered_lamps(root, ir, alias, grouped, car_parameters):
     FM4 lamp techniques draw the atlas colour (ALF_Mito_09 LED ring, tail_light_lod0: 133/0/1); the native lit
     reflector's metal path shows chrome when off, and only a red lens over it (detail_glass_red, most cars) made
     it red. The Mito ring sits behind a clear `glass` cover and read white (owner, 2026-12-08).
-    EXPANDED_GARAGE_UNCOVERED_LAMPS=off keeps the metal reflector."""
+    The diffuse path (=diffuse) drew them black (owner, fix03: Mito cells, Golf GTI '06 bowl), so it is off by
+    default; =tint keeps the metal path and sets the lamp's second colour (LAMP_METAL_COLOR, donor 0.0015 grey)
+    to the atlas colour (A/B)."""
     from . import fh4_model, fh4_mtpr
-    if os.environ.get("EXPANDED_GARAGE_UNCOVERED_LAMPS") == "off" or os.environ.get("EXPANDED_GARAGE_LAMP_TEXTURE") == "off":
+    mode = os.environ.get("EXPANDED_GARAGE_UNCOVERED_LAMPS", "off")
+    if mode not in ("diffuse", "tint") or os.environ.get("EXPANDED_GARAGE_LAMP_TEXTURE") == "off":
         return {}
     textures = Textures(root, ir, alias)
     red = {name for name, (_, colour) in fh4_model.LAMP_FUNCTIONS.items() if colour == fh4_model.RED}
@@ -839,7 +864,8 @@ def uncovered_lamps(root, ir, alias, grouped, car_parameters):
                 if entry is None:
                     continue
                 version, block = entry
-                out.setdefault(("exterior", key), {})[(name, member)] = (version, fh4_mtpr.patch(
-                    block, {fh4_model.LAMP_USE_METAL: 0,
-                            fh4_model.LAMP_DIFFUSE_COLOR: (*(float(round(c, 4)) for c in colour), 1.0)}, version))
+                rgba = (*(float(round(c, 4)) for c in colour), 1.0)
+                values = ({LAMP_METAL_COLOR: rgba} if mode == "tint" else
+                          {fh4_model.LAMP_USE_METAL: 0, fh4_model.LAMP_DIFFUSE_COLOR: rgba})
+                out.setdefault(("exterior", key), {})[(name, member)] = (version, fh4_mtpr.patch(block, values, version))
     return out

@@ -66,11 +66,13 @@ class Scene:
         self.dash, self.ds, self.tach_max = dash, scene_module, tach_max
         self.texts = {k: dash.bound(k) for k in TEXTS if dash.bound(k) is not None}
         self.meters = {k: dash.bound(k) for k in METERS if dash.bound(k) is not None}
+        self.gear = dash.bound("METER_GEAR")
+        self.gears = int(dash.number("GEAR_COUNT") or 6)
 
-    def state(self, rpm=0.0, fuel=0.0, texts=None):
+    def state(self, rpm=0.0, fuel=0.0, texts=None, gear=""):
         d = self.dash
         d.text_override.clear()
-        d.apply_state(0.0, rpm, "", fuel=fuel, tach_max_default=self.tach_max)
+        d.apply_state(0.0, rpm, gear, fuel=fuel, tach_max_default=self.tach_max)
         for key in self.texts:
             d.text(key, (texts or {}).get(key, ""))
 
@@ -136,6 +138,55 @@ def meter_steps(scene, binding, base):
     return out
 
 
+def gear_pictures(scene, base):
+    """[(gear, left, top, RGBA crop)] of a gear-picture meter (METER_GEAR: LAM_Gallardo_05 lights the gear in a
+    1-6 strip), and `base` with that strip unlit. Each gear is rendered; the per-pixel minimum over the gears is
+    the unlit strip, a gear's picture is what it lights above that. The base frame showed gear 1 lit for good
+    (owner, fix03). N and R are not in the scene data: nothing is lit."""
+    if scene.gear is None or os.environ.get("EXPANDED_GARAGE_LIVE_GEAR") == "off":
+        return []
+    renders = []
+    for gear in range(1, scene.gears + 1):
+        scene.state(gear=str(gear))
+        renders.append(scene.render())
+    unlit = np.min(np.stack(renders), axis=0)
+    out, lit = [], np.zeros(base.shape[:2], bool)
+    for gear, image in enumerate(renders, 1):
+        changed = np.abs(image[..., :3].astype(np.int16) - unlit[..., :3]).max(axis=-1) > 12
+        box = _bbox(changed)
+        if box is None:
+            continue
+        lit |= changed
+        x0, y0, x1, y1 = box
+        x0, y0, x1, y1 = max(0, x0 - 2), max(0, y0 - 2), min(WIDTH, x1 + 2), min(HEIGHT, y1 + 2)
+        mask = changed[y0:y1, x0:x1]
+        grown = mask.copy()
+        grown[1:] |= mask[:-1]
+        grown[:-1] |= mask[1:]
+        grown[:, 1:] |= mask[:, :-1]
+        grown[:, :-1] |= mask[:, 1:]
+        crop = image[y0:y1, x0:x1].copy()
+        crop[..., 3] = np.where(grown, 255, 0)
+        out.append((gear, x0, y0, crop))
+    if out:
+        grown = lit.copy()
+        grown[1:] |= lit[:-1]
+        grown[:-1] |= lit[1:]
+        grown[:, 1:] |= lit[:, :-1]
+        grown[:, :-1] |= lit[:, 1:]
+        base[grown, :3] = unlit[grown, :3]
+    return out
+
+
+def _window(lo, hi):
+    """Opacity 1 on [lo, hi) of the 1 s timeline, 0 elsewhere (the native AnalogGear storyboards)."""
+    def t(x):
+        return f"0:0:{min(max(x, 0.0), 1.0):.3f}"
+    keys = [("0", 0.0), (t(lo - 0.002), 0.0), (t(lo), 1.0)]
+    keys += [("0:0:1", 1.0)] if hi >= 1.0 else [(t(hi - 0.002), 1.0), (t(hi), 0.0), ("0:0:1", 0.0)]
+    return "".join(f'\n\t\t\t\t<EasingDoubleKeyFrame KeyTime="{k}" Value="{v:g}"/>' for k, v in keys)
+
+
 def ui_swatch(width, height, rgba):
     """Native UI swatch: one TXCB chunk, raw premultiplied RGBA, TXCH colour profile 2."""
     from . import fh4_model
@@ -184,11 +235,12 @@ def unit_flags(names):
 
 def page(alias, scene, units=unit_flags(())):
     """({member: bytes}, summary) of the UI page for the car, or ({}, None) without anything live."""
-    if not scene.texts and not scene.meters:
+    if not scene.texts and not scene.meters and scene.gear is None:
         return {}, None
     scene.state()
     base = scene.render()
     base[..., 3] = 255
+    gears = gear_pictures(scene, base)
     members, images, boards, controllers, texts = {}, [], [], [], []
     folder = f"game:/media/cars/{alias}/UI/Textures/"
 
@@ -200,6 +252,23 @@ def page(alias, scene, units=unit_flags(())):
 
     image("Dash_Base", base, 0, 0)
     summary = {"texts": {}, "meters": {}}
+    min_gear, max_gear = (-1, scene.gears) if gears else (0, 8)
+    if gears:
+        # Native AnalogGear = (gear - MinGear) / (MaxGear - MinGear): R, N, 1..n on equal slices (ARM_GurkhaFF_14).
+        span = max_gear - min_gear
+        animations = []
+        for gear, left, top, crop in gears:
+            name = f"Gear_{gear}"
+            image(name, crop, left, top)
+            images[-1] = images[-1].replace("/>", ' Opacity="0"/>')
+            centre = (gear - min_gear) / span
+            lo, hi = centre - 0.5 / span, (1.0 if gear == max_gear else centre + 0.5 / span)
+            animations.append(f'\t\t\t<DoubleAnimationUsingKeyFrames Storyboard.TargetProperty="(UIElement.Opacity)" '
+                              f'Storyboard.TargetName="{name}">{_window(lo, hi)}\n\t\t\t</DoubleAnimationUsingKeyFrames>')
+        boards.append('\t\t<Storyboard x:Key="Gear Pictures">\n' + "\n".join(animations) + "\n\t\t</Storyboard>")
+        controllers.append('\t\t<local:StoryboardController SeekPct="{Binding AnalogGear}" '
+                           'Target="{StaticResource Gear Pictures}"/>')
+        summary["meters"]["AnalogGear"] = {"gears": [g for g, *_ in gears]}
     for binding in ("Tach", "Fuel"):
         steps = meter_steps(scene, binding, base)
         if not steps:
@@ -246,7 +315,7 @@ def page(alias, scene, units=unit_flags(())):
 \tmc:Ignorable="d"
 \tx:Class="ForzaUI.{alias}">
 \t<Page.Resources>
-\t\t<local:DigitalGaugeConfig x:Key="Config" {config} {units} MaxBoost="0" MinBoost="0" MaxSpeed="{int(scene.dash.number("SPEED_MAX") or 160)}" HasAbsLight="False" HasStmLight="False" HasTcsLight="False" HasGAccelX="False" HasGAccelY="False" HasTextGAccel="False" MaxFuel="100" MinGear="0" MaxGear="8" MaxRpm="{int(scene.tach_max)}"></local:DigitalGaugeConfig>
+\t\t<local:DigitalGaugeConfig x:Key="Config" {config} {units} MaxBoost="0" MinBoost="0" MaxSpeed="{int(scene.dash.number("SPEED_MAX") or 160)}" HasAbsLight="False" HasStmLight="False" HasTcsLight="False" HasGAccelX="False" HasGAccelY="False" HasTextGAccel="False" MaxFuel="100" MinGear="{min_gear}" MaxGear="{max_gear}" MaxRpm="{int(scene.tach_max)}"></local:DigitalGaugeConfig>
 {chr(10).join(boards)}
 \t</Page.Resources>
 \t<Canvas x:Name="LayoutRoot" Background="Black" Width="{WIDTH}" Height="{HEIGHT}">
