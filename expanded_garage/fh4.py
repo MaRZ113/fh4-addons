@@ -1152,7 +1152,10 @@ def make_models(root, ir, identity, library):
             for key, draws in grouped["exterior"].items():
                 finest = min(d.lod for d in draws)
                 draws += [replace(d, lod=0, name=d.name + "_near") for d in draws if d.lod == finest]
-    if source_game != "fm2" and os.environ.get("EXPANDED_GARAGE_DARK_PAINT") != "off":
+    # Not on race-livery cars: their body atlas is the livery, whose black areas went with a repaint only when
+    # they stayed in the livery shell (owner, fix04d: POR_31_911GT3RSR_05 kept black patches in a custom colour).
+    if (source_game != "fm2" and os.environ.get("EXPANDED_GARAGE_DARK_PAINT") != "off"
+            and not race_livery(ir, root)):
         dark_paint_split(root, ir, grouped)
     # Stripes painted into the body atlas (FH1 FOR_GTX1_06: nodamage_<scheme> alpha over 14.5% of the body):
     # native FOR_GT_05 draws them as separate livery models over the body (carpaint_livery_stripe, slot flag 2).
@@ -1213,7 +1216,7 @@ def make_models(root, ir, identity, library):
                 draws = grouped["exterior"][key]
                 under = housing if key.casefold().startswith("glass") else ()
                 draws[:] = [d for d in (uncovered_lamp_glass(d, group, reach=0.015 if under else 0.012, under=under,
-                                                             islands=lamp == "tl")
+                                                             islands=True if lamp == "tl" else HEAD_COVER_ISLAND_SHARE)
                                         for d in draws) if d is not None]
                 if lamp == "tl" and body_lenses and key.casefold().startswith("glass"):
                     # The body's lenses lie 1-8 cm under the cover (Gallardo red lens median 14 mm, clear 83 mm).
@@ -1223,6 +1226,16 @@ def make_models(root, ir, identity, library):
         # A cover dropped whole leaves its part empty: no model for it.
         for key in [k for k, v in grouped["exterior"].items() if not v]:
             del grouped["exterior"][key]
+    # Lamp glass lifted off the housing: the POR_80_GT3RSR_07 reflector rim lies within 2 mm of the headlight lens
+    # (29 of 264 lens triangles) and pierced it, the glass broke into triangles (owner, fix04). Every translucent
+    # layer of a lamp moves out along its normals, the layers keep their order. EXPANDED_GARAGE_LAMP_LIFT=0: off.
+    lift = float(os.environ.get("EXPANDED_GARAGE_LAMP_LIFT", LAMP_GLASS_LIFT_M))
+    if lift:
+        for key, draws in grouped["exterior"].items():
+            if re.match(r"glass[lr](hl|tl)$|(head|tail)light[lr]$", key.casefold()):
+                draws[:] = [replace(d, positions=np.asarray(d.positions + d.normals / (np.linalg.norm(
+                    d.normals, axis=1, keepdims=True) + 1e-12) * lift, dtype=np.float32)) if d.transparent else d
+                            for d in draws]
     # Translucent layers of a lamp housing (taillightL detail_glass_clear/red) under its cover glass (glassLTL):
     # as two models FH4 sorted them by distance, and with the cover first the inner lens failed the depth test, so
     # its ribbed texture came and went with the camera angle (owner: FM3 Cayman, 550 GTS). The housing's
@@ -1820,6 +1833,11 @@ def dark_paint_split(root, ir, grouped):
 
 BODY_LENS_REACH_M = 0.10
 COVER_ISLAND_SHARE = 0.2
+# Head lamp covers: whole islands too, but only when half of one lies over the tinted lens (a third of the
+# Integra cover over its amber repeater stays); dropped triangle by triangle, POR_80_GT3RSR_07 headlight glass
+# broke into reflecting triangles (owner, fix04).
+HEAD_COVER_ISLAND_SHARE = 0.5
+LAMP_GLASS_LIFT_M = 0.002
 
 
 def lenses_under(draw, lenses, reach):
@@ -1843,7 +1861,7 @@ def lenses_under(draw, lenses, reach):
     return hit
 
 
-def cover_islands(draw, covered):
+def cover_islands(draw, covered, share=None):
     """`covered` grown to whole connected islands (welded at 0.1 mm) whose covered area share reaches
     COVER_ISLAND_SHARE; islands below it are uncovered."""
     tris = draw.indices.reshape(-1, 3)
@@ -1868,7 +1886,7 @@ def cover_islands(draw, covered):
     for root in np.unique(island):
         members = island == root
         total = area[members].sum()
-        if total > 0 and area[members & covered].sum() / total >= COVER_ISLAND_SHARE:
+        if total > 0 and area[members & covered].sum() / total >= (COVER_ISLAND_SHARE if share is None else share):
             out |= members
     return out
 
@@ -1910,7 +1928,7 @@ def uncovered_lamp_glass(draw, draws, reach=0.012, under=(), islands=False):
         # Whole islands of the cover: dropped triangle by triangle, the rest of the cover reflected the sky in
         # triangular patches (owner, 2026-12-08: LAM_Murcielago_05, 25% of the cover gone). An island goes when
         # at least COVER_ISLAND_SHARE of its area lies over the layers, else it stays whole.
-        covered = cover_islands(draw, covered)
+        covered = cover_islands(draw, covered, COVER_ISLAND_SHARE if islands is True else float(islands))
         if not covered.any():
             return draw
     keep = draw.indices[~covered]
