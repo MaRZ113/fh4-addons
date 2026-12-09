@@ -1016,16 +1016,34 @@ EMISSIVE_GAIN = 0.05                      # ch1emissive_difnorm: lit x function 
 # texture hid the light). Its own glow (t22 x 0x9bced46e) stays off: the lamps behind the lens light.
 LENS_DETAIL_MATERIAL = "exterior_litglass/gls_ch1diffusemasklite_ch2normalpha.materialbin"
 LENS_TEXTURE, LENS_GLOW_COLOUR = 0x8DE37ACA, 0x9BCED46E
-# The template's own textures are carpacktypes placeholders that native MatIs replace: its glow (t22) reads
-# "CH_1" and showed through the NSX '02 lenses (owner, optics01), its opacity masks and normal likewise. Glow:
-# a black swatch of the car; opacity: the white mask native gls_colored binds; normal: the library flat normal.
-LENS_GLOW_TEXTURE, LENS_OPACITY, LENS_OPACITY_2, LENS_NORMAL = 0x44EC5833, 0x71AB8AA9, 0x698CA64F, 0xF9E8078D
-WHITE_MASK = chr(92).join(("Game:", "Media", "cars", "_library", "textures", "donotuse", "swatches",
-                           "whitemask_mask_deec1210-ae5e-479f-9e4f-655c06785723.swatchbin"))
-FLAT_NORMAL = chr(92).join(("Game:", "Media", "_library", "textures", "swatches",
-                            "defaultshaderb_nrml_ca108a9f-8d3c-4ce1-bea5-16ee53bf0018.swatchbin"))
+# The template binds carpacktypes placeholders. Native lenses (BMW_M5_95 glassLTL/RTL gls_red, gls_amber) replace
+# the UV0 ones with the car's own: glow t22 (the template's reads "CH_1" and showed through the NSX '02 lenses,
+# optics01) and the opacity mask t19 (lightscombinemask_mask: ~0.14-0.23 over the lens, edges bright). They keep
+# the detail-UV opacity t16 and normal t26 of the template; white there drew the NSX lenses opaque (optics02).
+# Glow: a black car swatch; t19: a car swatch at LENS_OPACITY_LEVEL.
+LENS_GLOW_TEXTURE, LENS_OPACITY = 0x44EC5833, 0x71AB8AA9
+LENS_OPACITY_LEVEL = 0.18                 # linear; native BMW_M5_95 mask median 36-58 of 255 over the lenses
 LENS_DETAIL_SPREAD = 6.0                  # sRGB 8-bit, as LAMP_DETAIL_SPREAD
 CLEAR_LENS_PEAK = 0.9                     # linear transmission of the brighter clear-lens texels (P90)
+
+
+RED_LENS_FILTER = (1.0, 0.003035 / 0.304987, 0.000607 / 0.304987)   # library gls_colored tint, normalised
+
+
+def red_lens_components(grouped, textures):
+    """Exterior components whose lamps sit under a red lens (uncovered_lamps' test): the lens itself, a red
+    lens tinted from the atlas, or a taillight<side> under glass<side>TL with one."""
+    tints = lens_tints(grouped, textures)
+    covered = {component for (kind, component, label), tint in tints.items()
+               if kind == "exterior" and label != "detail_glass_amber" and tint[0] > 30 * max(tint[1], tint[2])}
+    covered |= {c.casefold() for c, draws in grouped.get("exterior", {}).items()
+                if any(d.source_material.casefold() in ("detail_glass_red", "red_glass") for d in draws)}
+    out = set(covered)
+    for component in grouped.get("exterior", {}):
+        key = component.casefold()
+        if key.startswith("taillight") and f"glass{key[len('taillight'):]}tl" in covered:
+            out.add(key)
+    return out
 
 
 def _with_float(block, version, key, value):
@@ -1081,6 +1099,7 @@ def textured_lamps(root, ir, alias, grouped, car_parameters, library):
     if atlases[False] is None:
         return {}, {}, report
     template, version = library_mtpr(library, target)
+    red_covered = red_lens_components(grouped, textures)
     version = tuple(version)
     surfaces, payloads, out = {}, {}, {}
     for component, draws in grouped.get("exterior", {}).items():
@@ -1120,6 +1139,11 @@ def textured_lamps(root, ir, alias, grouped, car_parameters, library):
                 # 0), at its strength (0x1364de85 x 0xa7caf8dd). The lite RGB itself clipped pink and white at
                 # that gain (Golf GTI '06 ring, NSX '02 lamps behind their red lens: owner, optics01).
                 colour = tuple(float(c) for c in glow[LAMP_COLOUR][:3])
+                if colour[0] > 30 * max(colour[1:]) and component.casefold() not in red_covered:
+                    # Native red lamps glow behind red glass (gls_colored 0.305, 0.003, 0.0006) that takes out
+                    # the colour's green and blue; a face under clear glass (Golf GTI '06 and MiTo rings) at x32
+                    # clipped that green to white in the tunnel's exposure (owner, optics02). The lens's filter.
+                    colour = tuple(c * f for c, f in zip(colour, RED_LENS_FILTER))
                 lit_role = "lit_" + "".join(f"{round(c * 255):02x}" for c in colour) + ("_lod15" if far else "")
                 if lit_role not in surfaces:
                     straight = pixels[..., :3].astype(np.float32) / 255
@@ -1232,10 +1256,12 @@ def textured_lenses(root, ir, alias, grouped, library):
         if "black" not in swatches:
             member, swatches["black"] = lamp_glow_path(alias, "black")
             payloads[member] = swatch_bc7(Path(member).stem, 8, 8, bytes([0, 0, 0, 255] * 64))
+            level = round(LENS_OPACITY_LEVEL ** (1 / 2.2) * 255)          # sRGB swatch, sampled linear
+            member, swatches["opacity"] = lamp_glow_path(alias, "lens_opacity")
+            payloads[member] = swatch_bc7(Path(member).stem, 8, 8, bytes([level, level, level, 255] * 64))
         block = fh4_mtpr.patch(template, {LENS_GLOW_COLOUR: (0.0, 0.0, 0.0, 1.0)}, version)
         block = fh4_mtpr.set_textures(block, {LENS_TEXTURE: swatches[role], LENS_GLOW_TEXTURE: swatches["black"],
-                                              LENS_OPACITY: WHITE_MASK, LENS_OPACITY_2: WHITE_MASK,
-                                              LENS_NORMAL: FLAT_NORMAL}, version)
+                                              LENS_OPACITY: swatches["opacity"]}, version)
         name = label + FAR if far else label
         out.setdefault(("exterior", component.casefold()), {})[(name, LENS_DETAIL_MATERIAL)] = (version, block)
         for i in indices:

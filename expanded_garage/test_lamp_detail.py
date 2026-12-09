@@ -66,11 +66,19 @@ class TexturedLampTest(unittest.TestCase):
         self.assertAlmostEqual(values[fh4_source_atlas.EMISSIVE_SCALE] * fh4_source_atlas.EMISSIVE_GAIN, strength,
                                places=3)
         self.assertIn(b"_lights_surface_", block)
-        # Lit image: the lite red channel x the lamp colour (red 1, 0.0086, 0.0012), not the lite RGB, which
-        # clipped pink and white at the x32 glow (owner, optics01).
-        self.assertIn(b"_lights_lit_ff0200_", block)
+        # Lit image: the lite red channel x the lamp colour, not the lite RGB, which clipped pink at the x32 glow
+        # (owner, optics01); no red lens over this face, so the colour is filtered as a red lens would (the
+        # green of 1, 0.0086, 0.0012 clipped white: owner, optics02).
+        self.assertIn(b"_lights_lit_ff0000_", block)
         self.assertNotIn(b"_lights_lite_", block)
         self.assertEqual(len(payloads), 2)                         # surface + lit
+
+    def test_red_lamps_under_a_red_lens_keep_their_colour(self):
+        # Behind red glass the lens filters the glow (NSX '02 trunk): the lamp colour is not filtered twice.
+        draws = [quad("tail_light_lod0", -2.0, 0.0), quad("detail_glass_red", -2.0, 0.0, transparent=True)]
+        grouped, (entries, payloads, report) = self.run_pilot(draws, shader="diffuse")
+        version, block = entries["exterior", "trunk"][("tail_light_lod0", fh4_source_atlas.LAMP_DIFFUSE_MATERIAL)]
+        self.assertIn(b"_lights_lit_ff0200_", block)
 
     def test_patterned_lenses_take_their_texels_as_transmission(self):
         # NSX '02: the grid under the lens UVs; flat lenses keep gls_colored and their single tint.
@@ -89,12 +97,14 @@ class TexturedLampTest(unittest.TestCase):
         values = fh4_mtpr.values(block, version)
         self.assertEqual(tuple(values[fh4_source_atlas.LENS_GLOW_COLOUR])[:3], (0.0, 0.0, 0.0))
         self.assertIn(b"_lights_lens_detail_glass_red_", block)
-        # No template placeholder survives (its glow texture reads "CH_1" through the lens: NSX '02, optics01).
-        self.assertNotIn(b"carpacktypes", block)
-        self.assertIn(fh4_source_atlas.WHITE_MASK.encode(), block)
-        self.assertIn(fh4_source_atlas.FLAT_NORMAL.encode(), block)
+        # The UV0 placeholders go as on native lenses (glow "CH_1" through the NSX '02 lenses: optics01); the
+        # detail-UV opacity and normal stay the template's (white drew the lenses opaque: optics02).
+        self.assertNotIn(b"ch1_mfr_lite", block)
+        self.assertNotIn(b"ch1_normao_diffopac_opac", block)
+        self.assertIn(b"ch2_normao_diffopac_opac", block)
         self.assertIn(b"_lights_black_", block)
-        self.assertEqual(len(payloads), 2)                         # lens + black
+        self.assertIn(b"_lights_lens_opacity_", block)
+        self.assertEqual(len(payloads), 3)                         # lens + black + opacity
         # Mean transmission as the flat tint: the patterned half's mean red at LENS_TINT_PEAK.
         texels = fh4_source_atlas._lamp_texels(lenses[0], Atlas().atlas).astype(float) / 255
         self.assertAlmostEqual(report["lenses"][0]["scale"] * float((texels[:, 0] ** 2.2).mean()),
