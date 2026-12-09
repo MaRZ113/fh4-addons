@@ -76,5 +76,22 @@ class TexturedLampTest(unittest.TestCase):
         self.assertFalse(report["draws"][0]["textured"])
 
 
+    def test_lamp_atlas_keeps_the_reflector_blocks(self):
+        # lamp01 reused `member` for the glow swatch and lost textured_reflector/reflector: the library default
+        # (mfr_emblems stripes) on the Golf lamps, the MiTo red cells chrome (owner, lamp01).
+        from . import fh4
+        from .fh4_material_contract import EXTERIOR_ATLAS_MATERIAL
+        atlas = np.zeros((8, 8, 4), np.uint8)
+        codec = (lambda data: (8, 8, atlas.tobytes()),)
+        ir = {"vehicle": {"source_game": "fm4"}}
+        with mock.patch.object(fh4, "raw_member", lambda root, ir, suffix: b"xds"),                 mock.patch("expanded_garage.fh4_presentation.xds_codec", lambda _: codec),                 mock.patch("expanded_garage.fh4_presentation.swatch_bc7", lambda *a: b"swatch"),                 mock.patch.object(fh4, "unmasked_headlights", lambda root, ir, pixels, far=False: pixels):
+            out, payloads = fh4.lamp_texture_parameters(None, ir, "EG_TEST_Lamp_00", LIBRARY)
+        member = EXTERIOR_ATLAS_MATERIAL + ".materialbin"
+        for label in ("textured_reflector", "reflector", "textured_reflector_lod15", "reflector_lod15"):
+            self.assertIn((label, member), out)
+        self.assertEqual(len(payloads), 2)
+        self.assertFalse(any(key[1].endswith(".swatchbin") for key in out))
+
+
 if __name__ == "__main__":
     unittest.main()

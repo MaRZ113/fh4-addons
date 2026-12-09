@@ -1146,9 +1146,8 @@ def lamp_texture_parameters(root, ir, alias, library=None):
         width, height, rgba = codec[0](atlas)
         pixels = np.frombuffer(bytes(rgba), np.uint8).reshape(height, width, 4)
         pixels = unmasked_headlights(root, ir, pixels, far=role != "lite")
-        member, path = lamp_glow_path(alias, role)
-        name = Path(member).stem
-        payloads[member] = swatch_bc7(name, width, height, pixels.tobytes())
+        swatch, path = lamp_glow_path(alias, role)   # not `member`: the reflector loop below reads that name
+        payloads[swatch] = swatch_bc7(Path(swatch).stem, width, height, pixels.tobytes())
         named = (lambda label: label) if role == "lite" else far_name
         for label in fh4_model.LAMP_FUNCTIONS:
             block = fh4_model.lamp_parameters(label, fh4_model.LAMP_MATERIAL,
