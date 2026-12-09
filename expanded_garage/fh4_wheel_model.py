@@ -114,7 +114,9 @@ def normalise(draws, mount_x=None):
         scale = np.column_stack([np.where(barrel, stretch, 1.0), np.full((len(x), 2), radial)])
         normals = draw.normals / scale
         normals /= np.linalg.norm(normals, axis=1, keepdims=True)
-        result.append(replace(draw, name=mesh_name(draw), positions=positions, normals=normals.astype(np.float32)))
+        # The width morph must undo this vertex's own stretch (fh4_model.wheel_morph).
+        result.append(replace(draw, name=mesh_name(draw), positions=positions, normals=normals.astype(np.float32),
+                              origin={**(draw.origin or {}), "barrel_scale": barrel_scale}))
     spindle = float(-outer)
     if mount_x is not None and outer < mount_x < inner:
         spindle = float(mount_x - outer)

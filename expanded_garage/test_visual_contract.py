@@ -76,6 +76,23 @@ class WheelModelTest(unittest.TestCase):
         self.assertAlmostEqual(x["inner_rim"], 1.0, places=4)
         self.assertAlmostEqual(receipt["barrel_scale"], 9.0, places=4)
 
+    def test_width_morph_returns_every_vertex_to_its_depth(self):
+        # Rings at 0.88-0.97 of the 0.236 m lip: hub, part hub/part barrel, barrel (fh4_model.wheel_barrel).
+        # At the game weight that restores the source width each must sit at its source depth again; with the
+        # bare barrel weight the half-barrel ring landed ~2.5x deep (owner, fix10: VW_GolfGTi_06 ring into the car).
+        from .fh4_model import WHEEL_WIDTH_MORPH, WHEEL_FACE_DEPTH, wheel_morph
+        lip = 0.236
+        draws = [ring(lip, -0.10, 0.10, "outer_rim", 1), ring(0.317, -0.10, 0.10, "tire", 1)]
+        draws += [ring(lip * share, -0.10, 0.08, "inner_rim", 1) for share in (0.8, 0.88, 0.9, 0.92)]
+        normalised, _, receipt = fh4_wheel_model.normalise(draws)
+        weight = 1 - 1 / receipt["barrel_scale"]
+        for source, draw in zip(draws[:1] + draws[2:], normalised):
+            entries, data = wheel_morph(draw, 2)
+            width = np.frombuffer(data, "<f2").reshape(len(draw.positions), entries * 4)[:, 0].astype(np.float64)
+            final = draw.positions[:, 0] + weight * width
+            np.testing.assert_allclose(final, source.positions[:, 0] + 0.10, atol=0.004,
+                                       err_msg=f"{source.source_material} r={np.hypot(*source.positions[0, 1:]):.3f}")
+
     def test_each_lod_is_normalised_by_its_own_lip(self):
         # FM4 LOD0 rims are stretched to the tyre radius and carry no tyre; LOD1+ keep the true rim size.
         draws = [ring(0.317, -0.10, 0.10, "outer_rim", 0), ring(0.037, -0.08, -0.07, "wheel_emblem", 0),

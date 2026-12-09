@@ -632,6 +632,17 @@ def wheel_barrel(positions):
     return np.clip((share - lo) / (hi - lo), 0.0, 1.0)
 
 
+def width_share(barrel, scale):
+    """Share of the full width pull (back to the face zone) for vertices stored stretched by 1 + (scale - 1) * barrel.
+    A vertex `barrel` of the way from hub to barrel must land `barrel` of the way from its metric depth to where
+    a full barrel vertex would go: scale * barrel / (1 + (scale - 1) * barrel) of its stored depth. The plain
+    `barrel` weight (fix10) left half-barrel vertices at ~2.5x their depth on an 8x stretch: an untextured ring
+    reaching 0.5-0.9 m into the car (owner: VW_GolfGTi_06, POR_CaymanS_06). Without a scale: `barrel`."""
+    if scale is None or os.environ.get("EXPANDED_GARAGE_WHEEL_WIDTH_SHARE") == "barrel":
+        return barrel
+    return scale * barrel / (1.0 + (scale - 1.0) * barrel)
+
+
 def wheel_morph(draw, role):
     p = draw.positions.astype(np.float64)
     n = draw.normals.astype(np.float64)
@@ -648,7 +659,7 @@ def wheel_morph(draw, role):
     else:
         width_pos = np.zeros((count, 4))
         width_pos[:, 0] = WHEEL_WIDTH_MORPH * np.clip((p[:, 0] - WHEEL_FACE_DEPTH) / (1 - WHEEL_FACE_DEPTH), 0, 1) * (
-            wheel_barrel(p))
+            width_share(wheel_barrel(p), (draw.origin or {}).get("barrel_scale")))
         width_pos[:, 3] = 1.0
         width_normal = np.zeros((count, 4))
         width_normal[:, 3] = 1.0
