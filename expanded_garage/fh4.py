@@ -1109,6 +1109,11 @@ LAMP_FOLDER = "textures/lights/swatches/"
 LIVERY_FOLDER = "textures/livery/swatches/"   # race livery diffuse (fh4_source_atlas)
 REFLECTOR_GLOSS = 0.85
 LAMP_DETAIL_MATERIAL = "exterior_lights/lbk_ch1_custom.materialbin"   # fh4_source_atlas.textured_lamps
+LAMP_DETAIL_UPGRADES = {
+    "exterior_lights/lights_smooth_ch1.materialbin": (LAMP_DETAIL_MATERIAL,
+                                                      "exterior_donotuse/emissive_001.materialbin"),
+    "exterior_glass/gls_colored.materialbin": ("exterior_litglass/gls_ch1diffusemasklite_ch2normalpha.materialbin",),
+    "exterior_glass/gls_clear.materialbin": ("exterior_litglass/gls_ch1diffusemasklite_ch2normalpha.materialbin",)}
 LAMP_GLOW_TEXTURE = 0x8f890e20   # lights_smooth_ch1 texture slot (donor: _library lightglows/light_32_lite)
 
 
@@ -1442,6 +1447,12 @@ def make_models(root, ir, identity, library):
     for part, entries in lamp_entries.items():
         component_parameters.setdefault(part, {}).update(entries)
     texture_payloads.update(lamp_surface_payloads)
+    lens_entries, lens_payloads, lens_report = fh4_source_atlas.textured_lenses(
+        root, ir, identity["media_name"], grouped, library)
+    for part, entries in lens_entries.items():
+        component_parameters.setdefault(part, {}).update(entries)
+    texture_payloads.update(lens_payloads)
+    lamp_detail_report["lenses"] = lens_report["lenses"]
     if source_game == "fm4" and os.environ.get("EXPANDED_GARAGE_SOURCE_FINISH") == "on":
         settings = fh4_source_atlas.finish_settings(root,ir)
         car_parameters = {key:(version,fh4_source_atlas.source_finish(block,version,*key,settings))
@@ -1580,10 +1591,10 @@ def make_models(root, ir, identity, library):
                 # Sheltered `_cabin` splits of exterior parts carry the cockpit binding of the same section.
                 sheltered = kind == "exterior" and draw.name.endswith("_cabin")
                 mat = surface_binding(draw.source_material,"cockpit" if sheltered else kind,part_key)
-                # The one per-car upgrade of a binding: patterned rear lamp faces on the lit reflector that reads the
-                # lamp atlas as its surface (fh4_source_atlas.textured_lamps).
-                upgraded = (mat.member == fh4_model.LAMP_MATERIAL
-                            and draw.target_material == LAMP_DETAIL_MATERIAL)
+                # The per-car upgrades of a binding: patterned rear lamp faces on a material that reads the lamp
+                # atlas as their surface (fh4_source_atlas.textured_lamps), patterned lenses on lit glass that
+                # takes it as their transmission colour (textured_lenses).
+                upgraded = draw.target_material in LAMP_DETAIL_UPGRADES.get(mat.member, ())
                 if upgraded:
                     mat = replace(mat, member=draw.target_material)
                 if mat.member != draw.target_material:

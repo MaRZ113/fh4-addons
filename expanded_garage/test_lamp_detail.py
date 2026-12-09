@@ -37,15 +37,59 @@ class Atlas:
 
 @unittest.skipUnless(LIBRARY.is_file(), "needs the FH4 material library")
 class TexturedLampTest(unittest.TestCase):
-    def run_pilot(self, draws, front=()):
+    def run_pilot(self, draws, front=(), shader="lbk"):
         from .fh4 import lamp_texture_parameters  # noqa: F401  (module import for lamp_glow_path)
         version = tuple(fh4_model.lamp_donor()["version"])
         lamp = fh4_model.lamp_parameters("tail_light_lod0", fh4_model.LAMP_MATERIAL)
         car = {("tail_light_lod0", fh4_model.LAMP_MATERIAL): (version, lamp)}
         grouped = {"exterior": {"trunk": draws, "bumperf": list(front)}}
         with mock.patch.object(fh4_source_atlas, "Textures", Atlas), \
-                mock.patch.dict(os.environ, {"EXPANDED_GARAGE_LAMP_DETAIL": "on"}):
+                mock.patch.dict(os.environ, {"EXPANDED_GARAGE_LAMP_DETAIL": "on",
+                                             "EXPANDED_GARAGE_LAMP_DETAIL_SHADER": shader}):
             return grouped, fh4_source_atlas.textured_lamps(None, None, "EG_TEST_Lamp_00", grouped, car, LIBRARY)
+
+    def test_patterned_rear_lamp_faces_draw_the_atlas_as_their_diffuse_base(self):
+        # Golf GTI '06: the wing ring on lbk (atlas only in the Fresnel F0) read unlike its trunk half (diffuse
+        # atlas); the default lamp face takes the atlas as diffuse and the `*_lite` glow as the lit image.
+        draws = [quad("tail_light_lod0", -2.0, 0.0)]
+        grouped, (entries, payloads, report) = self.run_pilot(draws, shader="diffuse")
+        member = fh4_source_atlas.LAMP_DIFFUSE_MATERIAL
+        self.assertEqual(grouped["exterior"]["trunk"][0].target_material, member)
+        version, block = entries["exterior", "trunk"][("tail_light_lod0", member)]
+        values = fh4_mtpr.values(block, version)
+        self.assertEqual(values[fh4_source_atlas.BASE_SWITCH], 1)
+        self.assertEqual(values[fh4_source_atlas.LIT_SWITCH], 1)
+        self.assertEqual(values[fh4_source_atlas.EMISSIVE_FUNCTION], 69)
+        lamp = fh4_mtpr.values(fh4_model.lamp_parameters("tail_light_lod0", fh4_model.LAMP_MATERIAL),
+                               tuple(fh4_model.lamp_donor()["version"]))
+        strength = lamp[fh4_source_atlas.LAMP_SCALE_A] * lamp[fh4_source_atlas.LAMP_SCALE_B]
+        self.assertAlmostEqual(values[fh4_source_atlas.EMISSIVE_SCALE] * fh4_source_atlas.EMISSIVE_GAIN, strength,
+                               places=3)
+        self.assertIn(b"_lights_surface_", block)
+        self.assertIn(b"_lights_lite_", block)
+
+    def test_patterned_lenses_take_their_texels_as_transmission(self):
+        # NSX '02: the grid under the lens UVs; flat lenses keep gls_colored and their single tint.
+        lenses = [quad("detail_glass_red", -2.0, 0.0, transparent=True),
+                  quad("detail_glass_red", -2.0, 0.6, transparent=True, lod=1),
+                  quad("detail_glass_red", 2.0, 0.0, transparent=True)]                  # front: untouched
+        grouped = {"exterior": {"trunk": lenses}}
+        with mock.patch.object(fh4_source_atlas, "Textures", Atlas),                 mock.patch.dict(os.environ, {"EXPANDED_GARAGE_LAMP_DETAIL": "on"}):
+            entries, payloads, report = fh4_source_atlas.textured_lenses(None, None, "EG_TEST_Lamp_00", grouped,
+                                                                         LIBRARY)
+        member = fh4_source_atlas.LENS_DETAIL_MATERIAL
+        out = grouped["exterior"]["trunk"]
+        self.assertEqual([d.target_material for d in out], [member] + ["exterior_glass/gls_colored.materialbin"] * 2)
+        self.assertTrue(out[0].transparent)
+        version, block = entries["exterior", "trunk"][("detail_glass_red", member)]
+        values = fh4_mtpr.values(block, version)
+        self.assertEqual(tuple(values[fh4_source_atlas.LENS_GLOW_COLOUR])[:3], (0.0, 0.0, 0.0))
+        self.assertIn(b"_lights_lens_detail_glass_red_", block)
+        self.assertEqual(len(payloads), 1)
+        # Mean transmission as the flat tint: the patterned half's mean red at LENS_TINT_PEAK.
+        texels = fh4_source_atlas._lamp_texels(lenses[0], Atlas().atlas).astype(float) / 255
+        self.assertAlmostEqual(report["lenses"][0]["scale"] * float((texels[:, 0] ** 2.2).mean()),
+                               fh4_source_atlas.LENS_TINT_PEAK, places=2)
 
     def test_patterned_rear_lamp_faces_take_the_atlas_and_keep_their_glow(self):
         draws = [quad("tail_light_lod0", -2.0, 0.0), quad("detail_glass_red", -2.0, 0.0, transparent=True)]

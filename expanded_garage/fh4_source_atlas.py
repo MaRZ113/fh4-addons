@@ -9,6 +9,7 @@ technique name; draws on LOD1-5 get a MatI named `<technique>_lod15` with the fa
 from dataclasses import replace
 from pathlib import Path
 import os
+import re
 import xml.etree.ElementTree as ET
 import uuid
 
@@ -1001,6 +1002,35 @@ GLOW_SCALE_A, GLOW_SCALE_B, DETAIL_NORMAL = 0x6F45C5F1, 0xF9F19BA6, 0x553D641D
 LAMP_FUNCTION, LAMP_COLOUR, LAMP_SCALE_A, LAMP_SCALE_B = 0x19416CFE, 0x448306EA, 0x1364DE85, 0xA7CAF8DD
 
 
+# ch1emissive_difnorm (exterior_donotuse/emissive_001; .scratch/fh4-rear-optics-audit): t18 is the diffuse base
+# (UV0, linear 0.001-0.75), t19 the lit image; the light function blends base -> lit and lights t19 by
+# 0.05 x 0x1364de85. lbk_ch1_custom (lamp01/02) put the atlas only into the Fresnel F0 of its reflections, so the
+# Golf GTI '06 wing ring read unlike its trunk half (textured_reflector: diffuse atlas) at every angle (owner).
+LAMP_DIFFUSE_MATERIAL = "exterior_donotuse/emissive_001.materialbin"
+BASE_TEXTURE, BASE_SWITCH, LIT_TEXTURE, LIT_SWITCH = 0x810E7224, 0x04F8F9FA, 0xEA46F702, 0x3289AC84
+EMISSIVE_FUNCTION, EMISSIVE_SCALE, EMISSIVE_NORMAL = 0x19416CFE, 0x1364DE85, 0x553D641D
+EMISSIVE_GAIN = 0.05                      # ch1emissive_difnorm: lit x function x 0.05 x EMISSIVE_SCALE
+# Patterned lamp lenses (FM3 ACU_42_NSX_02 detail_glass_red/clear: the regular grid of lights_LOD0.xds under their
+# own UV): native lit glass (lighting_gls_ch1diffuse_ch2norm, bucket 60, ATST 01 01) whose t18 RGB from UV0 is the
+# transmission colour, so the pattern tints what is seen through the lens and never covers it (the Integra cover
+# texture hid the light). Its own glow (t22 x 0x9bced46e) stays off: the lamps behind the lens light.
+LENS_DETAIL_MATERIAL = "exterior_litglass/gls_ch1diffusemasklite_ch2normalpha.materialbin"
+LENS_TEXTURE, LENS_GLOW_COLOUR = 0x8DE37ACA, 0x9BCED46E
+LENS_DETAIL_SPREAD = 6.0                  # sRGB 8-bit, as LAMP_DETAIL_SPREAD
+CLEAR_LENS_PEAK = 0.9                     # linear transmission of the brighter clear-lens texels (P90)
+
+
+def _with_float(block, version, key, value):
+    """`block` with float `key` = value, the record added from the lamp donor when the template lacks it."""
+    from . import fh4_model, fh4_mtpr
+    records, trailer = fh4_mtpr.parse(block, version)
+    if key not in {r[0] for r in records}:
+        donor = fh4_model.lamp_donor()
+        record, = [r for r in fh4_mtpr.parse(bytes.fromhex(donor["mtpr"]), donor["version"])[0] if r[0] == key]
+        block = fh4_mtpr.build(records + [record], trailer, version)
+    return fh4_mtpr.patch(block, {key: value}, version)
+
+
 def _lamp_texels(draw, pixels, samples=6):
     """sRGB texels under `draw`: a barycentric grid of `samples` per side on every triangle."""
     height, width = pixels.shape[:2]
@@ -1028,6 +1058,8 @@ def textured_lamps(root, ir, alias, grouped, car_parameters, library):
     Returns ({(kind, component): {(label, member): (version, MTPR)}}, {member: swatchbin}, report)."""
     from . import fh4_model, fh4_mtpr
     from .fh4 import LAMP_DETAIL_MATERIAL, lamp_glow_path, library_mtpr
+    diffuse = os.environ.get("EXPANDED_GARAGE_LAMP_DETAIL_SHADER", "diffuse") != "lbk"
+    target = LAMP_DIFFUSE_MATERIAL if diffuse else LAMP_DETAIL_MATERIAL
     from .fh4_material_contract import canonical
     from .fh4_presentation import swatch_bc7
     mode = os.environ.get("EXPANDED_GARAGE_LAMP_DETAIL", "pilot")
@@ -1040,7 +1072,7 @@ def textured_lamps(root, ir, alias, grouped, car_parameters, library):
                True: next((textures.pixels(s) for s in ATLASES["lights"][::-1] if textures.pixels(s) is not None), None)}
     if atlases[False] is None:
         return {}, {}, report
-    template, version = library_mtpr(library, LAMP_DETAIL_MATERIAL)
+    template, version = library_mtpr(library, target)
     version = tuple(version)
     surfaces, payloads, out = {}, {}, {}
     for component, draws in grouped.get("exterior", {}).items():
@@ -1073,14 +1105,117 @@ def textured_lamps(root, ir, alias, grouped, car_parameters, library):
                 surfaces[far] = path
             glow = fh4_mtpr.values(lamp[1], lamp[0])
             _, glow_path = lamp_glow_path(alias, "lite_lod15" if far else "lite")
+            name = label + FAR if far else label
+            if diffuse:
+                # The atlas is the base, the car's `*_lite` glow (atlas x FM4 glow mask) the lit image, at the
+                # lights_smooth_ch1 strength (its glow x 0x1364de85 x 0xa7caf8dd).
+                block = fh4_mtpr.patch(template, {BASE_SWITCH: 1, LIT_SWITCH: 1, EMISSIVE_NORMAL: 0,
+                                                  EMISSIVE_FUNCTION: glow[LAMP_FUNCTION]}, version)
+                block = _with_float(block, version, EMISSIVE_SCALE,
+                                    float(glow[LAMP_SCALE_A]) * float(glow[LAMP_SCALE_B]) / EMISSIVE_GAIN)
+                block = fh4_mtpr.set_textures(block, {BASE_TEXTURE: surfaces[far], LIT_TEXTURE: glow_path}, version)
+                out.setdefault(("exterior", component.casefold()), {})[(name, target)] = (version, block)
+                for i in indices:
+                    draws[i] = replace(draws[i], target_material=target)
+                entry["textured"] = True
+                continue
             block = fh4_mtpr.patch(template, {
                 TINT_SWITCH: 1, GLOW_SWITCH: 1, GLOW_FUNCTION: glow[LAMP_FUNCTION], GLOW_COLOUR: glow[LAMP_COLOUR],
                 GLOW_RED_ONLY: 0, GLOW_SCALE_A: glow[LAMP_SCALE_A], GLOW_SCALE_B: glow[LAMP_SCALE_B],
                 DETAIL_NORMAL: 0}, version)
             block = fh4_mtpr.set_textures(block, {TINT_TEXTURE: surfaces[far], GLOW_TEXTURE_SLOT: glow_path}, version)
-            name = label + FAR if far else label
             out.setdefault(("exterior", component.casefold()), {})[(name, LAMP_DETAIL_MATERIAL)] = (version, block)
             for i in indices:
                 draws[i] = replace(draws[i], target_material=LAMP_DETAIL_MATERIAL)
             entry["textured"] = True
     return out, payloads, report
+
+
+def textured_lenses(root, ir, alias, grouped, library):
+    """Lamp lenses whose own atlas texels carry a pattern, on native lit glass with that pattern as their
+    transmission colour (LENS_DETAIL_MATERIAL), in place of one tint (gls_colored, lens_tints) or none (gls_clear).
+
+    FM3/FM4 lens techniques (detail_glass_*, lights_glass) sample the lamp atlas through UV0; the NSX '02 side and
+    trunk lenses carry a regular grid there that our single averaged tint dropped (owner, lamp02). Per texel the
+    linear atlas colour is scaled as lens_tints scales the mean (red: the mean's peak to LENS_TINT_PEAK), clear
+    lenses to CLEAR_LENS_PEAK at the P90 texel, so the mean transmission stays where it was. LOD0 and LOD1-5
+    sample their own atlases (separate swatches and MatIs). Rear lamps only (mean z < 0); pilots and switches as
+    textured_lamps;
+    EXPANDED_GARAGE_LENS_DETAIL=off keeps the flat lenses.
+    Returns ({(kind, component): {(label, member): (version, MTPR)}}, {member: swatchbin}, report)."""
+    from . import fh4_mtpr
+    from .fh4 import lamp_glow_path, library_mtpr
+    from .fh4_presentation import swatch_bc7
+    mode = os.environ.get("EXPANDED_GARAGE_LAMP_DETAIL", "pilot")
+    report = {"mode": mode, "lenses": []}
+    if (mode == "off" or mode == "pilot" and alias.casefold().removeprefix("eg_") not in LAMP_DETAIL_PILOTS
+            or library is None or os.environ.get("EXPANDED_GARAGE_LAMP_TEXTURE") == "off"
+            or os.environ.get("EXPANDED_GARAGE_LENS_DETAIL") == "off"):
+        return {}, {}, report
+    textures = Textures(root, ir, alias)
+    atlases = {False: next((textures.pixels(s) for s in ATLASES["lights"] if textures.pixels(s) is not None), None),
+               True: next((textures.pixels(s) for s in ATLASES["lights"][::-1] if textures.pixels(s) is not None), None)}
+    if atlases[False] is None:
+        return {}, {}, report
+    template, version = library_mtpr(library, LENS_DETAIL_MATERIAL)
+    version = tuple(version)
+    flat = ("exterior_glass/gls_colored.materialbin", "exterior_glass/gls_clear.materialbin")
+    out, payloads, swatches = {}, {}, {}
+    groups = []
+    for component, draws in grouped.get("exterior", {}).items():
+        chosen = {}
+        for index, draw in enumerate(draws):
+            label = draw.source_material.casefold()
+            # Every FM lens technique samples the lamp atlas (detail_glass_clear included, which atlas_source leaves
+            # to the untinted gls_clear); rear lamps only, as textured_lamps.
+            if (not draw.transparent or draw.target_material.lower() not in flat
+                    or not (label.startswith("detail_glass_")
+                            or atlas_source(label, "exterior", component) == "lights")
+                    or float(draw.positions[:, 2].mean()) >= 0):
+                continue
+            chosen.setdefault((draw.source_material, draw.lod > 0), []).append(index)
+        for (label, far), indices in sorted(chosen.items()):
+            texels = np.concatenate([_lamp_texels(draws[i], atlases[far]) for i in indices]).astype(np.float64)
+            spread = float(texels.std(axis=0).max())
+            entry = {"component": component, "label": label, "far": far, "spread": round(spread, 2),
+                     "triangles": int(sum(len(draws[i].indices) for i in indices)), "textured": False}
+            report["lenses"].append(entry)
+            if spread >= LENS_DETAIL_SPREAD:
+                groups.append((component, draws, label, far, indices, texels, entry))
+    # One scale per lens technique and atlas, as FM3/FM4 give one GlassColor per technique: every part with the
+    # same lens shares its swatch (NSX '02 side lenses and trunk panel).
+    pooled = {}
+    for component, draws, label, far, indices, texels, entry in groups:
+        clear = draws[indices[0]].target_material.lower().endswith("gls_clear.materialbin")
+        pooled.setdefault((canonical_role(label), far, clear), []).append(texels)
+    scales = {}
+    for (role, far, clear), parts in pooled.items():
+        linear = (np.concatenate(parts) / 255) ** 2.2
+        scales[role, far] = (CLEAR_LENS_PEAK / max(float(np.percentile(linear.max(axis=1), 90)), 1e-3) if clear else
+                             LENS_TINT_PEAK / max(float(linear.mean(axis=0).max()), 1e-3))
+    for component, draws, label, far, indices, texels, entry in groups:
+        pixels = atlases[far]
+        scale = scales[canonical_role(label), far]
+        entry["scale"] = round(scale, 3)
+        role = f"lens_{canonical_role(label)}" + ("_lod15" if far else "")
+        if role not in swatches:
+            rgba = pixels.copy()
+            rgb = np.clip((rgba[..., :3].astype(np.float32) / 255) ** 2.2 * scale, 0, 1) ** (1 / 2.2)
+            rgba[..., :3] = np.round(rgb * 255).astype(np.uint8)
+            rgba[..., 3] = 255
+            member, path = lamp_glow_path(alias, role)
+            payloads[member] = swatch_bc7(Path(member).stem, rgba.shape[1], rgba.shape[0], rgba.tobytes())
+            swatches[role] = path
+        block = fh4_mtpr.patch(template, {LENS_GLOW_COLOUR: (0.0, 0.0, 0.0, 1.0)}, version)
+        block = fh4_mtpr.set_textures(block, {LENS_TEXTURE: swatches[role]}, version)
+        name = label + FAR if far else label
+        out.setdefault(("exterior", component.casefold()), {})[(name, LENS_DETAIL_MATERIAL)] = (version, block)
+        for i in indices:
+            draws[i] = replace(draws[i], target_material=LENS_DETAIL_MATERIAL)
+        entry["textured"] = True
+    return out, payloads, report
+
+
+def canonical_role(label):
+    """Swatch role fragment of a source label."""
+    return re.sub(r"[^a-z0-9]+", "_", label.casefold()).strip("_")
