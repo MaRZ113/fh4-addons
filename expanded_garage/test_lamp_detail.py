@@ -101,7 +101,8 @@ class TexturedLampTest(unittest.TestCase):
         # detail-UV opacity and normal stay the template's (white drew the lenses opaque: optics02).
         self.assertNotIn(b"ch1_mfr_lite", block)
         self.assertNotIn(b"ch1_normao_diffopac_opac", block)
-        self.assertIn(b"ch2_normao_diffopac_opac", block)
+        self.assertNotIn(b"carpacktypes", block)          # "CH_2" from the detail-UV placeholders (optics03)
+        self.assertIn(fh4_source_atlas.FLAT_NORMAL.encode(), block)
         self.assertIn(b"_lights_black_", block)
         self.assertIn(b"_lights_lens_opacity_", block)
         self.assertEqual(len(payloads), 3)                         # lens + black + opacity

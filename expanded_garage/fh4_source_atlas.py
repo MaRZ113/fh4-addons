@@ -1022,6 +1022,12 @@ LENS_TEXTURE, LENS_GLOW_COLOUR = 0x8DE37ACA, 0x9BCED46E
 # the detail-UV opacity t16 and normal t26 of the template; white there drew the NSX lenses opaque (optics02).
 # Glow: a black car swatch; t19: a car swatch at LENS_OPACITY_LEVEL.
 LENS_GLOW_TEXTURE, LENS_OPACITY = 0x44EC5833, 0x71AB8AA9
+# The detail-UV opacity t16 and normal t26 placeholders (ch2_normao_diffopac_opac: BC4 0 with the letters "CH_2"
+# at 255; _nrml: the letters embossed) tiled "CH_2" over our lenses, whose UV1 is FM's real detail UV (owner,
+# optics03). t16: black (the placeholder's own ground, no detail opacity); t26: the library default normal.
+LENS_DETAIL_OPACITY, LENS_NORMAL = 0x698CA64F, 0xF9E8078D
+FLAT_NORMAL = chr(92).join(("Game:", "Media", "_library", "textures", "swatches",
+                            "defaultshaderb_nrml_ca108a9f-8d3c-4ce1-bea5-16ee53bf0018.swatchbin"))
 LENS_OPACITY_LEVEL = 0.18                 # linear; native BMW_M5_95 mask median 36-58 of 255 over the lenses
 LENS_DETAIL_SPREAD = 6.0                  # sRGB 8-bit, as LAMP_DETAIL_SPREAD
 CLEAR_LENS_PEAK = 0.9                     # linear transmission of the brighter clear-lens texels (P90)
@@ -1236,7 +1242,9 @@ def textured_lenses(root, ir, alias, grouped, library):
         clear = draws[indices[0]].target_material.lower().endswith("gls_clear.materialbin")
         pooled.setdefault((canonical_role(label), far, clear), []).append(texels)
     scales = {}
+    means = {}
     for (role, far, clear), parts in pooled.items():
+        means[role, far] = ((np.concatenate(parts) / 255) ** 2.2).mean(axis=0)
         linear = (np.concatenate(parts) / 255) ** 2.2
         scales[role, far] = (CLEAR_LENS_PEAK / max(float(np.percentile(linear.max(axis=1), 90)), 1e-3) if clear else
                              LENS_TINT_PEAK / max(float(linear.mean(axis=0).max()), 1e-3))
@@ -1247,7 +1255,14 @@ def textured_lenses(root, ir, alias, grouped, library):
         role = f"lens_{canonical_role(label)}" + ("_lod15" if far else "")
         if role not in swatches:
             rgba = pixels.copy()
-            rgb = np.clip((rgba[..., :3].astype(np.float32) / 255) ** 2.2 * scale, 0, 1) ** (1 / 2.2)
+            linear = (rgba[..., :3].astype(np.float32) / 255) ** 2.2
+            if scale > 1:
+                # A dark lens is lifted by its mean x (scale - 1), not multiplied: x5.6 on the Golf GTI '06
+                # spoiler stop lens (photo texture with LED dots and block noise) magnified the noise (owner, optics03).
+                linear = linear + np.asarray(means[canonical_role(label), far], np.float32) * (scale - 1)
+            else:
+                linear = linear * scale
+            rgb = np.clip(linear, 0, 1) ** (1 / 2.2)
             rgba[..., :3] = np.round(rgb * 255).astype(np.uint8)
             rgba[..., 3] = 255
             member, path = lamp_glow_path(alias, role)
@@ -1261,7 +1276,9 @@ def textured_lenses(root, ir, alias, grouped, library):
             payloads[member] = swatch_bc7(Path(member).stem, 8, 8, bytes([level, level, level, 255] * 64))
         block = fh4_mtpr.patch(template, {LENS_GLOW_COLOUR: (0.0, 0.0, 0.0, 1.0)}, version)
         block = fh4_mtpr.set_textures(block, {LENS_TEXTURE: swatches[role], LENS_GLOW_TEXTURE: swatches["black"],
-                                              LENS_OPACITY: swatches["opacity"]}, version)
+                                              LENS_OPACITY: swatches["opacity"],
+                                              LENS_DETAIL_OPACITY: swatches["black"], LENS_NORMAL: FLAT_NORMAL},
+                                     version)
         name = label + FAR if far else label
         out.setdefault(("exterior", component.casefold()), {})[(name, LENS_DETAIL_MATERIAL)] = (version, block)
         for i in indices:
