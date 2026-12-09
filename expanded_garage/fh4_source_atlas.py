@@ -1016,6 +1016,14 @@ EMISSIVE_GAIN = 0.05                      # ch1emissive_difnorm: lit x function 
 # texture hid the light). Its own glow (t22 x 0x9bced46e) stays off: the lamps behind the lens light.
 LENS_DETAIL_MATERIAL = "exterior_litglass/gls_ch1diffusemasklite_ch2normalpha.materialbin"
 LENS_TEXTURE, LENS_GLOW_COLOUR = 0x8DE37ACA, 0x9BCED46E
+# The template's own textures are carpacktypes placeholders that native MatIs replace: its glow (t22) reads
+# "CH_1" and showed through the NSX '02 lenses (owner, optics01), its opacity masks and normal likewise. Glow:
+# a black swatch of the car; opacity: the white mask native gls_colored binds; normal: the library flat normal.
+LENS_GLOW_TEXTURE, LENS_OPACITY, LENS_OPACITY_2, LENS_NORMAL = 0x44EC5833, 0x71AB8AA9, 0x698CA64F, 0xF9E8078D
+WHITE_MASK = chr(92).join(("Game:", "Media", "cars", "_library", "textures", "donotuse", "swatches",
+                           "whitemask_mask_deec1210-ae5e-479f-9e4f-655c06785723.swatchbin"))
+FLAT_NORMAL = chr(92).join(("Game:", "Media", "_library", "textures", "swatches",
+                            "defaultshaderb_nrml_ca108a9f-8d3c-4ce1-bea5-16ee53bf0018.swatchbin"))
 LENS_DETAIL_SPREAD = 6.0                  # sRGB 8-bit, as LAMP_DETAIL_SPREAD
 CLEAR_LENS_PEAK = 0.9                     # linear transmission of the brighter clear-lens texels (P90)
 
@@ -1107,8 +1115,23 @@ def textured_lamps(root, ir, alias, grouped, car_parameters, library):
             _, glow_path = lamp_glow_path(alias, "lite_lod15" if far else "lite")
             name = label + FAR if far else label
             if diffuse:
-                # The atlas is the base, the car's `*_lite` glow (atlas x FM4 glow mask) the lit image, at the
-                # lights_smooth_ch1 strength (its glow x 0x1364de85 x 0xa7caf8dd).
+                # The atlas is the base; the lit image is the glow lights_smooth_ch1 draws: the red channel of the
+                # `*_lite` texture (atlas x FM4 glow mask) x the lamp colour (lighting_ch1simple with 0x07acb91f
+                # 0), at its strength (0x1364de85 x 0xa7caf8dd). The lite RGB itself clipped pink and white at
+                # that gain (Golf GTI '06 ring, NSX '02 lamps behind their red lens: owner, optics01).
+                colour = tuple(float(c) for c in glow[LAMP_COLOUR][:3])
+                lit_role = "lit_" + "".join(f"{round(c * 255):02x}" for c in colour) + ("_lod15" if far else "")
+                if lit_role not in surfaces:
+                    straight = pixels[..., :3].astype(np.float32) / 255
+                    mask = pixels[..., 3:4].astype(np.float32) / 255
+                    linear = ((straight[..., :1] * mask) ** 2.2) * np.asarray(colour, np.float32)
+                    rgba = np.empty_like(pixels)
+                    rgba[..., :3] = np.round(np.clip(linear, 0, 1) ** (1 / 2.2) * 255).astype(np.uint8)
+                    rgba[..., 3] = 255
+                    member, path = lamp_glow_path(alias, lit_role)
+                    payloads[member] = swatch_bc7(Path(member).stem, rgba.shape[1], rgba.shape[0], rgba.tobytes())
+                    surfaces[lit_role] = path
+                glow_path = surfaces[lit_role]
                 block = fh4_mtpr.patch(template, {BASE_SWITCH: 1, LIT_SWITCH: 1, EMISSIVE_NORMAL: 0,
                                                   EMISSIVE_FUNCTION: glow[LAMP_FUNCTION]}, version)
                 block = _with_float(block, version, EMISSIVE_SCALE,
@@ -1206,8 +1229,13 @@ def textured_lenses(root, ir, alias, grouped, library):
             member, path = lamp_glow_path(alias, role)
             payloads[member] = swatch_bc7(Path(member).stem, rgba.shape[1], rgba.shape[0], rgba.tobytes())
             swatches[role] = path
+        if "black" not in swatches:
+            member, swatches["black"] = lamp_glow_path(alias, "black")
+            payloads[member] = swatch_bc7(Path(member).stem, 8, 8, bytes([0, 0, 0, 255] * 64))
         block = fh4_mtpr.patch(template, {LENS_GLOW_COLOUR: (0.0, 0.0, 0.0, 1.0)}, version)
-        block = fh4_mtpr.set_textures(block, {LENS_TEXTURE: swatches[role]}, version)
+        block = fh4_mtpr.set_textures(block, {LENS_TEXTURE: swatches[role], LENS_GLOW_TEXTURE: swatches["black"],
+                                              LENS_OPACITY: WHITE_MASK, LENS_OPACITY_2: WHITE_MASK,
+                                              LENS_NORMAL: FLAT_NORMAL}, version)
         name = label + FAR if far else label
         out.setdefault(("exterior", component.casefold()), {})[(name, LENS_DETAIL_MATERIAL)] = (version, block)
         for i in indices:
