@@ -7,8 +7,25 @@ from . import fh4_cache, fh4_dirt, fh4_source_atlas
 
 
 
-def factory_stripes(root, ir, alias, exterior, rows):
-    """Estimate a factory stripe swatch from the opaque texels of each original paint combination."""
+def factory_stripes(root, ir, alias, exterior, rows, strict=True):
+    """Estimate a factory stripe swatch from the opaque texels of each original paint combination. `strict`
+    (FH1): every row names its own nodamage*.tga atlas. Otherwise (FM4/FM3) a row without an atlas of its own
+    takes the car's base body atlas: FM4 POR_997GT3RS_07 paints the orange car with nodamage.tga (black stripe),
+    the green one with nodamagegreen.tga and the black and white ones with nodamageorange.tga."""
+    if not strict:
+        images = fh4_source_atlas.Textures(root, ir, alias)
+        base = next((s for s in ("/nodamage_lod0.xds", "/nodamage.xds") if images.pixels(s) is not None), None)
+        if base is None:
+            return {}
+        fixed = []
+        for row in rows:
+            texture = str(row.get("BaseTexture") or "").casefold()
+            stem, _, extension = texture.rpartition(".")
+            own = (extension == "tga" and stem.startswith("nodamage")
+                   and any(images.pixels(f"/{stem}{s}.xds") is not None for s in ("_lod0", "")))
+            fixed.append({**row, "BaseTexture": texture if own else base.strip("/").replace("_lod0", "")
+                          .replace(".xds", ".tga")})
+        rows = fixed
     samples, areas = [], []
     for draws in exterior.values():
         for draw in draws:
@@ -28,6 +45,8 @@ def factory_stripes(root, ir, alias, exterior, rows):
         if extension != "tga" or not stem.startswith("nodamage"):
             raise ValueError(f"Unexpected manufacturer colour atlas {row['BaseTexture']}")
         pixels = images.pixels(f"/{stem}_lod0.xds")
+        if pixels is None and not strict:
+            pixels = images.pixels(f"/{stem}.xds")   # FM2: no LOD0 atlas
         if pixels is None:
             raise ValueError(f"Missing GTX1 paint combination atlas {stem}")
         height, width, _ = pixels.shape

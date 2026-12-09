@@ -248,6 +248,13 @@ def surface_binding(label, component_kind="", component=""):
         # lit the horizontal strokes white and the slanted ones dark (owner, visual-56). Opaque textured cabin
         # shader instead, with the logo filled by the surrounding pad colour and only the rim kept
         # (fh4_source_atlas role 'outline').
+        # fix-08: opaque, the badge quad also drew the atlas around the logo, and the rough cabin shader added a
+        # sky sheen FM4's base x env never had: the GUM_ApolloEnraged_12 horn showed a light-grey square under
+        # the griffin, the AST_Vanquish_01 wings a ragged polygon rim (owner). The native emblem shader (m_002:
+        # diffuse x reflection, opacity mask on by default) cut by the full atlas alpha, the same outline fill.
+        # EXPANDED_GARAGE_CABIN_BADGE=outline: the visual-57 opaque binding.
+        if os.environ.get("EXPANDED_GARAGE_CABIN_BADGE") != "outline":
+            return bind(EXTERIOR_ATLAS_MATERIAL, MaterialUse.FIDELITY, True, fidelity="source_cockpit_badge_cutout")
         return bind(COCKPIT_ATLAS_MATERIAL, MaterialUse.FIDELITY, fidelity="source_cockpit_badge_outline")
     if cockpit_atlas_surface(label, component_kind, component):
         return bind(COCKPIT_ATLAS_MATERIAL, fidelity="source_cockpit_atlas")

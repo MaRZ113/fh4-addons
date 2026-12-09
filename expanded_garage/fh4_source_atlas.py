@@ -42,6 +42,8 @@ BADGE_EDGE_TEXELS = 2
 # Matte: at 0.7 the slightly tilted horn-pad quad caught the windscreen in its upper strokes only and the outline
 # read in two tones (owner, visual-55).
 CABIN_BADGE_GLOSS = 0.15
+# The cut-out cabin emblem on m_002 (fix-08): FM4 `badge` reflects the env cube; m_002's own gloss is 0.98.
+CABIN_EMBLEM_GLOSS = 0.7
 FM4_PAINT_SCALES = {'plastic':.75,'plastic2':.75,'misc':.25,'reflector':.75,'textured_reflector':.30}
 F0_A, F0_B = 0x1f9b6488, 0x9114636b
 REFLECTORS = frozenset(("reflector", "textured_reflector"))
@@ -805,6 +807,17 @@ def parameters(root, ir, alias, library, grouped):
         elif library_member == GRILLE_MESH:
             out[key] = _block(library, library_member, {"CH1OpacityMaskSwitchBool": 1},
                               {OPACITY: textures.swatch(suffix, "opac")})
+        elif library_member == EXTERIOR_ATLAS_MATERIAL and source == "cabin_badge":
+            # Cut-out cabin emblem (fh4_material_contract, fix-08): the outline fill as diffuse at the FM4 badge
+            # texel scale, the atlas alpha as mask.
+            opacity = textures.swatch(suffix, "opac")
+            if opacity is None:
+                continue
+            level = cabin_badge_scale(root, ir)
+            out[key] = _block(library, library_member, {
+                "CH1DiffColTextureSwitchBool": 1, "CH1OpacityMaskSwitchBool": 1,
+                "DiffuseColorGroupColorParam": (level, level, level, 1.0), "GlossA_floatVal": CABIN_EMBLEM_GLOSS},
+                {DIFFUSE: diffuse, OPACITY: opacity})
         elif library_member == EXTERIOR_ATLAS_MATERIAL:
             gloss = WHEEL_ATLAS_GLOSS if name in WHEEL_ATLAS_SURFACES and source == "wheel" else (
                 EXTERIOR_ATLAS_GLOSS.get(name, 0.85))

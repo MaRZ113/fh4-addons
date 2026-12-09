@@ -1551,6 +1551,13 @@ def make_models(root, ir, identity, library):
             if source_game == "fh1":
                 from .fh1_effects import factory_stripes
                 stripes = factory_stripes(root, ir, aliases, grouped["exterior"], colors)
+            elif os.environ.get("EXPANDED_GARAGE_FACTORY_STRIPES") != "fh1":
+                # FM4/FM3 bodies are paint x atlas: the stripe overlay's colour is the atlas colour under it, per
+                # paint combination (BaseTexture). Without slot 2 the carpaint_livery stripe took the paint colour,
+                # and the POR_997GT3RS_07 GT3 RS side stripe vanished on every colour (owner, fix-08).
+                # EXPANDED_GARAGE_FACTORY_STRIPES=fh1: FH1 only, as before.
+                from .fh1_effects import factory_stripes
+                stripes = factory_stripes(root, ir, aliases, grouped["exterior"], colors, strict=False) or None
             # Race liveries: each colour's slot 2 names exterior_misc/carpaint_livery (KOE_CCGT_08, PEU_207Super2000_07);
             # without it the livery models never drew, in Autoshow or the garage (owner, livery-03).
             livery = race_livery(ir, root) and os.environ.get("EXPANDED_GARAGE_LIVERY_SLOT") != "off"
