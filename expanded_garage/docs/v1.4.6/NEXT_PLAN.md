@@ -2021,3 +2021,49 @@ Mini Cooper S/Coupe, ix20, Cupra GT, 205 T16, Integra Mugen, NASCAR (Monte Carlo
   `fm3-cockpit-shading-v1.json` (FM3 Normal.xml: только plastic 1.0 и mottled 0.35; metal и badge без множителя),
   `fm2-cockpit-shading-v1.json` (пусто), FH1 = FM4 (сверено). Откат: `EXPANDED_GARAGE_COCKPIT_PROFILE=fm4`.
   Пересобраны: 19 машин FM4 (fix09c), FM3 POR_997GT2_08, FH1 GUM_ApolloEnraged_12, оба Apollo S.
+
+### Раунд fix-10, этап 1 (2026-12-09)
+
+Пробный набор из 35 архивов: всё, что меняет fix-10, до полной пересборки флота (fix-10 трогает каждую машину —
+руки на руле).
+
+- **Задние фонари MiTo и Golf (`.scratch/fh4-tail-lamp-research`, проверено):** шейдер ламп FH4
+  `lighting_ch1simple` при IsMetal (0x989b026f) ≠ 0 берёт цвет блика из 0x938926b0, а диффуз обнуляет; наш
+  «металлический» режим для непокрытых фонарей давал серебро/чёрное. Теперь по умолчанию диффуз
+  (0x57c321a6), метки ламп по `canonical()`, режим распространяется на стоп-сигналы вне компонентов фонарей
+  (`trunk`, `wingb/c`), если они не покрыты (`EXPANDED_GARAGE_UNCOVERED_STOPS=off`). Ключи материалов ламп без
+  переопределения падают на канонические (`EXPANDED_GARAGE_LAMP_CANONICAL=off`). FH1: поворотники в диффузе.
+- **Ливрея на зеркалах (`.scratch/fh4-mirror-livery-research`, проверено):** ближние зеркала — кабинная копия,
+  слой ливреи у неё был только у капота. Теперь `cabin_parts = ("hood", "mirror")` (107 машин,
+  `F:/Forza_Folder/.scratch/waves/mirror-livery-cars.json`; `EXPANDED_GARAGE_MIRROR_LIVERY=off`).
+- **Руки на руле (`.scratch/fh4-steering-grip-research`, проверено):** все порты держали руки донора Fiesta на
+  x −169/+173 мм, z 0 при любом руле. Теперь сечение обода измеряется в кадре шпинделя
+  (`fh4_driver_rig.rim_section`, пять срезов ±10°), рука ставится со смещением донора от центра трубки обода,
+  масштабированным по размеру сечения (`grip_anchors`; `EXPANDED_GARAGE_GRIP=donor`). ACU_TSX_10 −63 мм по z
+  (исследование ~62), LEX_CT200h_11 −8/−15 мм.
+- **ForzaVista на правом руле:** донорский .avpins зеркалится полностью: позиции и курсы, TransitionPoint под
+  TransitionLocator="root", Left↔Right в Name/State, стороны дверных синематиков и локаторов
+  (`EXPANDED_GARAGE_RHD_MIRROR=positions` — как с visual-51).
+- **Поп-ап фары:** `fh4_popup.rig_popups` — ось шарнира по двум позам FM (поднятая/опущенная) через ICP по
+  поворотам, согласие ≥2 LOD (2°/5°), P50 ≤ 4.5 мм, P90 ≤ 7 мм, угол ≥ 5°, винт ≤ 10 мм; всё-или-ничего на машину.
+  Поднятая поза приводится к опущенной, меши жёстко на `boneHeadlightL/R`; клипы `headLight{L,R}_open/close`;
+  граф — нативный шаблон MAZ_Miata_94 (`fh4-popup-graph-v1.json`, слоты дверей и дворника — неподвижные клипы на
+  `boneExpandedGarageStub`). ForzaVista: `headlightsonandup`/`headlightsoffanddown`. Анимированы 16 из 19
+  машин с поп-апами (отказ: TOY_SupraForzaSE_92, CHE_CorvetteGrandSport_96, CHE_CamaroZ28_69).
+- **Дворники (пилот POR_CaymanS_06, `fh4_wiper`):** островки щёток у основания лобового стекла (резина
+  `rubber_trim`) с рычагами вырезаются из `a_pillar` и из LOD0 кузова (дубликаты в 4 мм, 1041 треугольник) в
+  `wiperl/wiperr` — модель в обоих видах на `boneWiperL/R`. Ось — нормаль стекла у оси вращения, ход — пока щётка
+  не отходит от стекла (+12 мм к стоянке), не более 90°; пассажирский 0.75 водительского (нативный
+  POR_CaymanGTS_15: 89.25° и 67.2°). Cayman: 87° и 65°. Клип `wiperFront` 2 с туда-обратно обоими рычагами и
+  скаляр `wiperNormalizedPosition` (TrackKey 67208842); `wiper_motion_gradient` считается от тех же осей и углов.
+  Пока только пилот (`EXPANDED_GARAGE_WIPERS=animate` — все машины, `=off` — нет).
+- **Найдено попутно:** кабинные копии кузова (стойки) красятся цветами грязи до AO-развёртки; `_with_uv2`
+  размножает вершины, а COLOR0 не переносит, упаковка молча отбрасывает несовпавший цвет — стойки без грязи.
+  Исправить вместе с переводом AO на GPU (правка модуля AO сбрасывает его кэш).
+- **AO на видеокарте (готово, не подключено):** `fh4_gpu` (Direct3D 11 compute через ctypes, без пакетов) и
+  `fh4_gpu_ao` — те же лучи и воксели, что `Occluders.visibility`, `fh4_ao_volume.occlusion` и
+  `ground_occlusion`. Cayman, RX 6600: interior 116 с → 0.09 с (отличаются 3 текселя из 106 тыс., граница вокселя),
+  объём и земля совпадают. GPU BC7 texconv: 2048² 193 с → 0.7 с, ближе к исходнику (48.8 против 46.6 dB).
+
+Установлено как оверлей `fix10`: 12 FM4 (MiTo, Golf, TSX, CT200h, 6 поп-апов, M3 GTR #2, GT3 RSR #80), 6 FM3,
+6 FM2, FH1 GUM_ApolloEnraged_12, POR_CaymanS_06, контрольный набор fleet-ao (11); 35 архивов, хэши совпадают.

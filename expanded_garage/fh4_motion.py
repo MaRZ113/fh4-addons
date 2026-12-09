@@ -366,9 +366,13 @@ def rim_center(draws, pivot, axis):
     return tuple(map(float, pivot + center[0] * u + center[1] * v))
 
 
-def compile_motion(alias, ir, bones, points, grouped):
+def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None):
     cockpit, exterior = grouped["cockpit"], grouped["exterior"]
     attachments, report, payloads = {}, {"gauges": [], "unresolved": []}, {}
+    # Animated pop-up headlights (fh4_popup.rig_popups) or front wipers (fh4_wiper.rig_wipers) take the
+    # MAZ_Miata_94 graph: headlight and wiperFront slots, the gauges (with fuel), motionless slots for the rest;
+    # other cars keep the gauges-only graph.
+    graph = "popup" if popups or wipers else "gauge"
     steering = cockpit.get("steering_wheel") or exterior.get("steering_wheel")
     if steering:
         try:
@@ -417,7 +421,7 @@ def compile_motion(alias, ir, bones, points, grouped):
             continue
         attachments[key+"_min"] = Attachment(len(bones),pivot)
         bones.append(Bone(bone,1,pivot))
-        if clip not in template_slots():
+        if clip not in template_slots(graph):
             # The needle stays bound to its bone at rest; the native gauge graph has no slot for it.
             report["unresolved"].append({"role":clip,"reason":"Native gauge graph template has no slot"})
             continue
@@ -430,7 +434,8 @@ def compile_motion(alias, ir, bones, points, grouped):
         if inherited:
             report["gauges"][-1]["calibration_reference"] = {"source_game": reference["source_game"],
                 "provenance": reference["provenance"], **inherited}
-    missing_slots = set(template_slots()) - {g["clip"] for g in report["gauges"]}
+    gauge_slots = {clip for _, _, clip, _, _ in GAUGES}
+    missing_slots = (set(template_slots(graph)) & gauge_slots) - {g["clip"] for g in report["gauges"]}
     if missing_slots and os.environ.get("EXPANDED_GARAGE_STATIC_GAUGES") != "off":
         # Every native car ships a GSF; BMW_6_M3GTR_01 / SAL_S281_06 / TOY_Prius_11 without one hung on the
         # autoshow loading screen (owner, visual-59). Slots without a usable needle (digital dash, no FM4 dial
@@ -449,8 +454,45 @@ def compile_motion(alias, ir, bones, points, grouped):
             report["gauges"].append({"clip": clip, "bone": bone, "input": parameter,
                                      "input_max": STATIC_GAUGE_MAX[parameter], "packed_remap": [(0, 0), (65535, 65535)],
                                      "pivot_m": pivot, "member": member, "static": True})
-    if {g["clip"] for g in report["gauges"]} == set(template_slots()):
-        payloads[f"animations/{alias}.gsf"] = gauge_graph(report["gauges"])
+    report["popups"], report["wipers"] = {}, {}
+    if wipers:
+        from .fh4_wiper import WIPER_CLIP_SECONDS, clip as wiper_clip
+        for key, rig in sorted(wipers.items()):
+            attachments[key] = Attachment(len(bones), rig["pivot"])
+            bones.append(Bone(rig["bone"], 1, rig["pivot"]))
+            report["wipers"][key] = {"bone": rig["bone"], "pivot_m": rig["pivot"],
+                                     "sweep_deg": math.degrees(rig["sweep"])}
+        tracks, scalars = wiper_clip(wipers)
+        (bone, pivot, keys), *rest = tracks
+        payloads["animations/wiperFront.gr2"] = animation_clip("wiperFront", bone, pivot, keys, tracks=rest,
+                                                               scalars=scalars, duration=WIPER_CLIP_SECONDS)
+    if popups:
+        from .fh4_popup import clip_keys
+        for side, lamp in sorted(popups.items()):
+            bone = f"boneHeadlight{side}"
+            attachments[lamp["key"]] = Attachment(len(bones), lamp["pivot"])
+            bones.append(Bone(bone, 1, lamp["pivot"]))
+            for state, opening in (("open", True), ("close", False)):
+                clip = f"headLight{side}_{state}"
+                payloads[f"animations/{clip}.gr2"] = animation_clip(clip, bone, lamp["pivot"],
+                                                                     clip_keys(lamp["rotation"], opening))
+            report["popups"][side] = {"bone": bone, "pivot_m": lamp["pivot"], "angle_deg": lamp["angle_deg"],
+                                      "component": lamp["key"]}
+    if graph == "popup":
+        # Slots nothing drives (doors; pop-ups or wiper the car lacks) play a motionless clip on an unbound bone
+        # at the origin, as the placeholder gauges do (every slot needs its clip).
+        stub_bone = "boneExpandedGarageStub"
+        bones.append(Bone(stub_bone, 1, (0.0, 0.0, 0.0)))
+        for clip in template_slots(graph):
+            if (clip in gauge_slots or (popups and clip.casefold().startswith("headlight"))
+                    or (wipers and clip == "wiperFront")):
+                continue
+            payloads[f"animations/{clip}.gr2"] = animation_clip(clip, stub_bone, (0.0, 0.0, 0.0), [
+                (step / 16, (0.0, 0.0, math.sin(step / 16 * STATIC_GAUGE_TURN / 2),
+                             math.cos(step / 16 * STATIC_GAUGE_TURN / 2))) for step in range(17)])
+    driven = {g["clip"] for g in report["gauges"]}
+    if driven == set(template_slots(graph)) & gauge_slots:
+        payloads[f"animations/{alias}.gsf"] = gauge_graph(report["gauges"], graph)
     elif report["gauges"]:
         # The native graph template needs every one of its clips; partial clusters stay at rest.
         for gauge in report["gauges"]:

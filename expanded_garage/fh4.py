@@ -592,14 +592,39 @@ def moving_pose_draws(housing, maximum):
     return out
 
 
+def steering_grips(bones, grouped):
+    """Hand anchors on the car's own rim (fh4_driver_rig.grip_anchors) from the near steering wheel in the
+    spindle frame; {} (donor hands) when it does not slice. EXPANDED_GARAGE_GRIP=donor: the donor hands."""
+    if os.environ.get("EXPANDED_GARAGE_GRIP") == "donor":
+        return {}
+    draws = grouped["cockpit"].get("steering_wheel") or grouped["exterior"].get("steering_wheel")
+    if not draws:
+        return {}
+    lod = min(d.lod for d in draws)
+    world = fh4_driver_rig._world(bones)[next(i for i, b in enumerate(bones) if b.name == "boneSteeringWheelSpindle")]
+    inverse = np.linalg.inv(world)
+    triangles = []
+    for d in draws:
+        if d.lod != lod:
+            continue
+        p = np.c_[d.positions.astype(np.float64), np.ones(len(d.positions))] @ inverse
+        triangles.append(p[:, :3][d.indices])
+    try:
+        return fh4_driver_rig.grip_anchors(np.concatenate(triangles))
+    except ValueError:
+        return {}
+
+
 def popup_skipped(names):
     """Casefolded section names of the pop-up lamp state not drawn. FM2/FM3 carry both states as sections
     (headlightLup + headlightLdown: ACU_42_NSX_02, FM2 RX-7/Supra/MR2) and we drew both at once, the closed lids
     through the raised lamps (owner, 2026-12-08). Native FH4 pop-ups (HON_NSXR_92, LAM_Countach_88) are one
     headlight model raised by animation, which we do not carry yet: keep the closed state.
-    EXPANDED_GARAGE_POPUP=up keeps the raised lamps, =both the old behaviour."""
-    keep = os.environ.get("EXPANDED_GARAGE_POPUP", "down")
-    if keep == "both":
+    EXPANDED_GARAGE_POPUP=up keeps the raised lamps, =both the old behaviour. The default since fix10, =animate,
+    loads both poses: fh4_popup.rig_popups fits the hinge, keeps the raised lamp in the closed pose on its bone
+    and drops the closed section (or the raised one when the poses do not fit)."""
+    keep = os.environ.get("EXPANDED_GARAGE_POPUP", "animate")
+    if keep in ("both", "animate"):
         return set()
     names = {n.casefold() for n in names}
     drop = "up" if keep == "down" else "down"
@@ -1168,6 +1193,8 @@ def make_models(root, ir, identity, library):
             for key, draws in grouped["exterior"].items():
                 finest = min(d.lod for d in draws)
                 draws += [replace(d, lod=0, name=d.name + "_near") for d in draws if d.lod == finest]
+    from . import fh4_popup
+    popups, popup_report = fh4_popup.rig_popups(grouped)
     # Not on race-livery cars: their body atlas is the livery, whose black areas went with a repaint only when
     # they stayed in the livery shell (owner, fix04d: POR_31_911GT3RSR_05 kept black patches in a custom colour).
     if (source_game != "fm2" and os.environ.get("EXPANDED_GARAGE_DARK_PAINT") != "off"
@@ -1176,10 +1203,13 @@ def make_models(root, ir, identity, library):
     # Stripes painted into the body atlas (FH1 FOR_GTX1_06: nodamage_<scheme> alpha over 14.5% of the body):
     # native FOR_GT_05 draws them as separate livery models over the body (carpaint_livery_stripe, slot flag 2).
     if os.environ.get("EXPANDED_GARAGE_ATLAS_STRIPES") != "off":
-        # The front lid is a cockpit-role part in FH1/FM4 (`hooda`, seen from the seat): its stripes too.
+        # The front lid is a cockpit-role part in FH1/FM4 (`hooda`, seen from the seat): its stripes too. So are
+        # the near mirror shells (FM3 ACU_ForzaNSX_05 cockpit/mirrorL/R, seen from outside too): they kept the base
+        # paint beside the livery while the far exterior mirrors had it (fh4-mirror-livery-research: 107 cars).
+        cabin_parts = ("hood",) if os.environ.get("EXPANDED_GARAGE_MIRROR_LIVERY") == "off" else ("hood", "mirror")
         for kind in ("exterior", "cockpit"):
             for key, draws in grouped[kind].items():
-                if kind == "exterior" or key.casefold().startswith("hood"):
+                if kind == "exterior" or key.casefold().startswith(cabin_parts):
                     draws.extend(atlas_stripe_overlays(root, ir, draws))
         race_livery_badges(ir, grouped)
     lit_lamp_covers(grouped)
@@ -1380,13 +1410,20 @@ def make_models(root, ir, identity, library):
         (_, a), (_, b) = sorted(filled.items())
         if systems.mirrored(a.meters, b.meters):
             points.update(filled)
-    attachments, animation_payloads, motion = native_rig.bind_motion(aliases,ir,bones,points,grouped)
     driver_side = driver_side_from(grouped, points)
+    # Front wipers cut out of the cowl onto their arm bones (fh4_wiper); static far LODs stay.
+    from . import fh4_wiper
+    wipers, wiper_report = fh4_wiper.rig_wipers(grouped, driver_side, identity["media_name"])
+    attachments, animation_payloads, motion = native_rig.bind_motion(aliases,ir,bones,points,grouped,popups=popups,
+                                                                     wipers=wipers)
+    motion["popup_fit"] = popup_report
+    motion["wiper_fit"] = wiper_report
+    popup_keys = {lamp["key"] for lamp in popups.values()}
     if not any(bone.name == "boneSteeringWheelSpindle" for bone in bones):
         reasons = [item["reason"] for item in motion.get("unresolved", []) if item.get("role") == "steering"]
         raise ValueError("Driver anchors need the steering spindle bone: "
                          + ("; ".join(reasons) or "no steering_wheel geometry"))
-    driver_rig = fh4_driver_rig.add_driver_bones(bones, driver_side)
+    driver_rig = fh4_driver_rig.add_driver_bones(bones, driver_side, grips=steering_grips(bones, grouped))
     skel = f"scene/{aliases}_skeleton.modelbin"
     payloads = {skel: fh4_model.rig_model(bones), **animation_payloads}
     models, references = [], {}
@@ -1504,6 +1541,9 @@ def make_models(root, ir, identity, library):
                 component_rig, rigid_bone = bones, attachment.index
                 bone, translation, rotation = 0, (0.0, 0.0, 0.0), (0., 0., 0., 1.)
             near = view_split(kind, part_key)
+            if kind == "cockpit" and key in wipers:
+                # Native wipers are one model in every view (POR_CaymanGTS_15 wipers_a: mask 39).
+                near = "both_views"
             parameters = {**car_parameters, **component_parameters.get((kind, part_key.casefold()), {})}
             # Native cabins cast shadows (BMW_X5M_11: Shadow meshes on dash, doors, seats, console); ours did
             # not, and with the panes shadowless too (visual-32) the sun lit the road and the cabin through the
@@ -1548,12 +1588,19 @@ def make_models(root, ir, identity, library):
                         # Dial faces also live in the cabin body (FM4 `interior`: gauge_emissive, digital_gauge).
                         faces = [d for d in draws if d.source_material.casefold() in GAUGE_FACES]
                         draws = draws + gauge_backing(faces, kind, key)
+                    if kind == "cockpit" and key in wipers:
+                        emit(kind, key, draws, attachment=attachments.get(key), mesh_bone=True,
+                             view_key=wipers[key]["view_key"])
+                        continue
                     draws, livery = livery_draws(draws)
+                    # Pop-up lamps: meshes rigidly bound to boneHeadlightL/R, as native pop-ups and our needles;
+                    # the graph's pose reaches meshes, not Carbin attachments.
+                    animated = kind == "exterior" and key in popup_keys
                     if draws:
-                        emit(kind, key, draws,attachment=attachments.get(key))
+                        emit(kind, key, draws,attachment=attachments.get(key), mesh_bone=animated)
                     if livery:
                         emit(kind, key + LIVERY_MODEL, livery, attachment=attachments.get(key),
-                             component=key.casefold(), view_key=key)
+                             component=key.casefold(), view_key=key, mesh_bone=animated)
         paint = None
         colors = rows_for(rows, "Combo_Colors") if "Combo_Colors" in rows else []
         if colors:
@@ -1696,7 +1743,7 @@ def make_models(root, ir, identity, library):
     windscreen = [max(panes, key=lambda d: len(d.indices))] if panes else []
     payloads.update(fh4_dirt.members(
         dirt_draws, windscreen,
-        [(c["origin_m"], c["radius_m"], c["width_m"]) for c in corners.values()], driver_side))
+        [(c["origin_m"], c["radius_m"], c["width_m"]) for c in corners.values()], driver_side, wipers=wipers))
     if source_game == "fh1":
         from .fh1_effects import impact_mask
         payloads.update(impact_mask(root, ir, aliases))
@@ -1730,7 +1777,8 @@ def make_models(root, ir, identity, library):
         for part, name in ((0, "headlightL"), (1, "headlightR"), (2, "taillightL"), (3, "taillightR")):
             if part not in view_points and "carLocator_" + name in fitted:
                 view_points[part] = systems.Hardpoint(name, tuple(fitted["carLocator_" + name]), "donor-fit", part)
-        avpins, driver_rig["autovista"] = fh4_driver_rig.autovista(view_points, locator_names, driver_side)
+        avpins, driver_rig["autovista"] = fh4_driver_rig.autovista(view_points, locator_names, driver_side,
+                                                                    popups=bool(popups))
         # Bisection (visual-48): the Integra, which gets no .avpins (right-hand drive), shows rain drops; the
         # SX4 and RUF, which do, never did. EXPANDED_GARAGE_AUTOVISTA=off ships none.
         if os.environ.get("EXPANDED_GARAGE_AUTOVISTA") == "off":
@@ -2689,10 +2737,10 @@ def validate_zip(blob, name, car_id, *, trial=None):
             used.add(gr2)
             gsf = f"animations/{aliases}.gsf"
             if gsf in names:
-                clips = verify_gauge_graph(archive.read(names[gsf]),lambda p: archive.read(names[p]),
+                clips = verify_gauge_graph(archive.read(names[gsf]),lambda p: archive.read(names[p.casefold()]),
                                            {b["name"]:b for b in rig},
                                            {label for _,label in bindings.values()} | mesh_bound)
-                used.update(clips | {gsf})
+                used.update({c.casefold() for c in clips} | {gsf})
         if PROXY_LOD in names:
             data = archive.read(names[PROXY_LOD])
             kinds = [b["tag"] for b in geometry.blobs(data)]

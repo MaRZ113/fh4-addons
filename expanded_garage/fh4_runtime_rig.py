@@ -311,10 +311,10 @@ def verify_skeleton(data, alias):
 class NativeRuntimeRigCompiler:
     """Build the shared rest rig and its source-owned accessory motion."""
 
-    def bind_motion(self, alias, ir, bones, points, grouped):
+    def bind_motion(self, alias, ir, bones, points, grouped, popups=None, wipers=None):
         from .fh4_motion import compile_motion
 
-        return compile_motion(alias,ir,bones,points,grouped)
+        return compile_motion(alias,ir,bones,points,grouped,popups=popups,wipers=wipers)
 
     def compile(self, alias, bones, components, seat):
         data = skeleton_file(alias, bones)

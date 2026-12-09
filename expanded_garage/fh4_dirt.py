@@ -171,8 +171,9 @@ def vertex_colors(positions, normals, wheels, ground):
     return out
 
 
-def wiper_rgba(draws, driver_side, size=WIPER_SIZE):
-    """(size, size, 4) uint8 wiper sweep ramps over the windscreen's TEXCOORD2 (fh4_model.glass_channels)."""
+def wiper_rgba(draws, driver_side, size=WIPER_SIZE, wipers=None):
+    """(size, size, 4) uint8 wiper sweep ramps over the windscreen's TEXCOORD2 (fh4_model.glass_channels).
+    With animated wipers (fh4_wiper) the ramps follow their pivots and sweeps, the wiperFront clip's motion."""
     uv, attributes = [], []
     for draw in draws:
         channels = fh4_model.glass_channels(draw.positions, draw.uv1)
@@ -182,6 +183,12 @@ def wiper_rgba(draws, driver_side, size=WIPER_SIZE):
     if not uv:
         return None
     grid, covered = rasterize(np.concatenate(uv), np.concatenate(attributes), size)
+    if wipers:
+        from .fh4_wiper import sweep_ramps
+        rgba = np.zeros((size, size, 4), np.uint8)
+        rgba[..., :2] = np.rint(sweep_ramps(grid, covered, wipers) * 255)
+        rgba[..., 3] = 255
+        return rgba
     points = np.concatenate(attributes).reshape(-1, 3)
     bottom = points[:, 1].min()
     left, right = points[:, 0].min(), points[:, 0].max()
@@ -243,7 +250,7 @@ def swatch(rgba, texconv_format, txch_format, block_bytes):
     return fh4_model.bundle([fh4_model.Chunk("TXCB", (0, 0), payload, (fh4_model.metadata("TXCH", header, 0),))])
 
 
-def members(exterior, windscreen, wheels, driver_side):
+def members(exterior, windscreen, wheels, driver_side, wipers=None):
     """{archive member: swatchbin} for the car: the dirt mask and, with a windscreen, the wiper ramps."""
     if os.environ.get("EXPANDED_GARAGE_DIRT") == "off":
         return {}
@@ -257,9 +264,13 @@ def members(exterior, windscreen, wheels, driver_side):
         lambda: _encode(splatter_rgba(exterior, wheel_rows), "BC1_UNORM", BC1_FORMAT, 8))
     if windscreen:
         key = [(d.positions, d.uv1, d.indices) for d in windscreen]
+        rigs = {k: {"pivot": r["pivot"], "axis": r["axis"], "sweep": r["sweep"], "reach": r["reach"],
+                    "channel": r["channel"], "draws": r["draws"]} for k, r in (wipers or {}).items()}
+        rig_key = [(k, r["pivot"], r["axis"], r["sweep"], r["reach"], r["channel"]) for k, r in sorted(rigs.items())]
+        modules = (__name__, "expanded_garage.fh4_wiper")
         out[WIPER] = fh4_cache.cached_bytes(
-            "dirt-wiper", modules, (key, driver_side),
-            lambda: _encode(wiper_rgba(windscreen, driver_side), "BC5_UNORM", BC5_FORMAT, 16))
+            "dirt-wiper", modules, (key, driver_side, rig_key),
+            lambda: _encode(wiper_rgba(windscreen, driver_side, wipers=rigs), "BC5_UNORM", BC5_FORMAT, 16))
     return {name: data for name, data in out.items() if data}
 
 

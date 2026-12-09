@@ -55,7 +55,74 @@ def steering_spindle(bones):
 DRIVER_FRAMED = ("carLocator_seatCamLF", "carLocator_seatCamRF")
 
 
-def add_driver_bones(bones, driver_side, rig=None):
+# Donor (FOR_FiestaST_14) hand placement against its own rim section, in the spindle frame (mm): the hand point
+# (anchor + IKAnchorBones offset) relative to the rim tube centre (radial, axial), and the measured section bounds
+# (radial min/max, axial min/max). fh4-steering-grip-research, fixtures.json.
+GRIP_DONOR = {"anchor_lefthand": {"offset": (15.75, 1.74), "bounds": (137.23, 186.9, -14.15, 25.82)},
+              "anchor_righthand": {"offset": (16.06, -2.34), "bounds": (137.56, 186.97, -14.16, 24.96)}}
+GRIP_SLICES_DEG = (-10.0, -5.0, -0.11, 5.0, 10.0)
+
+
+def rim_section(triangles, angle):
+    """Rim tube section on the outer side of the wheel at `angle` (spindle frame, Z the axis): its centre
+    (radial, axial) and bounds (radial min/max, axial min/max), metres."""
+    direction = np.array([np.cos(angle), np.sin(angle), 0.0])
+    tangent = np.array([-direction[1], direction[0], 0.0])
+    per_triangle = {}
+    for a, b in ((0, 1), (1, 2), (2, 0)):
+        u, v = triangles[:, a], triangles[:, b]
+        x, y = u @ tangent, v @ tangent
+        cut = ((x <= 0) != (y <= 0)) & (u @ direction + v @ direction > 0)
+        points = u[cut] + (v[cut] - u[cut]) * (x[cut] / (x[cut] - y[cut]))[:, None]
+        for i, point in zip(np.flatnonzero(cut), points):
+            per_triangle.setdefault(int(i), []).append((float(point @ direction), float(point[2])))
+    points = np.array([p for ps in per_triangle.values() if len(ps) == 2 for p in ps])
+    if not len(points):
+        raise ValueError("no rim section")
+    outer = points[:, 0].max()
+    if not 0.05 <= outer <= 0.35:
+        raise ValueError(f"implausible steering radius {outer:.3f}")
+    outer_z = np.median(points[points[:, 0] > outer - 0.004, 1])
+    selected = points[(points[:, 0] > outer - 0.050) & (np.abs(points[:, 1] - outer_z) < 0.035)]
+    if len(selected) < 6:
+        raise ValueError("too few rim section points")
+    radial, depth = selected.T
+    cx, cz, _ = np.linalg.lstsq(np.c_[2 * selected, np.ones(len(selected))], (selected ** 2).sum(1), rcond=None)[0]
+    if not (outer - 0.030 <= cx <= outer - 0.003 and depth.min() - 0.003 <= cz <= depth.max() + 0.003):
+        cx, cz = (np.quantile(radial, 0.10) + outer) / 2, np.median(depth)
+    return np.array([cx, cz]), (float(radial.min()), float(outer), float(depth.min()), float(depth.max()))
+
+
+def grip_anchors(triangles, rig=None):
+    """{hand anchor: local translation under boneSteeringWheelSpindle} on the car's own rim, or {} when the
+    rim does not slice. Every port held the Fiesta's hands at X -169/+173 mm and Z 0 whatever its rim:
+    in front of or behind it (ACU_TSX_10 ~55 mm, POR_CaymanS_06 ~15 mm) or inside it (fh4-steering-grip-research).
+    The hand keeps the donor's angle and its offset from the rim tube centre, scaled by the section size."""
+    rig = rig or load_rig()
+    offsets = {}
+    for node in ET.fromstring(rig["ik_anchor_xml"]).findall("Bone"):
+        offsets[node.get("Name")] = np.array([float(node.get(a)) for a in ("OffsetX", "OffsetY", "OffsetZ")])
+    out = {}
+    for entry in rig["bones"]:
+        name = entry["name"]
+        if name not in GRIP_DONOR:
+            continue
+        anchor = np.array(entry["local_m"], float)
+        offset = offsets.get(name, np.zeros(3))
+        hand = anchor + offset
+        angle = float(np.arctan2(hand[1], hand[0]))
+        sections = [rim_section(triangles, angle + np.deg2rad(d)) for d in GRIP_SLICES_DEG]
+        centre = np.median([c for c, _ in sections], axis=0)
+        lo_r, hi_r, lo_z, hi_z = sections[2][1]
+        dlo_r, dhi_r, dlo_z, dhi_z = GRIP_DONOR[name]["bounds"]
+        scale = np.array([(hi_r - lo_r) / ((dhi_r - dlo_r) / 1000), (hi_z - lo_z) / ((dhi_z - dlo_z) / 1000)])
+        radial, axial = centre + np.array(GRIP_DONOR[name]["offset"]) / 1000 * np.clip(scale, 0.5, 2.0)
+        desired = np.array([radial * np.cos(angle), radial * np.sin(angle), axial])
+        out[name] = tuple(float(v) for v in desired - offset)
+    return out
+
+
+def add_driver_bones(bones, driver_side, rig=None, grips=None):
     """Append the donor driver anchors to `bones` in place; existing indices stay stable."""
     rig = rig or load_rig()
     names = {bone.name: i for i, bone in enumerate(bones)}
@@ -79,13 +146,16 @@ def add_driver_bones(bones, driver_side, rig=None):
         else:
             if entry["parent"] not in names:
                 raise ValueError(f"Driver anchor parent {entry['parent']} is missing")
-            bone = Bone(entry["name"], names[entry["parent"]], tuple(entry["local_m"]), rotation)
+            local = (grips or {}).get(entry["name"], tuple(entry["local_m"]))
+            bone = Bone(entry["name"], names[entry["parent"]], tuple(local), rotation)
         names[bone.name] = len(bones)
         bones.append(bone)
         added.append(bone.name)
     return {"donor": rig["donor"], "donor_sha256": rig["donor_sha256"], "driver_side": driver_side,
             "mirrored": mirror < 0, "bones": added,
-            "placement": "donor offsets from the steering spindle; pedal and hand anchors in donor local frames"}
+            "placement": "donor offsets from the steering spindle; pedal anchors in donor local frames; hands "
+                         + ("on the measured rim" if grips else "in donor local frames"),
+            "grips_m": {k: [round(v, 4) for v in xyz] for k, xyz in (grips or {}).items()}}
 
 
 def ik_anchor_xml(rig=None):
@@ -108,6 +178,8 @@ def validate_ik_anchor_xml(data, bone_names):
 
 
 MIRROR = np.diag([-1.0, 1.0, 1.0, 1.0])
+SIDE_WORD = re.compile(r"Left|Right")
+POPUP_CINEMATICS = {"headlightson": "headlightsonandup", "headlightsoff": "headlightsoffanddown"}
 
 
 def mirrored_name(name):
@@ -204,7 +276,7 @@ def safe_name(name):
 AUTOVISTA_FILE = "fh4-autovista-v1.json"
 
 
-def autovista(points, locator_names, driver_side):
+def autovista(points, locator_names, driver_side, popups=False):
     """<media>.avpins from the native donor: root-frame positions mapped onto the car.
 
     Every native archive (299 of 300 sampled) carries an Autovista points-of-interest
@@ -235,9 +307,24 @@ def autovista(points, locator_names, driver_side):
     # still got in and started from the left (owner, visual-51). Car-space positions and headings are mirrored
     # in X: the "left front seat" state then is the driver's seat on the right. Locator-relative offsets stay.
     mirror = driver_side != record["driver_side"] and os.environ.get("EXPANDED_GARAGE_RHD_MIRROR") != "off"
+    # =positions: only Pos and Yaw mirrored, as visual-51 to fix09.
+    full_mirror = os.environ.get("EXPANDED_GARAGE_RHD_MIRROR") != "positions"
 
     def walk(node, frame):
         nonlocal moved
+        if popups and node.get("Cinematic") in POPUP_CINEMATICS:
+            # Native pop-ups (HON_NSXR_92) raise the lamps with the light: headlightsonandup / headlightsoffanddown.
+            node.set("Cinematic", POPUP_CINEMATICS[node.get("Cinematic")])
+        if mirror and full_mirror:
+            # Door cinematics and side locators by side code (opendoorLF, wheelLF, quarterPanelLR); a locator
+            # only when the car has its mirror image.
+            for key in ("Cinematic", "Locator", "TransitionLocator"):
+                value = (node.get(key) or "").strip()
+                if value in ("", "root"):
+                    continue
+                swapped = mirrored_name(value)
+                if key == "Cinematic" or swapped in locator_names:
+                    node.set(key, swapped)
         frame = node.get("Locator", frame)
         if node.get("Locator", "").strip():
             referenced.add(node.get("Locator"))
@@ -250,6 +337,21 @@ def autovista(points, locator_names, driver_side):
             moved += 1
         if mirror and node.tag == "Axis" and frame == "root" and node.get("Yaw") is not None:
             node.set("Yaw", f"{(360.0 - float(node.get('Yaw'))) % 360.0:.6f}")
+        if mirror and full_mirror:
+            # Transition points (SetView, under TransitionLocator="root") are car-space positions too: they stayed
+            # on the left, so getting in on the right swung the camera left and back (our RHD Integra Type R:
+            # transition X -0.750, seat view +0.274; fh4-accessory-motion-research).
+            if (node.get("TransitionLocator") or "").strip() == "root" and node.get("TransitionPoint.x") is not None:
+                values = [float(node.get(f"TransitionPoint.{a}")) for a in "xyz"]
+                if any(values):
+                    for axis, (a, b), value in zip("xyz", coefficients, values):
+                        value = a * value + b
+                        node.set(f"TransitionPoint.{axis}", f"{(-value if axis == 'x' else value):.6f}")
+            # Sides by their physical place: the native RHD HON_NSXR_92 gets in through GetInRightFrontSide into
+            # RightFrontSeatView and starts from InRightFrontSeat. The mirrored file swaps every side name.
+            for key in ("Name", "State"):
+                if node.get(key):
+                    node.set(key, SIDE_WORD.sub(lambda m: "Right" if m[0] == "Left" else "Left", node.get(key)))
         for child in node:
             walk(child, frame)
 

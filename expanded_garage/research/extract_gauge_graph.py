@@ -24,8 +24,13 @@ from zipfile import ZipFile
 
 from .granny_reader import G
 
-# Blend Graph input edge name -> gauges parameter name
-EDGE_PARAMETERS = {"tachometer": "tach", "speed": "speed"}
+# Blend Graph input edge name -> gauges parameter name. Other equations (MAZ_Miata_94 headLights, door Range)
+# keep their native values.
+EDGE_PARAMETERS = {"tachometer": "tach", "speed": "speed", "fuel": "fuel"}
+
+# --kind popup: MAZ_Miata_94, gauges (tach, speed, fuel) plus pop-up headlights driven by GameInputs:headLights
+# (headLightL/R_open/close, ClampedLooping), doors and the front wiper (fh4-accessory-motion-research). Written to
+# fh4-popup-graph-v1.json; converted pop-up cars fill its headlight slots and leave doors and wiper motionless.
 
 
 def role(g, ref):
@@ -42,9 +47,12 @@ def children(g, obj):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("cars", type=Path)
-    parser.add_argument("--donor", default="LOT_2Eleven_09")
-    parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parents[1] / "fh4-gauge-graph-v1.json")
+    parser.add_argument("--kind", default="gauge", choices=("gauge", "popup"))
+    parser.add_argument("--donor")
+    parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    args.donor = args.donor or {"gauge": "LOT_2Eleven_09", "popup": "MAZ_Miata_94"}[args.kind]
+    args.out = args.out or Path(__file__).resolve().parents[1] / f"fh4-{args.kind}-graph-v1.json"
     archive = ZipFile(args.cars / f"{args.donor}.zip")
     member = next(n for n in archive.namelist() if n.lower().endswith(".gsf"))
     data = archive.read(member)
@@ -58,6 +66,8 @@ def main():
             edge, = (g.deref(e) for e in node["InputEdges"])
             container = g.deref(parent[0]["nodeToken"])
             name = g.deref(container["InputEdges"][edge["OtherNodeEdge"]])["EdgeName"]
+            if name not in EDGE_PARAMETERS:
+                return
             token = obj["linear_equationToken"]
             equations.setdefault(EDGE_PARAMETERS[name], []).append(
                 g.field_offset(token[1], token[2], "AValue"))
@@ -66,7 +76,8 @@ def main():
         if kind == "parameters" and node["Name"] == "gauges":
             extra = g.deref(obj["parametersToken"])
             for edge, parameter in zip(node["OutputEdges"], extra["Parameters"], strict=True):
-                maxima[g.deref(edge)["EdgeName"]] = g.field_offset(parameter[1], parameter[2], "MaxValue")
+                if g.deref(edge)["EdgeName"] in EDGE_PARAMETERS.values():
+                    maxima[g.deref(edge)["EdgeName"]] = g.field_offset(parameter[1], parameter[2], "MaxValue")
         for child in children(g, obj):
             walk(child, (obj, kind))
 
@@ -75,7 +86,7 @@ def main():
     sources = [g.deref(s)["SourceFilename"] for s in g.deref(root["AnimationSets"][0])["SourceFileReferences"]]
     if set(equations) != set(maxima) or any(len(v) != 2 for v in equations.values()):
         raise SystemExit(f"Unexpected donor gauge layout: {equations} {maxima}")
-    record = {"format": "fh4-gauge-graph-v1", "donor": {"car": args.donor, "member": member},
+    record = {"format": f"fh4-{args.kind}-graph-v1", "donor": {"car": args.donor, "member": member},
               "gsf": base64.b64encode(data).decode("ascii"), "slots": slots, "sources": sources,
               "parameters": {p: {"max_value": maxima[p], "a_value": equations[p]} for p in sorted(maxima)}}
     args.out.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")

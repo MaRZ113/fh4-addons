@@ -916,7 +916,6 @@ def parameters(root, ir, alias, library, grouped):
 
 
 
-LAMP_METAL_COLOR = 0x57c321a6   # lights_smooth_ch1 float4, donor (0.0015, 0.0015, 0.0015, 1)
 
 
 def uncovered_lamps(root, ir, alias, grouped, car_parameters):
@@ -926,11 +925,12 @@ def uncovered_lamps(root, ir, alias, grouped, car_parameters):
     FM4 lamp techniques draw the atlas colour (ALF_Mito_09 LED ring, tail_light_lod0: 133/0/1); the native lit
     reflector's metal path shows chrome when off, and only a red lens over it (detail_glass_red, most cars) made
     it red. The Mito ring sits behind a clear `glass` cover and read white (owner, 2026-12-08).
-    The diffuse path (=diffuse) drew them black (owner, fix03: Mito cells, Golf GTI '06 bowl), so it is off by
-    default; =tint keeps the metal path and sets the lamp's second colour (LAMP_METAL_COLOR, donor 0.0015 grey)
-    to the atlas colour (A/B)."""
+    The diffuse path drew them black in fix03 (Mito cells, Golf GTI '06 bowl) only because the red went to the
+    metal-path field (fh4_model.LAMP_DIFFUSE_COLOR, fh4-tail-lamp-research); it is the default again (fix10).
+    =tint keeps the metal path with the atlas colour as its specular colour; =off as fix04-fix09."""
     from . import fh4_model, fh4_mtpr
-    mode = os.environ.get("EXPANDED_GARAGE_UNCOVERED_LAMPS", "off")
+    from .fh4_material_contract import canonical
+    mode = os.environ.get("EXPANDED_GARAGE_UNCOVERED_LAMPS", "diffuse")
     if mode not in ("diffuse", "tint") or os.environ.get("EXPANDED_GARAGE_LAMP_TEXTURE") == "off":
         return {}
     textures = Textures(root, ir, alias)
@@ -945,13 +945,15 @@ def uncovered_lamps(root, ir, alias, grouped, car_parameters):
     member = fh4_model.LAMP_MATERIAL
     for component, draws in grouped.get("exterior", {}).items():
         key = component.casefold()
-        if not key.startswith("taillight"):
-            continue
-        side = key[len("taillight"):]
-        if key in covered or f"glass{side}tl" in covered:
+        if key.startswith("taillight"):
+            side = key[len("taillight"):]
+            if key in covered or f"glass{side}tl" in covered:
+                continue
+        elif os.environ.get("EXPANDED_GARAGE_UNCOVERED_STOPS") == "off" or key in covered:
+            # High-mount stops sit in other parts (ALF_Mito_09: 170 tail_light_lod0 triangles in `trunk`).
             continue
         for far in (False, True):
-            chosen = [d for d in draws if d.source_material.casefold() in red and (d.lod > 0) == far
+            chosen = [d for d in draws if canonical(d.source_material) in red and (d.lod > 0) == far
                       and d.target_material.lower() == member]
             if not chosen:
                 continue
@@ -966,14 +968,14 @@ def uncovered_lamps(root, ir, alias, grouped, car_parameters):
             colour = (texels ** 2.2).mean(axis=0)
             if colour[0] < 0.02 or colour[0] < 2 * max(colour[1], colour[2]):
                 continue
-            for label in sorted({d.source_material.casefold() for d in chosen}):
+            for label in sorted({canonical(d.source_material) for d in chosen}):
                 name = label + FAR if far else label
                 entry = car_parameters.get((name, member)) or car_parameters.get((label, member))
                 if entry is None:
                     continue
                 version, block = entry
                 rgba = (*(float(round(c, 4)) for c in colour), 1.0)
-                values = ({LAMP_METAL_COLOR: rgba} if mode == "tint" else
+                values = ({fh4_model.LAMP_METAL_COLOR: rgba} if mode == "tint" else
                           {fh4_model.LAMP_USE_METAL: 0, fh4_model.LAMP_DIFFUSE_COLOR: rgba})
                 out.setdefault(("exterior", key), {})[(name, member)] = (version, fh4_mtpr.patch(block, values, version))
     return out

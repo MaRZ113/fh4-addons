@@ -133,10 +133,12 @@ CLIP_SCHEMA = {
                   for kind, label, ref in ((k, n, {"ArtToolInfo":"Art", "TrackGroups":"TrackGroup",
                                                    "Animations":"Clip"}.get(n)) for k,n,*_ in ROOT)),
     "Art": ART,
-    "TrackGroup": ((STRING, "Name"), (ARRAY, "VectorTracks"), (ARRAY, "TransformTracks", 0, "TransformTrack"),
+    "TrackGroup": ((STRING, "Name"), (ARRAY, "VectorTracks", 0, "VectorTrack"), (ARRAY, "TransformTracks", 0, "TransformTrack"),
                    (ARRAY, "TransformLODErrors"), (ARRAY, "TextTracks"), (TRANSFORM, "InitialPlacement"),
                    (INT, "AccumulationFlags"), (FLOAT, "LoopTranslation", 3), (REF, "PeriodicLoop"),
                    (VARIANT, "ExtendedData")),
+    # Scalar curves read by the game (POR_CaymanGTS_15 wiperFront: wiperNormalizedPosition, key 67208842).
+    "VectorTrack": ((STRING, "Name"), (U32, "TrackKey"), (INT, "Dimension"), (INLINE, "ValueCurve", 0, "Curve")),
     "TransformTrack": ((STRING, "Name"), (INT, "Flags"), (INLINE, "OrientationCurve", 0, "Curve"),
                        (INLINE, "PositionCurve", 0, "Curve"), (INLINE, "ScaleShearCurve", 0, "Curve")),
     "Curve": ((VARIANT, "CurveData"),),
@@ -153,8 +155,9 @@ CLIP_SCHEMA = {
 }
 
 
-def animation_clip(name, bone, pivot, keys):
-    """Write parent-local motion with source rotations at normalized sample times."""
+def animation_clip(name, bone, pivot, keys, tracks=(), scalars=(), duration=1.0):
+    """Write parent-local motion with source rotations at normalized sample times. `tracks`: further
+    (bone, pivot, keys) in the same clip; `scalars`: (name, track key, [(time, value)]) vector tracks."""
     def curve(kind, format_number, degree=0, **values):
         data = record(kind, **{"CurveDataHeader_" + kind: record("CurveHeader", Format=format_number, Degree=degree)},
                       **values)
@@ -166,14 +169,21 @@ def animation_clip(name, bone, pivot, keys):
     art = record("Art", FromArtToolName="Expanded Garage", ArtToolMajorRevision=1, ArtToolMinorRevision=3,
                  ArtToolPointerSize=64, UnitsPerMeter=1.0, Origin=(0., 0., 0.),
                  RightVector=(1.,0.,0.), UpVector=(0.,1.,0.), BackVector=(0.,0.,-1.))
-    track = record("TransformTrack", Name=bone, Flags=0,
-                   OrientationCurve=curve("DaK32fC32f", 1, 1, Knots=floats([t for t, _ in keys]),
-                                          Controls=floats([x for _, q in keys for x in q])),
-                   PositionCurve=curve("D3Constant32f", 4, Controls=pivot),
-                   ScaleShearCurve=curve("DaIdentity", 2, Dimension=9))
-    group = record("TrackGroup", Name="GrannyRootBone", TransformTracks=[track],
+    def transform_track(bone, pivot, keys):
+        return record("TransformTrack", Name=bone, Flags=0,
+                      OrientationCurve=curve("DaK32fC32f", 1, 1, Knots=floats([t * duration for t, _ in keys]),
+                                             Controls=floats([x for _, q in keys for x in q])),
+                      PositionCurve=curve("D3Constant32f", 4, Controls=pivot),
+                      ScaleShearCurve=curve("DaIdentity", 2, Dimension=9))
+
+    transforms = [transform_track(bone, pivot, keys)] + [transform_track(*t) for t in tracks]
+    vectors = [record("VectorTrack", Name=label, TrackKey=key, Dimension=1,
+                      ValueCurve=curve("DaK32fC32f", 1, 1, Knots=floats([t * duration for t, _ in values]),
+                                       Controls=floats([v for _, v in values])))
+               for label, key, values in scalars]
+    group = record("TrackGroup", Name="GrannyRootBone", TransformTracks=transforms, VectorTracks=vectors,
                    InitialPlacement=IDENTITY_XFORM, AccumulationFlags=6)
-    clip = record("Clip", Name=name, Duration=1.0, TimeStep=1.0/60.0, Oversampling=1.,
+    clip = record("Clip", Name=name, Duration=float(duration), TimeStep=1.0/60.0, Oversampling=1.,
                   TrackGroups=[group], DefaultLoopCount=1, Flags=1)
     return ObjectCompiler(CLIP_SCHEMA).finish(
         record("File", ArtToolInfo=art, FromFileName=name + ".gr2", TrackGroups=[group], Animations=[clip]),
@@ -181,25 +191,28 @@ def animation_clip(name, bone, pivot, keys):
 
 
 GAUGE_GRAPH = Path(__file__).with_name("fh4-gauge-graph-v1.json")
+# Native graph templates (research/extract_gauge_graph.py --kind): `gauge` LOT_2Eleven_09 (tach, speed); `popup`
+# MAZ_Miata_94 (tach, speed, fuel, pop-up headlights on GameInputs:headLights, doors and front wiper slots).
+GRAPHS = {"gauge": GAUGE_GRAPH, "popup": Path(__file__).with_name("fh4-popup-graph-v1.json")}
 
 
 @lru_cache(maxsize=None)
-def gauge_template():
-    """Native gauges-only GSF (see research/extract_gauge_graph.py) and the offsets of its numbers."""
-    record = json.loads(GAUGE_GRAPH.read_text(encoding="utf-8"))
+def gauge_template(kind="gauge"):
+    """Native GSF template (see research/extract_gauge_graph.py) and the offsets of its numbers."""
+    record = json.loads(GRAPHS[kind].read_text(encoding="utf-8"))
     return base64.b64decode(record["gsf"]), record
 
 
-def gauge_graph(gauges):
+def gauge_graph(gauges, kind="gauge"):
     """Native analog-gauge graph with the car's input ranges.
 
     Native graphs drive gauges only inside LODSelect (InRace_Focus / Autovista states chosen from the
     GameInputs AnimationLOD parameter); a minimal graph with the gauges under the root never moved its
     needles. The template's Linear Eqn. nodes give clip time = input / max, and the dial's own
     calibration is baked into each clip, so only AValue and the parameter MaxValue change."""
-    data, record = gauge_template()
+    data, record = gauge_template(kind)
     out = bytearray(data)
-    ranges = {g["input"]: g["input_max"] for g in gauges}
+    ranges = {g["input"]: g["input_max"] for g in gauges if g["input"] in record["parameters"]}
     if set(ranges) != set(record["parameters"]):
         raise ValueError(f"Gauge graph template animates {sorted(record['parameters'])}, not {sorted(ranges)}")
     for name, offsets in record["parameters"].items():
@@ -213,9 +226,9 @@ def gauge_graph(gauges):
     return bytes(out)
 
 
-def template_slots():
-    """Animated clip names of the gauge graph template, in slot order."""
-    return list(gauge_template()[1]["slots"])
+def template_slots(kind="gauge"):
+    """Animated clip names of the graph template, in slot order."""
+    return list(gauge_template(kind)[1]["slots"])
 
 
 class RawObjects:
@@ -299,39 +312,57 @@ class RawObjects:
         return out
 
 
-def verify_clip(blob, clip_name):
+def verify_clip_tracks(blob, clip_name, cycle=False):
+    """[(bone, pivot)] of a clip written by animation_clip. A `cycle` clip (wiper sweep) ends where it starts
+    and must move between; others must end away from their start (a dead needle fails)."""
     reader = RawObjects(blob,SKELETON_TAG,CLIP_SCHEMA)
     root = reader.fields("File",0)
     track_group, = root["TrackGroups"]
     clip = reader.fields(*root["Animations"][0])
-    if (clip["Name"],clip["Duration"],clip["TrackGroups"],root["FromFileName"]) != (
-            clip_name,1.,[track_group],clip_name+".gr2") or len(root["Animations"]) != 1:
+    duration = clip["Duration"]
+    if (clip["Name"],clip["TrackGroups"],root["FromFileName"]) != (clip_name,[track_group],clip_name+".gr2") or (
+            len(root["Animations"]) != 1 or not (math.isfinite(duration) and duration > 0)):
         raise ValueError("Granny clip identity did not resolve")
     group = reader.fields(*track_group)
-    track = reader.fields(*group["TransformTracks"][0])
-    if group["Name"] != "GrannyRootBone" or len(group["TransformTracks"]) != 1:
+    if group["Name"] != "GrannyRootBone" or not group["TransformTracks"]:
         raise ValueError("Wrong Granny animation target")
-    curve = reader.fields(*reader.fields(*track["OrientationCurve"])["CurveData"])
-    knots, controls = [[reader.fields(*ref)["Real32"] for ref in curve[key]] for key in ("Knots","Controls")]
-    if len(knots) < 3 or len(controls) != 4*len(knots) or knots[0] != 0 or knots[-1] != 1 or (
-            any(a>=b for a,b in zip(knots,knots[1:]))):
-        raise ValueError("Invalid Granny orientation curve dimensions")
-    rotations = [controls[i:i+4] for i in range(0,len(controls),4)]
-    # The dial calibration is baked into the clip: zero input may already sit off the rest pose.
-    if (rotations[-1] == rotations[0] or
-            any(not math.isclose(sum(a*a for a in q),1.,abs_tol=1e-5) for q in rotations)):
-        raise ValueError("Granny motion has invalid rotation controls")
-    pivot = reader.fields(*reader.fields(*track["PositionCurve"])["CurveData"])["Controls"]
-    if not all(map(math.isfinite,pivot)):
-        raise ValueError("Invalid Granny clip bind position")
-    return track["Name"],pivot
+    out = []
+    for ref in group["TransformTracks"]:
+        track = reader.fields(*ref)
+        curve = reader.fields(*reader.fields(*track["OrientationCurve"])["CurveData"])
+        knots, controls = [[reader.fields(*r)["Real32"] for r in curve[key]] for key in ("Knots","Controls")]
+        if len(knots) < 3 or len(controls) != 4*len(knots) or knots[0] != 0 or (
+                not math.isclose(knots[-1], duration)) or any(a>=b for a,b in zip(knots,knots[1:])):
+            raise ValueError("Invalid Granny orientation curve dimensions")
+        rotations = [controls[i:i+4] for i in range(0,len(controls),4)]
+        still = (all(q == rotations[0] for q in rotations) if cycle else rotations[-1] == rotations[0])
+        # The dial calibration is baked into the clip: zero input may already sit off the rest pose.
+        if still or any(not math.isclose(sum(a*a for a in q),1.,abs_tol=1e-5) for q in rotations):
+            raise ValueError("Granny motion has invalid rotation controls")
+        pivot = reader.fields(*reader.fields(*track["PositionCurve"])["CurveData"])["Controls"]
+        if not all(map(math.isfinite,pivot)):
+            raise ValueError("Invalid Granny clip bind position")
+        out.append((track["Name"], pivot))
+    return out
+
+
+def verify_clip(blob, clip_name):
+    """(bone, pivot) of a single-track clip whose end differs from its start (gauges, pop-ups)."""
+    tracks = verify_clip_tracks(blob, clip_name)
+    if len(tracks) != 1:
+        raise ValueError("Wrong Granny animation target")
+    return tracks[0]
+
+
+CYCLE_SLOTS = {"wiperFront"}
 
 
 def verify_gauge_graph(blob, assets, rig, bound_names):
-    """The template graph with only its gauge numbers changed, and a clip per slot on a bound bone."""
-    data, record = gauge_template()
+    """A template graph with only its gauge numbers changed, and a clip per slot on a bound bone."""
+    kind = next((k for k in GRAPHS if len(gauge_template(k)[0]) == len(blob)), "gauge")
+    data, record = gauge_template(kind)
     if len(blob) != len(data) or zlib.crc32(blob[HEADER_SIZE:]) != struct.unpack_from("<I", blob, 40)[0]:
-        raise ValueError("GSF is not the native gauge graph template")
+        raise ValueError("GSF is not a native graph template")
     variable = {40, 41, 42, 43}
     for name, offsets in record["parameters"].items():
         maximum, = struct.unpack_from("<f", blob, offsets["max_value"])
@@ -347,10 +378,11 @@ def verify_gauge_graph(blob, assets, rig, bound_names):
     used = set()
     for name in record["slots"]:
         path = f"animations/{name}.gr2"
-        bone, pivot = verify_clip(assets(path), name)
-        # Placeholder slots (fh4_motion static gauges: no needle to drive) sit on an unbound bone at the origin.
-        placeholder = bone not in bound_names and tuple(pivot) == (0.0, 0.0, 0.0)
-        if (bone not in bound_names and not placeholder) or bone not in rig or tuple(rig[bone]["local_m"]) != pivot:
-            raise ValueError("GSF clip does not target its CarScene bone and bind")
+        for bone, pivot in verify_clip_tracks(assets(path), name, cycle=name in CYCLE_SLOTS):
+            # Placeholder slots (fh4_motion static gauges, doors, an unrigged wiper) sit on an unbound bone at
+            # the origin.
+            placeholder = bone not in bound_names and tuple(pivot) == (0.0, 0.0, 0.0)
+            if (bone not in bound_names and not placeholder) or bone not in rig or tuple(rig[bone]["local_m"]) != pivot:
+                raise ValueError("GSF clip does not target its CarScene bone and bind")
         used.add(path)
     return used

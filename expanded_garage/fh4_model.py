@@ -195,7 +195,12 @@ FH1_LAMP_FUNCTIONS = {"indicator_left": (21, AMBER), "indicator_right": (20, AMB
                       "lindtailside": (21, AMBER), "rindtailside": (20, AMBER),
                       "lindtailsideunique": (21, AMBER), "rindtailsideunique": (20, AMBER),
                       "taillightst": (32, RED), "fogred": (48, RED)}
-LAMP_DIFFUSE_COLOR = 0x938926b0
+# lights_smooth_ch1 (PC shader lighting_ch1simple): IsMetal (CB0[0][8].x) != 0 takes the specular colour from
+# 0x938926b0 (CB0[0][1]) with zero diffuse; IsMetal == 0 takes the diffuse from 0x57c321a6 (CB0[0][0]) with a 0.04
+# specular. The two were named the other way round: the diffuse red went to the unread field and the lamps drew
+# the donor's 0.0015 grey (fix03 black Golf bowl, FH1 indicators; fh4-tail-lamp-research).
+LAMP_DIFFUSE_COLOR = 0x57c321a6
+LAMP_METAL_COLOR = 0x938926b0
 LAMP_USE_METAL = 0x989b026f
 FH1_AMBER_DIFFUSE = (0.25, 0.11, 0.027, 1.0)
 
@@ -677,6 +682,14 @@ def assemble(draws, bones, bone=1, shadows=True, fill_near=False, wheel=False, p
     def keyed(draw):
         # FM4 LOD1-5 models read the far atlases (nodamage.xds, lights.xds, wheel.xds): their own MatI.
         key = material_key(draw)
+        if (key[1].lower() == LAMP_MATERIAL and key not in overrides
+                and os.environ.get("EXPANDED_GARAGE_LAMP_CANONICAL") != "off"):
+            # Lamp variants share their technique's block: VW_GolfGTi_06 LOD1-5 `tail_light_on` (canonical
+            # tail_light) kept the donor light_32_lite glow and no tail-lamp colour (fh4-tail-lamp-research).
+            from .fh4_material_contract import canonical
+            base = (canonical(key[0]), key[1])
+            if base in overrides or (base[0] + FAR_MATI, key[1]) in overrides:
+                key = base
         far = (key[0] + FAR_MATI, key[1])
         return far if draw.lod >= 1 and far in overrides else key
 
