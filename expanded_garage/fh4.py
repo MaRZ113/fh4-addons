@@ -1071,6 +1071,7 @@ def cockpit_texel_scales(car_settings=None, source_game="fm4"):
 LAMP_FOLDER = "textures/lights/swatches/"
 LIVERY_FOLDER = "textures/livery/swatches/"   # race livery diffuse (fh4_source_atlas)
 REFLECTOR_GLOSS = 0.85
+LAMP_DETAIL_MATERIAL = "exterior_lights/lbk_ch1_custom.materialbin"   # fh4_source_atlas.textured_lamps
 LAMP_GLOW_TEXTURE = 0x8f890e20   # lights_smooth_ch1 texture slot (donor: _library lightglows/light_32_lite)
 
 
@@ -1111,6 +1112,13 @@ def unmasked_headlights(root, ir, pixels, far=False):
     return out
 
 
+def lamp_glow_path(alias, role):
+    """(member, Game: path) of the car's lamp glow swatch: role `lite` (lights_LOD0.xds) or `lite_lod15`."""
+    name = f"{alias.casefold()}_lights_{role}_{uuid.uuid5(uuid.NAMESPACE_URL, f'urn:fh4-expanded-garage:{alias}:lights:{role}')}"
+    path = "\\".join(("Game:", "Media", "cars", alias.casefold(), *LAMP_FOLDER.strip("/").split("/"), "")) + name + ".swatchbin"
+    return LAMP_FOLDER + name + ".swatchbin", path
+
+
 def lamp_texture_parameters(root, ir, alias, library=None):
     """({(lamp label, lights_smooth_ch1): (version, MTPR)}, {member: swatchbin}): the donor lamp block with its
     glow texture pointed at the car's own FM4 lamp atlas (lights_LOD0.xds; alpha is FM4's glow mask).
@@ -1138,9 +1146,9 @@ def lamp_texture_parameters(root, ir, alias, library=None):
         width, height, rgba = codec[0](atlas)
         pixels = np.frombuffer(bytes(rgba), np.uint8).reshape(height, width, 4)
         pixels = unmasked_headlights(root, ir, pixels, far=role != "lite")
-        name = f"{alias.casefold()}_lights_{role}_{uuid.uuid5(uuid.NAMESPACE_URL, f'urn:fh4-expanded-garage:{alias}:lights:{role}')}"
-        path = "\\".join(("Game:", "Media", "cars", alias.casefold(), *LAMP_FOLDER.strip("/").split("/"), "")) + name + ".swatchbin"
-        payloads[LAMP_FOLDER + name + ".swatchbin"] = swatch_bc7(name, width, height, pixels.tobytes())
+        member, path = lamp_glow_path(alias, role)
+        name = Path(member).stem
+        payloads[member] = swatch_bc7(name, width, height, pixels.tobytes())
         named = (lambda label: label) if role == "lite" else far_name
         for label in fh4_model.LAMP_FUNCTIONS:
             block = fh4_model.lamp_parameters(label, fh4_model.LAMP_MATERIAL,
@@ -1393,6 +1401,11 @@ def make_models(root, ir, identity, library):
     for part, entries in fh4_source_atlas.uncovered_lamps(root, ir, identity["media_name"], grouped,
                                                           car_parameters).items():
         component_parameters.setdefault(part, {}).update(entries)
+    lamp_entries, lamp_surface_payloads, lamp_detail_report = fh4_source_atlas.textured_lamps(
+        root, ir, identity["media_name"], grouped, car_parameters, library)
+    for part, entries in lamp_entries.items():
+        component_parameters.setdefault(part, {}).update(entries)
+    texture_payloads.update(lamp_surface_payloads)
     if source_game == "fm4" and os.environ.get("EXPANDED_GARAGE_SOURCE_FINISH") == "on":
         settings = fh4_source_atlas.finish_settings(root,ir)
         car_parameters = {key:(version,fh4_source_atlas.source_finish(block,version,*key,settings))
@@ -1450,6 +1463,7 @@ def make_models(root, ir, identity, library):
                                                                      wipers=wipers)
     motion["popup_fit"] = popup_report
     motion["wiper_fit"] = wiper_report
+    motion["lamp_detail"] = lamp_detail_report   # build report only (fh4_source_atlas.textured_lamps)
     popup_keys = {lamp["key"] for lamp in popups.values()}
     if not any(bone.name == "boneSteeringWheelSpindle" for bone in bones):
         reasons = [item["reason"] for item in motion.get("unresolved", []) if item.get("role") == "steering"]
@@ -1529,6 +1543,12 @@ def make_models(root, ir, identity, library):
                 # Sheltered `_cabin` splits of exterior parts carry the cockpit binding of the same section.
                 sheltered = kind == "exterior" and draw.name.endswith("_cabin")
                 mat = surface_binding(draw.source_material,"cockpit" if sheltered else kind,part_key)
+                # The one per-car upgrade of a binding: patterned rear lamp faces on the lit reflector that reads the
+                # lamp atlas as its surface (fh4_source_atlas.textured_lamps).
+                upgraded = (mat.member == fh4_model.LAMP_MATERIAL
+                            and draw.target_material == LAMP_DETAIL_MATERIAL)
+                if upgraded:
+                    mat = replace(mat, member=draw.target_material)
                 if mat.member != draw.target_material:
                     raise ValueError("Inconsistent material semantics during scene emission: "
                                      f"{kind}/{key}/{draw.name} {draw.source_material!r} binds {mat.member}, "

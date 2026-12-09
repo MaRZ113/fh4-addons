@@ -6,6 +6,8 @@ nodamage). One texture for all LODs drew the far models with the wrong art. The 
 technique name; draws on LOD1-5 get a MatI named `<technique>_lod15` with the far texture (fh4_model.assemble).
 """
 
+from dataclasses import replace
+from pathlib import Path
 import os
 import xml.etree.ElementTree as ET
 import uuid
@@ -985,3 +987,100 @@ def uncovered_lamps(root, ir, alias, grouped, car_parameters):
                           {fh4_model.LAMP_USE_METAL: 0, fh4_model.LAMP_DIFFUSE_COLOR: rgba})
                 out.setdefault(("exterior", key), {})[(name, member)] = (version, fh4_mtpr.patch(block, values, version))
     return out
+
+
+LAMP_DETAIL_PILOTS = {"vw_golfgti_06", "alf_mito_09", "acu_42_nsx_02"}
+LAMP_DETAIL_FUNCTIONS = {69, 1, 32, 48}   # tail/brake, reverse, FH1 tail lamp and rear fog
+LAMP_DETAIL_SPREAD = 6.0                  # sRGB 8-bit standard deviation of the lamp's own texels
+# lbk_ch1_custom MTPR (native shader lighting_ch1normlitertint; .scratch/fh4-lamp-detail-research):
+TINT_TEXTURE, TINT_SWITCH = 0x4C96A196, 0x0F70E9CC        # t19: surface RGB in place of the constant tint
+GLOW_TEXTURE_SLOT, GLOW_SWITCH = 0x44EC5833, 0x0BF3318B   # t17: the lamp glow (`*_lite`), lit by the function
+GLOW_FUNCTION, GLOW_COLOUR, GLOW_RED_ONLY = 0x493073A0, 0xC308C931, 0x07ACB91F
+GLOW_SCALE_A, GLOW_SCALE_B, DETAIL_NORMAL = 0x6F45C5F1, 0xF9F19BA6, 0x553D641D
+# The same values on the car's lights_smooth_ch1 block (fh4_model.lamp_parameters, fh4.lamp_texture_parameters).
+LAMP_FUNCTION, LAMP_COLOUR, LAMP_SCALE_A, LAMP_SCALE_B = 0x19416CFE, 0x448306EA, 0x1364DE85, 0xA7CAF8DD
+
+
+def _lamp_texels(draw, pixels, samples=6):
+    """sRGB texels under `draw`: a barycentric grid of `samples` per side on every triangle."""
+    height, width = pixels.shape[:2]
+    steps = [(i / samples, j / samples) for i in range(samples + 1) for j in range(samples + 1 - i)]
+    uv = draw.uv0[draw.indices] % 1                                     # (n, 3, 2)
+    points = np.concatenate([uv[:, 0] * (1 - a - b) + uv[:, 1] * a + uv[:, 2] * b for a, b in steps])
+    return pixels[np.clip((points[:, 1] * height).astype(int), 0, height - 1),
+                  np.clip((points[:, 0] * width).astype(int), 0, width - 1), :3]
+
+
+def textured_lamps(root, ir, alias, grouped, car_parameters, library):
+    """Rear lamp faces with the FM4 lamp atlas as their surface (lbk_ch1_custom), in place of one flat colour.
+
+    FM4 tail/reverse techniques colour the lamp face from LightsSampler, the honeycomb and cell detail included
+    (owner, FM3 ACU_42_NSX_02 left lamp: red pattern with the reversing lens textured white). Our
+    lights_smooth_ch1 (lighting_ch1simple) reads the atlas only as glow scaled by the light function, so with the
+    lamp off the face was flat: VW_GolfGTi_06 honeycomb, ALF_Mito_09 cells, the NSX '02 centre panel.
+    lbk_ch1_custom, the native lit reflector of 526 FH4 rear lamp MatIs, reads two textures: the atlas RGB tints its
+    reflections (t19, alpha 255: no premultiplied BC7), and the same `*_lite` glow as before lights by function.
+    The draws stay opaque (bucket 17) with their own geometry, so the lens over them and the light through it are
+    untouched; glass is never moved (the whole-lens texture on the Integra hid the light).
+    Only rear lamp faces (mean z < 0) of functions LAMP_DETAIL_FUNCTIONS whose own texels vary
+    (LAMP_DETAIL_SPREAD) move; flat ones keep the fix10 colour.
+    EXPANDED_GARAGE_LAMP_DETAIL=pilot (default: LAMP_DETAIL_PILOTS), =on every car, =off none.
+    Returns ({(kind, component): {(label, member): (version, MTPR)}}, {member: swatchbin}, report)."""
+    from . import fh4_model, fh4_mtpr
+    from .fh4 import LAMP_DETAIL_MATERIAL, lamp_glow_path, library_mtpr
+    from .fh4_material_contract import canonical
+    from .fh4_presentation import swatch_bc7
+    mode = os.environ.get("EXPANDED_GARAGE_LAMP_DETAIL", "pilot")
+    report = {"mode": mode, "draws": []}
+    if (mode == "off" or mode == "pilot" and alias.casefold().removeprefix("eg_") not in LAMP_DETAIL_PILOTS
+            or library is None or os.environ.get("EXPANDED_GARAGE_LAMP_TEXTURE") == "off"):
+        return {}, {}, report
+    textures = Textures(root, ir, alias)
+    atlases = {False: next((textures.pixels(s) for s in ATLASES["lights"] if textures.pixels(s) is not None), None),
+               True: next((textures.pixels(s) for s in ATLASES["lights"][::-1] if textures.pixels(s) is not None), None)}
+    if atlases[False] is None:
+        return {}, {}, report
+    template, version = library_mtpr(library, LAMP_DETAIL_MATERIAL)
+    version = tuple(version)
+    surfaces, payloads, out = {}, {}, {}
+    for component, draws in grouped.get("exterior", {}).items():
+        chosen = {}
+        for index, draw in enumerate(draws):
+            label = canonical(draw.source_material)
+            if (draw.transparent or draw.target_material.lower() != fh4_model.LAMP_MATERIAL
+                    or fh4_model.LAMP_FUNCTIONS.get(label, (None,))[0] not in LAMP_DETAIL_FUNCTIONS
+                    or float(draw.positions[:, 2].mean()) >= 0):
+                continue
+            chosen.setdefault((draw.source_material, draw.lod > 0), []).append(index)
+        for (label, far), indices in sorted(chosen.items()):
+            pixels = atlases[far]
+            texels = np.concatenate([_lamp_texels(draws[i], pixels) for i in indices]).astype(np.float64)
+            spread = float(texels.std(axis=0).max())
+            entry = {"component": component, "label": label, "far": far, "spread": round(spread, 2),
+                     "triangles": int(sum(len(draws[i].indices) for i in indices))}
+            report["draws"].append(entry)
+            lamp = (car_parameters.get((canonical(label) + FAR, fh4_model.LAMP_MATERIAL)) if far else None) or (
+                car_parameters.get((canonical(label), fh4_model.LAMP_MATERIAL)))
+            if spread < LAMP_DETAIL_SPREAD or lamp is None:
+                entry["textured"] = False
+                continue
+            if far not in surfaces:
+                rgba = pixels.copy()
+                rgba[..., 3] = 255
+                role = "surface_lod15" if far else "surface"
+                member, path = lamp_glow_path(alias, role)
+                payloads[member] = swatch_bc7(Path(member).stem, rgba.shape[1], rgba.shape[0], rgba.tobytes())
+                surfaces[far] = path
+            glow = fh4_mtpr.values(lamp[1], lamp[0])
+            _, glow_path = lamp_glow_path(alias, "lite_lod15" if far else "lite")
+            block = fh4_mtpr.patch(template, {
+                TINT_SWITCH: 1, GLOW_SWITCH: 1, GLOW_FUNCTION: glow[LAMP_FUNCTION], GLOW_COLOUR: glow[LAMP_COLOUR],
+                GLOW_RED_ONLY: 0, GLOW_SCALE_A: glow[LAMP_SCALE_A], GLOW_SCALE_B: glow[LAMP_SCALE_B],
+                DETAIL_NORMAL: 0}, version)
+            block = fh4_mtpr.set_textures(block, {TINT_TEXTURE: surfaces[far], GLOW_TEXTURE_SLOT: glow_path}, version)
+            name = label + FAR if far else label
+            out.setdefault(("exterior", component.casefold()), {})[(name, LAMP_DETAIL_MATERIAL)] = (version, block)
+            for i in indices:
+                draws[i] = replace(draws[i], target_material=LAMP_DETAIL_MATERIAL)
+            entry["textured"] = True
+    return out, payloads, report
