@@ -882,6 +882,43 @@ def exterior_overlap(draws, keys):
     return hits / total if total else 0.0
 
 
+# Cockpit-only parts carry draw mask 38 (2|4|32) and the body 5 (1|4): both draw in the views of bit 4. FM4's
+# cabin copy of the window trim (a_pillar) lies 0.06-0.6 mm off the body's own trim, partly crossing it, and the
+# two flickered along the glass edges (owner, fix11: ACU_42_NSX_02 416 pairs, POR_CaymanS_06 300;
+# .scratch/fh4-wiper-pillar-audit). The coinciding triangles go to a model without bit 4: the cockpit cameras
+# (32) still draw the cabin copy, every other view only the body's.
+BODY_SHELL_DRAW = 34
+BODY_SHELL_SUFFIX = "_bodyshell"
+
+
+def body_shell_split(draws, keys):
+    """(coinciding, rest): the opaque LOD0 triangles of a cockpit part that repeat exterior LOD0 (centroid within
+    one cell, parallel; the `exterior_overlap` test) apart from the others. EXPANDED_GARAGE_BODY_SHELL=off: none."""
+    from .fh4_wiper import _subset
+    if os.environ.get("EXPANDED_GARAGE_BODY_SHELL") == "off":
+        return [], list(draws)
+    shell, rest = [], []
+    for draw in draws:
+        if draw.lod != 0 or draw.transparent:
+            rest.append(draw)
+            continue
+        tri = draw.positions[draw.indices]
+        normal = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+        area = np.linalg.norm(normal, axis=1)
+        cells = np.rint(tri.mean(axis=1) / OVERLAP_CELL).astype(np.int64)
+        hit = np.zeros(len(tri), bool)
+        for i in np.nonzero(area > 1e-10)[0]:
+            n = normal[i] / area[i]
+            c = cells[i]
+            hit[i] = any((o := keys.get((c[0] + dx, c[1] + dy, c[2] + dz))) is not None and abs(float(o @ n)) > 0.95
+                         for dx, dy, dz in NEIGHBOURS)
+        for part, mask in ((shell, hit), (rest, ~hit)):
+            sub = _subset(draw, mask)
+            if sub is not None:
+                part.append(sub)
+    return shell, rest
+
+
 def gauge_texture_parameters(root, ir, alias, library=None):
     """({(gauge_emissive, int_gauges): (version, MTPR)}, {member: swatchbin}) for the car's own dial art.
 
@@ -1478,6 +1515,7 @@ def make_models(root, ir, identity, library):
         available = {name.lower(): name for name in archive.namelist()}
 
         wheel_mask = [0]
+        body_shell = motion.setdefault("body_shell", {})   # build report: triangles moved per part (body_shell_split)
         exterior_finest = {k.casefold(): min(d.lod for d in v) for k, v in grouped["exterior"].items()}
         cockpit_keys = {k.casefold() for k in grouped["cockpit"]}
         exterior_near = exterior_surface_keys([d for v in grouped["exterior"].values() for d in v if d.lod == 0])
@@ -1519,7 +1557,7 @@ def make_models(root, ir, identity, library):
             return 39 if near == "both_views" else 0
 
         def emit(kind, key, draws, bone=0, translation=(0.0, 0.0, 0.0), attachment=None, component=None,
-                 path=None, rig=None, mesh_bone=False, rotation=(0.,0.,0.,1.), view_key=None):
+                 path=None, rig=None, mesh_bone=False, rotation=(0.,0.,0.,1.), view_key=None, draw_mask=None):
             # view_key: the part a split model (race livery) shares camera masks, AO and parameters with.
             part_key = view_key or key
             role = "wheel" if kind=="wheel" else key.casefold()[:-2]
@@ -1613,7 +1651,8 @@ def make_models(root, ir, identity, library):
                                                           os.environ.get("EXPANDED_GARAGE_MESH_WEATHER", "off"))
                                                       if kind == "exterior" else None)
             models.append(Model(path, kind, mask, bone, translation, component or key.casefold(), rotation,
-                                draw=view_mask(kind, part_key, near), ao=ao_paths.get((kind, part_key), "")))
+                                draw=draw_mask or view_mask(kind, part_key, near),
+                                ao=ao_paths.get((kind, part_key), "")))
 
         for kind in ("exterior", "cockpit"):
             for key, draws in sorted(grouped[kind].items()):
@@ -1643,6 +1682,12 @@ def make_models(root, ir, identity, library):
                         emit(kind, key, draws, attachment=attachments.get(key), mesh_bone=True,
                              view_key=wipers[key]["view_key"])
                         continue
+                    if kind == "cockpit" and view_split(kind, key) is None and not window_part(key):
+                        shell, draws = body_shell_split(draws, exterior_near)
+                        if shell:
+                            body_shell[key] = sum(len(d.indices) for d in shell)
+                            emit(kind, key + BODY_SHELL_SUFFIX, shell, attachment=attachments.get(key),
+                                 component=key.casefold(), view_key=key, draw_mask=BODY_SHELL_DRAW)
                     draws, livery = livery_draws(draws)
                     # Pop-up lamps: meshes rigidly bound to boneHeadlightL/R, as native pop-ups and our needles;
                     # the graph's pose reaches meshes, not Carbin attachments.

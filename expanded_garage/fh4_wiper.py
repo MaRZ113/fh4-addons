@@ -7,7 +7,7 @@ Textures/Wiper/wiper_motion_gradient marks where each blade has cleared (fh4-acc
 
 The cockpit copy of each wiper becomes its own both-views model on an arm bone at the pivot; both copies leave
 the cowl. The arm turns about the windscreen normal at the pivot, up to where the blade would leave the glass.
-The far LODs keep their small static wipers."""
+Their far-LOD copies (simplified arm and blade) move onto the same bones (far_copies)."""
 
 import math
 import os
@@ -27,6 +27,17 @@ MAX_SWEEP_DEG = 90.0                 # POR_CaymanGTS_15 driver arm 89.25
 PASSENGER_SHARE = 0.75               # POR_CaymanGTS_15 passenger arm 67.20 / 89.25
 SWEEP_MARGIN_DEG = 3.0
 RUBBER = ("rubber",)
+# Blade frame segments, 60-140 mm along the cowl (POR_CaymanS_06: six per blade, 904 triangles in matte_colors, 8-11 mm
+# from the rubber): too short for ISLAND_SPAN_M, they stayed parked while the rubber swept (owner, fix11;
+# .scratch/fh4-wiper-pillar-audit). Kept only along a blade, so the fixed spindle housings stay in the cowl.
+SHORT_SPAN_M = 0.03
+SHORT_BLADE_M = 0.02                 # median distance of a frame segment to the blade's assembly
+SHORT_ALONG_M = 0.015                # past the rubber's ends
+FAR_WIPER_M = 0.03                   # far-LOD arm over its pivot, or blade median to the near assembly
+FAR_SPAN_M, FAR_SPAN_MAX_M = 0.05, 0.7   # the windscreen seal runs longer
+FAR_ROD_SHARE = 0.25
+FAR_PIVOT_M = 0.03                   # pivot to a far arm's box (Cayman: arms 11/14 mm; blades 55+ mm off any pivot)
+DUPLICATE_ISLAND_SHARE = 0.5         # exterior LOD0 copies leave as whole islands
 
 
 def _soup(draws):
@@ -119,7 +130,8 @@ def find_wipers(grouped):
             points = tris[mask].reshape(-1, 3)
             low, high = points.min(0), points.max(0)
             span, height = high[0] - low[0], high[1] - low[1]
-            if not (ISLAND_SPAN_M[0] < span < ISLAND_SPAN_M[1] and height < ISLAND_HEIGHT_M):
+            short = SHORT_SPAN_M < span <= ISLAND_SPAN_M[0]
+            if not ((short or ISLAND_SPAN_M[0] < span < ISLAND_SPAN_M[1]) and height < ISLAND_HEIGHT_M):
                 continue
             if low[1] > lo[1] + 0.20 or low[0] < lo[0] - 0.05 or high[0] > hi[0] + 0.05:
                 continue
@@ -130,8 +142,10 @@ def find_wipers(grouped):
             if any("glass" in m for m in materials):
                 continue
             found.append({"key": key, "draws": near, "owner": owner[mask], "local": local[mask],
-                          "triangles": tris[mask], "materials": sorted(materials),
-                          "rubber": any(any(r in m for r in RUBBER) for m in materials)})
+                          "triangles": tris[mask], "materials": sorted(materials), "short": short,
+                          "rubber": not short and any(any(r in m for r in RUBBER) for m in materials)})
+    shorts = [i for i in found if i["short"]]
+    found = [i for i in found if not i["short"]]
     blades = [i for i in found if i["rubber"]]
     if not blades:
         return [], glass, "no blade island (rubber) at the windscreen base"
@@ -144,6 +158,25 @@ def find_wipers(grouped):
         nearest = int(np.argmin([np.linalg.norm(c - b) for b in centres]))
         if np.linalg.norm(c - centres[nearest]) < 0.4:
             wipers[nearest]["islands"].append(island)
+    from scipy.spatial import cKDTree
+    frames = []
+    for b, wiper in zip(blades, wipers):
+        points = b["triangles"].reshape(-1, 3)
+        centre = points.mean(0)
+        along = np.linalg.svd(points - centre)[2][0]
+        proj = (points - centre) @ along
+        assembly = np.concatenate([i["triangles"].reshape(-1, 3) for i in wiper["islands"]])
+        frames.append((cKDTree(assembly), centre, along, proj.min() - SHORT_ALONG_M, proj.max() + SHORT_ALONG_M))
+    for island in shorts:
+        points = island["triangles"].reshape(-1, 3)
+        best = None
+        for index, (tree, centre, along, lo, hi) in enumerate(frames):
+            t = (points.mean(0) - centre) @ along
+            gap = float(np.median(tree.query(points)[0]))
+            if lo <= t <= hi and gap <= SHORT_BLADE_M and (best is None or gap < best[0]):
+                best = (gap, index)
+        if best is not None:
+            wipers[best[1]]["islands"].append(island)
     return wipers, glass, None
 
 
@@ -280,19 +313,88 @@ def rig_wipers(grouped, driver_side, media_name=""):
             if d.lod != 0:
                 new.append(d)
                 continue
-            centres = d.positions.astype(np.float64)[d.indices].mean(1)
-            distance, _ = moved_tree.query(centres)
-            corners = moved_tree.query(d.positions.astype(np.float64)[d.indices].reshape(-1, 3))[0].reshape(-1, 3)
+            tris = d.positions.astype(np.float64)[d.indices]
+            distance, _ = moved_tree.query(tris.mean(1))
+            corners = moved_tree.query(tris.reshape(-1, 3))[0].reshape(-1, 3)
             drop = (distance < DUPLICATE_P90_M * 4) & (corners.max(1) < DUPLICATE_P90_M)
+            if drop.any() and os.environ.get("EXPANDED_GARAGE_WIPER_ISLAND_CUT") != "off":
+                # A copy leaves whole: matching triangle by triangle left slivers of it, or took a bit of the cowl.
+                group = _islands(tris)
+                share = np.bincount(group, weights=drop) / np.bincount(group)
+                drop = share[group] >= DUPLICATE_ISLAND_SHARE
             removed += int(drop.sum())
             kept = _subset(d, ~drop) if drop.any() else d
             if kept is not None:
                 new.append(kept)
         grouped["exterior"][key] = new
     report["exterior_duplicates_removed"] = removed
+    report["far_lod_triangles"] = far_copies(grouped, out)
     for key, rig in out.items():
         grouped["cockpit"][key] = rig["draws"]
     return out, report
+
+
+def far_copies(grouped, rigs):
+    """Move the far-LOD wipers (simplified parked arm and blade, POR_CaymanS_06 LOD1-3) into the wiper models, so
+    they sweep on the same bone; they stayed parked at a distance. An island whose box is within FAR_PIVOT_M of a pivot is
+    that wiper's arm; otherwise one whose median distance to a near assembly is within FAR_WIPER_M is its blade.
+    Their material takes the cockpit binding of the wiper's view part.
+    Returns {wiper key: [moved islands]}. EXPANDED_GARAGE_WIPER_FAR=static: far LODs keep their wipers."""
+    from scipy.spatial import cKDTree
+    from .fh4_material_contract import surface_binding
+    moved = {}
+    if os.environ.get("EXPANDED_GARAGE_WIPER_FAR") == "static":
+        return moved
+    trees = {key: cKDTree(np.concatenate([d.positions.astype(np.float64)[d.indices].reshape(-1, 3)
+                                          for d in rig["draws"]])) for key, rig in rigs.items()}
+    for kind in ("exterior", "cockpit"):
+        for part, draws in list(grouped[kind].items()):
+            if part in rigs:
+                continue
+            new = []
+            for d in draws:
+                if d.lod == 0:
+                    new.append(d)
+                    continue
+                tris = d.positions.astype(np.float64)[d.indices]
+                group = _islands(tris)
+                take = np.zeros(len(tris), bool)
+                for index in np.unique(group):
+                    mask = group == index
+                    points = tris[mask].reshape(-1, 3)
+                    if not FAR_SPAN_M <= np.ptp(points[:, 0]) <= FAR_SPAN_MAX_M:
+                        continue
+                    # Arms and blades are rods (Cayman far copies: second extent <= 0.18 of the first); a cowl panel
+                    # over a pivot is not (POR_CaymanS_06 `black`, 0.48 m).
+                    centred = points - points.mean(0)
+                    extents = np.ptp(centred @ np.linalg.svd(centred, full_matrices=False)[2].T, axis=0)
+                    if extents[1] > FAR_ROD_SHARE * extents[0]:
+                        continue
+                    # The simplified copies sit up to 0.2 m off the near pose (POR_CaymanS_06 LOD1 right arm), so
+                    # an arm is the island over its wiper's pivot; a blade, the island hugging one assembly.
+                    owner = next((key for key, rig in rigs.items()
+                                  if np.linalg.norm(np.maximum(0, np.maximum(points.min(0) - rig["pivot"],
+                                                                          np.asarray(rig["pivot"]) - points.max(0))))
+                                  <= FAR_PIVOT_M),
+                                 None)
+                    if owner is None:
+                        gaps = {key: float(np.median(tree.query(points)[0])) for key, tree in trees.items()}
+                        key = min(gaps, key=gaps.get)
+                        owner = key if gaps[key] <= FAR_WIPER_M else None
+                    if owner is None:
+                        continue
+                    piece = _subset(d, mask)
+                    member = surface_binding(piece.source_material, "cockpit", rigs[owner]["view_key"]).member
+                    rigs[owner]["draws"].append(replace(piece, target_material=member))
+                    moved.setdefault(owner, []).append({"part": part, "lod": d.lod, "label": d.source_material,
+                                                        "triangles": int(mask.sum()),
+                                                        "span_m": round(float(np.ptp(points[:, 0])), 3)})
+                    take |= mask
+                kept = _subset(d, ~take) if take.any() else d
+                if kept is not None:
+                    new.append(kept)
+            grouped[kind][part] = new
+    return moved
 
 
 def clip(rigs):
