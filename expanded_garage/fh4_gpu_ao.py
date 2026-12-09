@@ -3,7 +3,9 @@
 - visibility(): fh4_part_ao.Occluders.visibility - cabin and exterior AO maps (per texel or surface cell, 96
   fixed hemisphere rays through the fine / coarse voxel shells and glass, then the far enclosure march);
 - occlusion(): fh4_ao_volume.occlusion - the AO volume (48 rays over 6 m through the solid proxy);
-- ground(): the ray loop of fh4_ao_volume.ground_occlusion - ground_AO under the car.
+- ground(): the ray loop of fh4_ao_volume.ground_occlusion - ground_AO under the car;
+- field(): fh4_vertex_ao.field_at - the Gaussian surface average of AO cells at the vertices, and (receiver)
+  fh4_part_ao._smooth_cells - the same average of the cells among themselves.
 
 Each kernel walks the same rays, step distances and voxel grids as the NumPy code, in the same order, so the
 results agree but for float32 rounding: a sample within ~1e-7 m of a voxel face can fall in the neighbour.
@@ -203,3 +205,87 @@ def ground(points, occupancy, low, cell, rays, distances):
     inputs = [fh4_gpu.bits(occupancy), _f32(points - low), _f32(np.concatenate([np.ravel(rays), distances]))]
     params = [0, len(points), len(rays), len(distances), *map(int, occupancy.shape), fh4_gpu.f32bits(cell)]
     return gpu.run(MARCH, "ground", inputs, params, len(points), 1, chunk=4096)[:, 0].astype(np.float64)
+
+
+FIELD = r"""
+StructuredBuffer<float> cellP : register(t0);    // 3 per cell, relative to the origin
+StructuredBuffer<float> cellN : register(t1);
+StructuredBuffer<float> cellV : register(t2);
+StructuredBuffer<uint> starts : register(t3);    // first sorted cell of each bucket, one past the end last
+StructuredBuffer<float> points : register(t4);
+StructuredBuffer<float> pointN : register(t5);
+StructuredBuffer<int> pointBucket : register(t6); // 3 per point, relative to the lowest cell bucket
+StructuredBuffer<uint> prm : register(t7);
+RWStructuredBuffer<float> result : register(u0);
+
+[numthreads(64, 1, 1)]
+void field(uint3 thread : SV_DispatchThreadID)
+{
+    uint id = thread.x + prm[0];
+    if (id >= prm[1]) return;
+    int3 dims = int3(prm[2], prm[3], prm[4]);
+    float inv2s2 = asfloat(prm[5]), inv2d2 = asfloat(prm[6]), power = asfloat(prm[7]);
+    bool receiver = prm[8] != 0;    // off-plane distance along the receiving point's normal (_smooth_cells)
+    float3 p = float3(points[id * 3], points[id * 3 + 1], points[id * 3 + 2]);
+    float3 pn = float3(pointN[id * 3], pointN[id * 3 + 1], pointN[id * 3 + 2]);
+    int3 pb = int3(pointBucket[id * 3], pointBucket[id * 3 + 1], pointBucket[id * 3 + 2]);
+    float total = 0, value = 0;
+    float3 normal = 0;
+    for (int dx = -1; dx <= 1; dx++)
+    for (int dy = -1; dy <= 1; dy++)
+    for (int dz = -1; dz <= 1; dz++) {
+        int3 b = pb + int3(dx, dy, dz);
+        if (any(b < 0) || any(b >= dims)) continue;
+        uint bucket = ((uint)b.x * dims.y + (uint)b.y) * dims.z + (uint)b.z;
+        for (uint c = starts[bucket]; c < starts[bucket + 1]; c++) {
+            float3 cn = float3(cellN[c * 3], cellN[c * 3 + 1], cellN[c * 3 + 2]);
+            float3 d = float3(cellP[c * 3], cellP[c * 3 + 1], cellP[c * 3 + 2]) - p;
+            float dn = dot(d, receiver ? pn : cn);
+            float dt2 = max(dot(d, d) - dn * dn, 0);
+            float agree = power == 0 ? 1.0 : pow(saturate(dot(pn, cn)), power);
+            float w = agree * exp(-dt2 * inv2s2 - dn * dn * inv2d2);
+            total += w;
+            value += w * cellV[c];
+            normal += w * cn;
+        }
+    }
+    bool ok = total > 1e-6;
+    result[thread.x * 5] = ok ? value / total : 1.0;
+    result[thread.x * 5 + 1] = ok ? normal.x : 0;
+    result[thread.x * 5 + 2] = ok ? normal.y : 0;
+    result[thread.x * 5 + 3] = ok ? normal.z : 0;
+    result[thread.x * 5 + 4] = ok ? 1 : 0;
+}
+"""
+
+
+def field(cells_p, cells_n, cells_v, points, point_n, sigma, depth, agree_power, receiver=False):
+    """fh4_vertex_ao.field_at on the GPU: (value, unit normal, has normal), or None. Buckets are the CPU's
+    floor(p / 2 sigma) in float64, so every point averages the same cells."""
+    gpu = fh4_gpu.device()
+    if gpu is None:
+        return None
+    cells_p, cells_n = np.asarray(cells_p, np.float64), np.asarray(cells_n, np.float64)
+    points, point_n = np.asarray(points, np.float64), np.asarray(point_n, np.float64)
+    if not len(points):
+        return np.ones(0), np.zeros((0, 3)), np.zeros(0, bool)
+    if not len(cells_p):
+        return np.ones(len(points)), np.zeros((len(points), 3)), np.zeros(len(points), bool)
+    reach = 2 * sigma
+    cell_bucket = np.floor(cells_p / reach).astype(np.int64)
+    low = cell_bucket.min(0)
+    dims = cell_bucket.max(0) - low + 1
+    flat = ((cell_bucket[:, 0] - low[0]) * dims[1] + (cell_bucket[:, 1] - low[1])) * dims[2] + (cell_bucket[:, 2] - low[2])
+    order = np.argsort(flat, kind="stable")
+    starts = np.searchsorted(flat[order], np.arange(int(np.prod(dims)) + 1)).astype(np.uint32)
+    origin = cells_p.min(0)
+    point_bucket = np.floor(points / reach).astype(np.int64) - low
+    point_bucket = np.clip(point_bucket, -2, dims + 1).astype(np.int32)
+    inputs = [_f32(cells_p[order] - origin), _f32(cells_n[order]), _f32(np.asarray(cells_v, np.float64)[order]), starts,
+              _f32(points - origin), _f32(point_n), np.ascontiguousarray(point_bucket.ravel()).view(np.uint32)]
+    params = [0, len(points), *map(int, dims), fh4_gpu.f32bits(1 / (2 * sigma * sigma)),
+              fh4_gpu.f32bits(1 / (2 * depth * depth)), fh4_gpu.f32bits(agree_power), int(receiver)]
+    out = gpu.run(FIELD, "field", inputs, params, len(points), 5, chunk=16384).astype(np.float64)
+    normal = out[:, 1:4]
+    length = np.linalg.norm(normal, axis=1, keepdims=True)
+    return out[:, 0], normal / np.maximum(length, 1e-9), length[:, 0] > 1e-6

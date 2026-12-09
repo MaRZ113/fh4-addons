@@ -238,8 +238,11 @@ def _with_uv2(draw, tri_chart, data):
         rows = vchart == cid
         flat = _project(p[rows], data["frames"][cid])
         uv[rows] = ((flat - data["low"][cid]) * data["density"] + data["offsets"][cid]) / data["side"]
+    # COLOR0 (weather colours of the cabin body copies, fh4_dirt) follows the split vertices: it was left at the
+    # old length and dropped at packing, so the A-pillars never took dirt.
+    color = draw.color[vertex] if draw.color is not None and len(draw.color) == len(draw.positions) else draw.color
     return replace(draw, positions=draw.positions[vertex], normals=draw.normals[vertex], uv0=draw.uv0[vertex],
-                   uv1=draw.uv1[vertex], indices=inverse.reshape(-1, 3), uv2=uv.astype(np.float32))
+                   uv1=draw.uv1[vertex], indices=inverse.reshape(-1, 3), uv2=uv.astype(np.float32), color=color)
 
 
 # --- occluders ----------------------------------------------------------------------------------------------
@@ -286,7 +289,14 @@ class Occluders:
         out[ok] = grid[index[ok][:, 0], index[ok][:, 1], index[ok][:, 2]]
         return out
 
-    def visibility(self, points, normals, chunk=4096):
+    def visibility(self, points, normals):
+        """Share of light reaching each point: on the GPU (fh4_gpu_ao, same rays and voxels) when one is
+        available, else visibility_cpu."""
+        from . import fh4_gpu_ao
+        result = fh4_gpu_ao.visibility(self, points, normals)
+        return self.visibility_cpu(points, normals) if result is None else result
+
+    def visibility_cpu(self, points, normals, chunk=4096):
         i = np.arange(RAYS * 2) + 0.5
         phi = np.arccos(1 - 2 * i / (RAYS * 2))
         theta = np.pi * (1 + 5 ** 0.5) * i
@@ -508,7 +518,16 @@ def _neighbour_pairs(centres, reach):
 
 def _smooth_cells(centres, normals, values, sigma, depth=0.004):
     """Gaussian average of cell values along the surface: weight by normal agreement, tangential distance
-    (sigma) and distance off the cell's own plane (depth), so hidden parts behind a panel do not bleed in."""
+    (sigma) and distance off the cell's own plane (depth), so hidden parts behind a panel do not bleed in.
+    On the GPU (fh4_gpu_ao.field, receiver mode) when available."""
+    from . import fh4_gpu_ao
+    result = fh4_gpu_ao.field(centres, normals, values, centres, normals, sigma, depth, 2, receiver=True)
+    if result is not None:
+        return result[0]
+    return _smooth_cells_cpu(centres, normals, values, sigma, depth)
+
+
+def _smooth_cells_cpu(centres, normals, values, sigma, depth=0.004):
     total = np.zeros(len(values))
     weight = np.zeros(len(values))
     for i, j in _neighbour_pairs(centres, 2 * sigma):

@@ -82,7 +82,14 @@ def directions(n=RAYS):
     return np.c_[np.cos(theta) * np.sin(phi), np.cos(phi), np.sin(theta) * np.sin(phi)]
 
 
-def occlusion(points, occupancy, low, cell=CELL, chunk=20000):
+def occlusion(points, occupancy, low, cell=CELL):
+    """(hit fraction, unoccluded direction, inside) per point: on the GPU (fh4_gpu_ao) when available."""
+    from . import fh4_gpu_ao
+    result = fh4_gpu_ao.occlusion(points, occupancy, low, cell, directions(), np.arange(STEP, REACH + 1e-9, STEP))
+    return occlusion_cpu(points, occupancy, low, cell) if result is None else result
+
+
+def occlusion_cpu(points, occupancy, low, cell=CELL, chunk=20000):
     """(hit fraction, unoccluded direction, inside) per point."""
     shape = np.array(occupancy.shape)
     rays = directions()
@@ -217,6 +224,19 @@ def ground_occlusion(triangles, samples=GROUND_SAMPLES):
     axis = (np.arange(samples) + 0.5) / samples * 2 * HALF_EXTENT[0] - HALF_EXTENT[0]
     zz, xx = np.meshgrid(axis[::-1], axis, indexing="ij")
     p = np.c_[centre[0] + xx.ravel(), np.full(xx.size, ground), centre[2] + zz.ravel()]
+    from . import fh4_gpu_ao
+    result = fh4_gpu_ao.ground(p, occupancy, low, CELL, rays, np.arange(STEP, GROUND_REACH, STEP))
+    if result is None:
+        result = _ground_cpu(p, occupancy, low, shape, rays)
+    image = (result / rays[:, 1].sum()).reshape(samples, samples)
+    # Two 3x3 box passes hide the residual ray banding (native falloff is smooth).
+    for _ in range(2):
+        padded = np.pad(image, 1, mode="edge")
+        image = sum(padded[i:i + samples, j:j + samples] for i in range(3) for j in range(3)) / 9
+    return image
+
+
+def _ground_cpu(p, occupancy, low, shape, rays):
     result = np.zeros(len(p))
     for ray in rays:
         hit = np.zeros(len(p), bool)
@@ -227,12 +247,7 @@ def ground_occlusion(triangles, samples=GROUND_SAMPLES):
             found[ok] = occupancy[index[ok, 0], index[ok, 1], index[ok, 2]]
             hit |= found
         result += hit * ray[1]
-    image = (result / rays[:, 1].sum()).reshape(samples, samples)
-    # Two 3x3 box passes hide the residual ray banding (native falloff is smooth).
-    for _ in range(2):
-        padded = np.pad(image, 1, mode="edge")
-        image = sum(padded[i:i + samples, j:j + samples] for i in range(3) for j in range(3)) / 9
-    return image
+    return result
 
 
 def _upsample(image, size):

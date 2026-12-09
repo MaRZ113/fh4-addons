@@ -195,6 +195,18 @@ def rig_wiper(wiper, glass_points, glass_tree):
     return pivot, axis, math.radians(sweep), (float(radius.min()), float(radius.max()))
 
 
+def blade_ends(blade, pivot):
+    """(inner, outer) ends of the blade's centre line, inner the one nearer the pivot (MAZ_Miata_94
+    locator_WiperL_inner/outer under boneWiperBladeL)."""
+    centre = blade.mean(0)
+    _, _, vt = np.linalg.svd(blade - centre)
+    along = vt[0]
+    proj = (blade - centre) @ along
+    ends = [centre + along * proj.min(), centre + along * proj.max()]
+    ends.sort(key=lambda e: np.linalg.norm(e - pivot))
+    return tuple(tuple(map(float, e)) for e in ends)
+
+
 # Cars whose wipers are animated until the owner accepts the pilot (fix10); EXPANDED_GARAGE_WIPERS=animate: every
 # car whose wipers are found, =off: none.
 WIPER_PILOTS = {"por_caymans_06"}
@@ -243,7 +255,10 @@ def rig_wipers(grouped, driver_side, media_name=""):
                 keep[island["local"][island["owner"] == i]] = True
                 parts.append(_subset(d, keep))
                 cut.setdefault((island["key"], id(d)), (d, np.zeros(len(d.indices), bool)))[1][keep] = True
+        blade = wiper["blade"]["triangles"].reshape(-1, 3)
         out[key] = {"pivot": tuple(map(float, pivot)), "axis": axis.tolist(), "sweep": sweep, "reach": reach,
+                    "blade_centre": tuple(map(float, blade.mean(0))), "blade_ends": blade_ends(blade, pivot),
+                    "side": side,
                     "bone": f"boneWiper{side}", "channel": channel, "draws": [p for p in parts if p is not None],
                     "view_key": wiper["blade"]["key"]}
         report["wipers"].append({"side": side, "key": key, "pivot_m": [round(v, 4) for v in pivot],

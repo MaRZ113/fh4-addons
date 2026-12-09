@@ -213,14 +213,17 @@ def light_role(model):
     return None
 
 
-def light_rig(alias, models, payloads, driver_side="L"):
+def light_rig(alias, models, payloads, driver_side="L", raised=None):
     """(Lights.bin, LightPresets.bin) from the donor rig (fh4-light-rig-v1.json): each donor light is
     placed at its normalised position inside the bounding box of our models of the same role and hangs
     on the role's housing model. Roles our car lacks are left out. None without any lamp model.
     The donor (ACU_RSXTypeS_02) is left-hand drive; its cabin light sits over the driver, so a right-hand
     drive car gets it mirrored across the cabin (174 of 755 native cars, e.g. AST_*, FOR_FocusRS_09, carry it
     at +x; owner saw the Integra's cabin lit from the left).
-    EXPANDED_GARAGE_CABIN_LIGHT_MIRROR=off keeps the donor side."""
+    EXPANDED_GARAGE_CABIN_LIGHT_MIRROR=off keeps the donor side.
+    `raised`: {model stem: (pivot, rotation)} of pop-up lamps. Their meshes are in bone space (Carbin identity,
+    skinned to boneHeadlightL/R about the hinge pivot), so the light box is the raised lamp in car space; the
+    local box put the NSX beams a metre off, low by the front wheel (owner, fix10)."""
     table = light_rig_table()
     groups = {}
     for model in models:
@@ -231,7 +234,9 @@ def light_rig(alias, models, payloads, driver_side="L"):
         return None
     boxes, attach, paths = {}, {}, []
     for name, members in groups.items():
-        lows, highs = zip(*(modelbin_box(payloads[m.member]) for m in members))
+        # The lamp's livery layer (headlightLupLivery) rides the same bone.
+        lows, highs = zip(*(raised_box(modelbin_box(payloads[m.member]), (raised or {}).get(
+            Path(m.member).stem.casefold().removesuffix("livery"))) for m in members))
         boxes[name] = (np.min(lows, axis=0), np.max(highs, axis=0))
         # Hang the light on the housing (headlight/taillight/interior) rather than its lens.
         housing = sorted(members, key=lambda m: Path(m.member).stem.casefold().startswith("glass"))[0]
@@ -261,6 +266,18 @@ def light_rig(alias, models, payloads, driver_side="L"):
         out += struct.pack("<4f", *place(light["dpos"], box), light["w"]) + struct.pack("<4f", *light["drot"])
     out += struct.pack("<I", 0)
     return bytes(out), bytes.fromhex(table["presets"])
+
+
+def raised_box(box, placement):
+    """`box` (low, high) of a bone-space model in car space at the raised pose (pivot, rotation), else as is."""
+    if placement is None:
+        return box
+    from scipy.spatial.transform import Rotation
+    pivot, rotation = placement
+    low, high = np.asarray(box[0], float), np.asarray(box[1], float)
+    corners = np.array([[x, y, z] for x in (low[0], high[0]) for y in (low[1], high[1]) for z in (low[2], high[2])])
+    world = Rotation.from_quat(rotation).apply(corners) + np.asarray(pivot)
+    return tuple(world.min(0)), tuple(world.max(0))
 
 
 def window_part(key):
@@ -445,7 +462,9 @@ def part_ao(alias, grouped, nonstock=frozenset(), exterior_sides=None, corners=N
     and returns ({(kind, key): Carbin AO path}, {member: swatchbin}). EXPANDED_GARAGE_PART_AO=off skips it."""
     if os.environ.get("EXPANDED_GARAGE_PART_AO") == "off":
         return {}, {}
-    from . import fh4_cache, fh4_part_ao
+    from . import fh4_cache, fh4_gpu, fh4_gpu_ao, fh4_part_ao
+    # GPU and CPU marches agree but for float rounding at voxel faces; the backend keys the cache.
+    ao_modules = (fh4_part_ao.__name__, fh4_gpu_ao.__name__)
     stock = [v for kind in ("exterior", "cockpit") for key, v in grouped[kind].items() if key.casefold() not in nonstock]
     opaque, glass = fh4_part_ao.occluder_triangles(stock), fh4_part_ao.occluder_triangles(stock, glass=True)
     built = []
@@ -471,7 +490,7 @@ def part_ao(alias, grouped, nonstock=frozenset(), exterior_sides=None, corners=N
         name = re.sub(r"[^a-z0-9_]+", "_", key.lower()).strip("_") + "_ao"
         inputs = (opaque, glass, side, [(d.lod, d.positions, d.normals, d.indices, d.uv2, bright.get(id(d)))
                                         for d in draws])
-        image = fh4_cache.cached_array("part-ao", (fh4_part_ao.__name__,), inputs,
+        image = fh4_cache.cached_array("part-ao", ao_modules, inputs + (fh4_gpu.backend(),),
                                        lambda: fh4_part_ao.bake(draws, occluders(), side, bright))
         payloads[AO_FOLDER + name + ".swatchbin"] = fh4_part_ao.texture(name, image)
         paths[("cockpit", key)] = folder + name + ".swatchbin"
@@ -493,7 +512,7 @@ def part_ao(alias, grouped, nonstock=frozenset(), exterior_sides=None, corners=N
         inputs = ("exterior-v1", opaque, glass, ground,
                   [(side, [(d.lod, d.positions, d.normals, d.indices, d.uv2) for d in draws]) for draws, side in models])
         flat = fh4_cache.cached_array(
-            "exterior-ao", (fh4_part_ao.__name__,), inputs,
+            "exterior-ao", ao_modules, inputs + (fh4_gpu.backend(),),
             lambda: fh4_part_ao.bake_exterior(models, fh4_part_ao.Occluders(np.concatenate([opaque, ground]), glass)))
         at = 0
         for key, (draws, side) in zip(keys, models):
@@ -970,8 +989,21 @@ ATLAS_DIFFUSE = 0x810e7224   # int_ch1diffnormglossalpha CH1 diffuse texture (sa
 EXTERIOR_FOLDER = "textures/exterior/swatches/"
 
 
+@lru_cache(maxsize=None)
+def _library_archive(path, stamp):
+    return ZipFile(path)
+
+
+@lru_cache(maxsize=4096)
+def library_member(library, member):
+    """A member of the shared material library. One open archive per build: reopening Materials.zip for every
+    material parsed its directory 1,143 times per car (75 s of a 292 s ACU_TSX_10 build)."""
+    path = Path(library).resolve()
+    return _library_archive(str(path), path.stat().st_mtime_ns).read(member)
+
+
 def library_mtpr(library, member):
-    data = ZipFile(library).read(member)
+    data = library_member(str(library), member)
     _, geometry = previous_readers()
     return next((data[b["offset"]:b["offset"] + b["size"]], b["version"])
                 for b in geometry.blobs(data) if b["tag"] == "MTPR")
@@ -1710,7 +1742,8 @@ def make_models(root, ir, identity, library):
     payloads.update(fh4_livery.livery_members(livery_sources(root, ir)))
     # EXPANDED_GARAGE_LIGHT_RIG=off leaves the car without light sources (bisection switch).
     if os.environ.get("EXPANDED_GARAGE_LIGHT_RIG") != "off":
-        rig_files = light_rig(aliases, models, payloads, driver_side)
+        raised = {lamp["key"].casefold(): (lamp["pivot"], lamp["rotation"]) for lamp in popups.values()}
+        rig_files = light_rig(aliases, models, payloads, driver_side, raised)
         if rig_files:
             payloads["Lights.bin"], payloads["LightPresets.bin"] = rig_files
     # Native scene/ProxyLOD.modelbin (convention-loaded): coarsest LOD of every stock exterior part.
@@ -1727,11 +1760,12 @@ def make_models(root, ir, identity, library):
         from . import fh4_cache
         triangles = np.concatenate(occluders)
         template = json.loads(files(__package__).joinpath("fh4-ground-ao-v1.json").read_text(encoding="utf-8"))
-        modules = (fh4_ao_volume.__name__,)
-        payloads[AO_VOLUME] = fh4_cache.cached_bytes("ao-volume", modules, (triangles,),
+        from . import fh4_gpu, fh4_gpu_ao
+        modules = (fh4_ao_volume.__name__, fh4_gpu_ao.__name__)
+        payloads[AO_VOLUME] = fh4_cache.cached_bytes("ao-volume", modules, (triangles, fh4_gpu.backend()),
                                                      lambda: fh4_ao_volume.build(triangles))
         payloads[fh4_ao_volume.GROUND_MEMBER] = fh4_cache.cached_bytes(
-            "ao-ground", modules, (triangles, template), lambda: fh4_ao_volume.ground_texture(triangles, template))
+            "ao-ground", modules, (triangles, template, fh4_gpu.backend()), lambda: fh4_ao_volume.ground_texture(triangles, template))
     # Dirt mask and wiper ramps (native Textures/Damage, Textures/Wiper; convention-loaded, fh4_dirt).
     stock_exterior = {component: draws for component, draws in grouped["exterior"].items()
                       if component.casefold() not in nonstock}
@@ -1989,6 +2023,12 @@ def uncovered_lamp_glass(draw, draws, reach=0.012, under=(), islands=False):
     """`draw` without the clear-glass triangles lying 1.5 mm to `reach` over a tinted lens of the same lamp and LOD,
     or over any of `under` (a cover glass over its housing's translucent layers)."""
     if not draw.target_material.endswith("gls_clear.materialbin"):
+        return draw
+    # Only plain cover glass goes. FM lens techniques (detail_glass_clear: the FM3 Cayman's ribbed reversing and
+    # indicator lens, a few mm over its red lens in the same housing) are lenses to be seen: with the islands of
+    # fix03 the whole ribbed lens went (owner, fix10). EXPANDED_GARAGE_LAMP_LENS_COVER=on drops them as before.
+    if (draw.source_material.casefold().startswith("detail_glass")
+            and os.environ.get("EXPANDED_GARAGE_LAMP_LENS_COVER") != "on"):
         return draw
     lenses = [d for d in draws if d.lod == draw.lod and d.target_material.endswith("gls_colored.materialbin")]
     lenses += [d for d in under if d.lod == draw.lod and d is not draw]
@@ -2388,7 +2428,7 @@ def atlas_stripe_overlays(root, ir, draws, cache={}):
             # manufacturer colour (its BaseTexture atlas) are the paint-dependent stripe (`stripe_badge`, colour in
             # slot 2); the rest is fixed art drawn from the atlas (`stripe_art`). POR_997GT3RS_07: the sill stripe
             # (black/orange) is stripe, the black wing and trim art fixed; averaged together the orange stripe came
-            # out half black (owner, fix-09). Single-atlas cars: all fixed.
+            # out half black (owner, fix-09). Single-atlas cars: no split (Textures.varying None).
             vary = stripe_textures(root, ir).varying("/nodamage_lod0.xds" if d.lod == 0 else "/nodamage.xds")
             if vary is not None and vary.shape == alpha.shape:
                 height, width = alpha.shape

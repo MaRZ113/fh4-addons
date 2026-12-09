@@ -302,7 +302,13 @@ def paint_varying(textures, suffix):
         if pixels is not None and pixels.shape == base.shape:
             others.append(pixels)
     if len(others) < 2:
-        return np.zeros(base.shape[:2], bool)   # one atlas: all its art is fixed
+        # One atlas: nothing tells stripe from fixed art. Drawn all as fixed art in the atlas colour (fix09), the
+        # VW_GolfGTi_06 brake-duct panels behind the front bumper (24 body triangles on opaque dark texels) showed
+        # bright white in game from every side (owner, fix10). Those cars keep the paint-coloured stripe layer they
+        # had before fix09. EXPANDED_GARAGE_SINGLE_ATLAS_ART=on: all fixed art as in fix09.
+        if os.environ.get("EXPANDED_GARAGE_SINGLE_ATLAS_ART") == "on":
+            return np.zeros(base.shape[:2], bool)
+        return None
     rgb = np.stack([p[..., :3].astype(np.int16) for p in others])
     spread = (rgb.max(axis=0) - rgb.min(axis=0)).max(axis=-1)
     return (spread > PAINT_VARY_LEVELS) & (base[..., 3] >= 128)

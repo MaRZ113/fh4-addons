@@ -459,7 +459,16 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None):
         from .fh4_wiper import WIPER_CLIP_SECONDS, clip as wiper_clip
         for key, rig in sorted(wipers.items()):
             attachments[key] = Attachment(len(bones), rig["pivot"])
+            arm = len(bones)
             bones.append(Bone(rig["bone"], 1, rig["pivot"]))
+            # The blade and its end locators, as MAZ_Miata_94: boneWiperBladeL under the arm, locator_WiperL_inner
+            # and _outer under the blade (the same locator names on HON_NSXR_92 and POR_CaymanGTS_15).
+            side = rig["side"]
+            centre = np.asarray(rig["blade_centre"])
+            blade = len(bones)
+            bones.append(Bone(f"boneWiperBlade{side}", arm, tuple(map(float, centre - np.asarray(rig["pivot"])))))
+            for end, point in zip(("inner", "outer"), rig["blade_ends"]):
+                bones.append(Bone(f"locator_Wiper{side}_{end}", blade, tuple(map(float, np.asarray(point) - centre))))
             report["wipers"][key] = {"bone": rig["bone"], "pivot_m": rig["pivot"],
                                      "sweep_deg": math.degrees(rig["sweep"])}
         tracks, scalars = wiper_clip(wipers)

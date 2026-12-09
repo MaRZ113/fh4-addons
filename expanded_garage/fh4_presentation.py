@@ -250,7 +250,9 @@ def swatch_bc7(name, width, height, rgba):
     from . import fh4_cache
     # The cache holds the BC7 payload only: the name goes into the header's identifier, so cars that share
     # pixels (a rebuilt car under a new alias, the capacity clones) reuse the encode.
-    payload = fh4_cache.cached_bytes("bc7-payload", (__name__,), (width, height, bytes(rgba), Path(tool).name),
+    from .fh4_gpu import backend
+    payload = fh4_cache.cached_bytes("bc7-payload", (__name__,),
+                                     (width, height, bytes(rgba), Path(tool).name, backend()),
                                      lambda: bc7_payload(tool, width, height, rgba))
     return bc7_swatch_bundle(name, width, height, payload)
 
@@ -279,7 +281,11 @@ def bc7_payload(tool, width, height, rgba):
     with tempfile.TemporaryDirectory(prefix="bc7-") as tmp:
         source = Path(tmp) / "texture.png"
         premultiplied.save(source)
-        subprocess.run([str(tool), "-nologo", "-y", "-nogpu", "-f", "BC7_UNORM_SRGB", "-srgb", "-m", "0",
+        # GPU (DirectCompute) BC7: ~0.7 s instead of ~190 s for 2048^2, and closer to the source (48.8 against
+        # 46.6 dB PSNR on RUF damage_lod0). EXPANDED_GARAGE_GPU=off: the CPU encoder.
+        from .fh4_gpu import backend
+        device = [] if backend() == "gpu" else ["-nogpu"]
+        subprocess.run([str(tool), "-nologo", "-y", *device, "-f", "BC7_UNORM_SRGB", "-srgb", "-m", "0",
                         "-o", tmp, str(source)], check=True, capture_output=True)
         dds = (Path(tmp) / "texture.dds").read_bytes()
     if dds[84:88] != b"DX10" or struct.unpack_from("<I", dds, 128)[0] not in (98, 99):

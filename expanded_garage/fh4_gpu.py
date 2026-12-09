@@ -246,6 +246,11 @@ def failure():
     return _failure
 
 
+def backend():
+    """"gpu" or "cpu": goes into the cache keys of GPU-computed steps, so the two results never mix."""
+    return "gpu" if device() is not None else "cpu"
+
+
 def bits(grid):
     """Boolean grid -> uint32 words, bit k of word w = flat element 32w+k (C order)."""
     packed = np.packbits(np.ascontiguousarray(grid).ravel(), bitorder="little")

@@ -20,7 +20,7 @@ import re
 
 import numpy as np
 
-from . import fh4_ao_volume, fh4_cache, fh4_part_ao as P
+from . import fh4_ao_volume, fh4_cache, fh4_gpu, fh4_gpu_ao, fh4_part_ao as P
 from .fh4_model import glass_family
 
 FIT = (0.208, 0.129, 0.703)
@@ -82,7 +82,16 @@ def eligible(kind, draw):
 
 def field_at(cells_p, cells_n, cells_v, points, point_n, sigma, depth=0.004, agree_power=2):
     """Gaussian surface average of cell values (and normals) at arbitrary points; faces only average cells
-    pointing the same way (agree_power 0: any)."""
+    pointing the same way (agree_power 0: any). On the GPU (fh4_gpu_ao.field) when available: 91 s of a 292 s
+    ACU_TSX_10 build on the CPU."""
+    from . import fh4_gpu_ao
+    result = fh4_gpu_ao.field(cells_p, cells_n, cells_v, points, point_n, sigma, depth, agree_power)
+    if result is not None:
+        return result
+    return field_at_cpu(cells_p, cells_n, cells_v, points, point_n, sigma, depth, agree_power)
+
+
+def field_at_cpu(cells_p, cells_n, cells_v, points, point_n, sigma, depth=0.004, agree_power=2):
     reach = 2 * sigma
     table = {}
     for i, key in enumerate(map(tuple, np.floor(cells_p / reach).astype(np.int64))):
@@ -196,7 +205,8 @@ def apply(alias, grouped, nonstock, corners, needles=()):
         normals = np.concatenate([d.normals for *_, d in draws]).astype(np.float64)
         normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
         inputs = ("vertex-ao-v1", name, solid, panes if name == "outside" else None, points, normals, sigma, fit, floor)
-        ao = fh4_cache.cached_array("vertex-ao", (__name__, P.__name__), inputs,
+        ao = fh4_cache.cached_array("vertex-ao", (__name__, P.__name__, fh4_gpu_ao.__name__),
+                                    inputs + (fh4_gpu.backend(),),
                                     lambda: cell_field(points, normals, occluders(name), sigma, fit, floor))
         r8 = np.clip(np.asarray(ao) * 255, 5, 255)
         at = 0

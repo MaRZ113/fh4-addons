@@ -356,6 +356,7 @@ def autovista(points, locator_names, driver_side, popups=False):
             walk(child, frame)
 
     walk(root, "root")
+    seat_views(root, locator_names, referenced)
     unknown = sorted(r for r in referenced if r != "root" and r not in locator_names)
     if unknown:
         raise ValueError(f"Autovista references locators the car lacks: {unknown}")
@@ -364,6 +365,37 @@ def autovista(points, locator_names, driver_side, popups=False):
                   "template": root.get("Template"), "moved_root_positions": moved,
                   "max_hardpoint_residual_m": residual, "referenced_locators": sorted(referenced),
                   "driver_side": driver_side, "donor_driver_side": record["driver_side"], "mirrored_x": mirror}
+
+
+# Front seat views on the car's seat camera locators, as native .avpins (ACU_IntegraR_01, ACU_RSXTypeS_02:
+# View Locator="carLocator_seatCamLF"). The donor template's views are car-space points fitted through the lamp
+# and wheel hardpoints: on our RHD Integra the driver's view sat 11 cm toward the centre and 6 cm low against the
+# seat camera (owner, fix10: view, height and position off against the native Acura Integra). Our seat cameras
+# come from the FOR_FiestaST_14 offsets to the steering spindle, and the Fiesta's own seat views lie on its seat
+# cameras (view - seatCam: +-9 mm across, 2 mm forward). EXPANDED_GARAGE_SEAT_VIEW=template keeps the donor views.
+SEAT_VIEWS = {"LeftFrontSeatView": ("carLocator_seatCamLF", 0.009), "RightFrontSeatView": ("carLocator_seatCamRF", -0.009)}
+
+
+def seat_views(root, locator_names, referenced):
+    if os.environ.get("EXPANDED_GARAGE_SEAT_VIEW") == "template":
+        return
+    for view in root.iter("View"):
+        name = view.get("Name")
+        if name not in SEAT_VIEWS or SEAT_VIEWS[name][0] not in locator_names:
+            continue
+        locator, across = SEAT_VIEWS[name]
+        view.set("Locator", locator)
+        referenced.add(locator)
+        pos = view.find("Pos")
+        if pos is None:
+            pos = ET.SubElement(view, "Pos")
+        pos.set("X", f"{across:.6f}")
+        pos.set("Y", "0.000000")
+        pos.set("Z", "0.002000")
+        if view.find("Direction") is None:
+            # Native seat views look straight ahead (ACU_IntegraR_01 Direction Yaw 0).
+            direction = ET.Element("Direction", Yaw="0.000000")
+            view.insert(list(view).index(pos) + 1, direction)
 
 
 def validate_autovista(data, locator_names):
