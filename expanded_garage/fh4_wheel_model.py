@@ -20,7 +20,7 @@ import os
 
 import numpy as np
 
-from .fh4_model import WHEEL_FACE_DEPTH, Bone
+from .fh4_model import WHEEL_FACE_DEPTH, WHEEL_RIM_RADIUS, Bone, wheel_barrel
 
 RIM_RADIUS = 0.14
 TYRE_MARGIN = 1.02
@@ -105,11 +105,13 @@ def normalise(draws, mount_x=None):
     result = []
     for draw in kept:
         depth = draw.positions[:, 0].astype(np.float64) - outer
-        barrel = depth > WHEEL_FACE_DEPTH
-        x = np.where(barrel, WHEEL_FACE_DEPTH + (depth - WHEEL_FACE_DEPTH) * barrel_scale, depth)
         radial = RIM_RADIUS / radius[draw.lod]
+        # Only the barrel stretches; spokes and hub behind the face zone keep metres (fh4_model.wheel_barrel).
+        stretch = 1.0 + (barrel_scale - 1.0) * wheel_barrel(draw.positions.astype(np.float64) * radial)
+        barrel = depth > WHEEL_FACE_DEPTH
+        x = np.where(barrel, WHEEL_FACE_DEPTH + (depth - WHEEL_FACE_DEPTH) * stretch, depth)
         positions = np.column_stack([x, draw.positions[:, 1:3] * radial]).astype(np.float32)
-        scale = np.column_stack([np.where(barrel, barrel_scale, 1.0), np.full((len(x), 2), radial)])
+        scale = np.column_stack([np.where(barrel, stretch, 1.0), np.full((len(x), 2), radial)])
         normals = draw.normals / scale
         normals /= np.linalg.norm(normals, axis=1, keepdims=True)
         result.append(replace(draw, name=mesh_name(draw), positions=positions, normals=normals.astype(np.float32)))

@@ -32,13 +32,31 @@ def factory_stripes(root, ir, alias, exterior, rows, strict=True):
             if draw.lod != 0 or draw.source_material.casefold() != "stripe_badge":
                 continue
             p = draw.positions[draw.indices]
-            areas.append(np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1))
-            samples.append(draw.uv0[draw.indices].mean(axis=1))
+            area = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1)
+            uv = draw.uv0[draw.indices]
+            if strict:
+                areas.append(area)
+                samples.append(uv.mean(axis=1))
+            else:   # corners too: a stripe triangle's centre can sit on the fixed art next to the stripe
+                areas.append(np.repeat(area / 4, 4))
+                samples.append(np.concatenate([uv, uv.mean(axis=1, keepdims=True)], axis=1).reshape(-1, 2))
     if not samples:
         return {}
     uv = np.concatenate(samples) % 1
     weight = np.concatenate(areas)
     images = fh4_source_atlas.Textures(root, ir, alias)
+    if not strict:
+        # Only the texels that change with the paint (fh4_source_atlas.Textures.varying): the black wing and trim
+        # art under the same overlays is fixed and turned the POR_997GT3RS_07 orange stripe half black (owner).
+        base = next((s for s in ("/nodamage_lod0.xds", "/nodamage.xds") if images.pixels(s) is not None), None)
+        vary = images.varying(base) if base else None
+        if vary is None or not vary.any():
+            return {}
+        h, w = vary.shape
+        on = vary[np.clip((uv[:, 1] * h).astype(int), 0, h - 1), np.clip((uv[:, 0] * w).astype(int), 0, w - 1)]
+        uv, weight = uv[on], weight[on]
+        if not len(uv):
+            return {}
     stripes = {}
     for row in rows:
         stem, extension = row["BaseTexture"].casefold().rsplit(".", 1)
@@ -50,7 +68,8 @@ def factory_stripes(root, ir, alias, exterior, rows, strict=True):
         if pixels is None:
             raise ValueError(f"Missing GTX1 paint combination atlas {stem}")
         height, width, _ = pixels.shape
-        rgba = pixels[(uv[:, 1] * height).astype(int), (uv[:, 0] * width).astype(int)]
+        rgba = pixels[np.clip((uv[:, 1] * height).astype(int), 0, height - 1),
+                      np.clip((uv[:, 0] * width).astype(int), 0, width - 1)]
         covered = rgba[:, 3] >= 128
         if not weight[covered].sum() > 0:
             # This combination paints no stripe on the badge faces (FH1 AUD_A4Avant_04, CHR_PTCruiser_04).

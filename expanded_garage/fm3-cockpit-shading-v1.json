@@ -1,0 +1,20 @@
+{
+ "format": "fm3-cockpit-shading-v1",
+ "source": "FM3 Media/cars/ShaderSettings/Normal.xml",
+ "meaning": "cockpit atlas texel multiplier in linear light; car ShaderSettings.xml overrides",
+ "priority": [
+  "CockpitPaintScale",
+  "CockpitPlasticPaintScale",
+  "PaintScale"
+ ],
+ "techniques": {
+  "mottled": {
+   "scale": 0.35,
+   "parameter": "CockpitPlasticPaintScale"
+  },
+  "plastic": {
+   "scale": 1.0,
+   "parameter": "CockpitPlasticPaintScale"
+  }
+ }
+}

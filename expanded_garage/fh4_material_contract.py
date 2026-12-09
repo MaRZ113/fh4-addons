@@ -110,6 +110,8 @@ BRAKE_ATLAS_GLOSS = {"caliper": 0.55, "rotor": 0.7, "drum": 0.7, "hub": 0.45, "b
 # FM4 `emblem` blends the atlas art over the paint by the atlas alpha (Integra "Type R": letters on alpha 255,
 # white background on alpha 0 shows the yellow body). Native alpha-tested sticker: diffuse + opacity mask.
 EXTERIOR_STICKER = "exterior_misc/sticker_mfr_cutsom"
+# Fixed (paint-independent) opaque body atlas art, beside the paint-coloured `stripe_badge` (fix-09).
+STRIPE_ART = "stripe_art"
 STRIPE_PAINT = "exterior_misc/carpaint_livery"
 # FM4 grille1/grille2 (+_alpha) sample Shared.zip grille1_alpha.xds / grille2_alpha.xds (64x64 tiles, alpha the
 # wire): the SX4 diamond mesh. Native alpha-tested metal with the tile as its opacity mask.
@@ -210,7 +212,7 @@ def atlas_source(label, component_kind="", component=""):
     if not exterior_like(component_kind, component):
         return None
     if name in ATLAS_PLASTIC_GLOSS or name in ("emblem", "badge", "liverybadge", "stripe_badge", "race_livery",
-                                                  "race_livery_badge", DEFROST_SHEET):
+                                                  "race_livery_badge", DEFROST_SHEET, STRIPE_ART):
         return "body"
     if name.startswith(("grille1", "grille2")):
         return name[:7]
@@ -250,17 +252,22 @@ def surface_binding(label, component_kind="", component=""):
         # (fh4_source_atlas role 'outline').
         # fix-08: opaque, the badge quad also drew the atlas around the logo, and the rough cabin shader added a
         # sky sheen FM4's base x env never had: the GUM_ApolloEnraged_12 horn showed a light-grey square under
-        # the griffin, the AST_Vanquish_01 wings a ragged polygon rim (owner). The native emblem shader (m_002:
-        # diffuse x reflection, opacity mask on by default) cut by the full atlas alpha, the same outline fill.
+        # the griffin, the AST_Vanquish_01 wings a ragged polygon rim (owner). Cut by the full atlas alpha with the
+        # same outline fill. fix-08b: on m_002 (opacity mask on) the Vanquish wings vanished in game; the sticker
+        # (alpha-tested, drawn in the cabin since visual-54) with the whole logo as mask, not the 2-texel rim.
         # EXPANDED_GARAGE_CABIN_BADGE=outline: the visual-57 opaque binding.
         if os.environ.get("EXPANDED_GARAGE_CABIN_BADGE") != "outline":
-            return bind(EXTERIOR_ATLAS_MATERIAL, MaterialUse.FIDELITY, True, fidelity="source_cockpit_badge_cutout")
+            return bind(EXTERIOR_STICKER, MaterialUse.FIDELITY, True, fidelity="source_cockpit_badge_cutout")
         return bind(COCKPIT_ATLAS_MATERIAL, MaterialUse.FIDELITY, fidelity="source_cockpit_badge_outline")
     if cockpit_atlas_surface(label, component_kind, component):
         return bind(COCKPIT_ATLAS_MATERIAL, fidelity="source_cockpit_atlas")
     source = atlas_source(label, component_kind, component)
     if source == "body" and name == "stripe_badge":
         return bind(STRIPE_PAINT, MaterialUse.FIDELITY, True, fidelity="source_factory_stripe_mask")
+    if source == "body" and name == STRIPE_ART:
+        # The body atlas art that does not change with the paint (fh4.atlas_stripe_overlays): drawn from the
+        # atlas, cut by its alpha, as the FM4 body shows it on every colour.
+        return bind(EXTERIOR_STICKER, MaterialUse.FIDELITY, True, fidelity="source_factory_art")
     if source == "body" and name in ("race_livery", "race_livery_badge"):
         # FM4 race livery (fh4.race_livery): native race-car livery shell on the full-colour atlas; its decal
         # stickers (liveryBadge) on the atlas cut by its alpha.

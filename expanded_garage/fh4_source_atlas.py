@@ -14,7 +14,7 @@ import numpy as np
 
 from . import fh4_mtpr
 from .fh4_material_contract import (ATLAS_PLASTIC_GLOSS, BRAKE_ATLAS_GLOSS, EXTERIOR_ATLAS_GLOSS,
-                                    EXTERIOR_ATLAS_MATERIAL, EXTERIOR_ATLAS_PLASTIC, EXTERIOR_STICKER, GRILLE_MESH,
+                                    EXTERIOR_ATLAS_MATERIAL, EXTERIOR_ATLAS_PLASTIC, EXTERIOR_STICKER, GRILLE_MESH, STRIPE_ART,
                                     COCKPIT_ATLAS_MATERIAL, RIM_AB, RIM_PAINT, RIM_PAINT_COLOR, RIM_PAINT_DIFFUSE,
                                     RIM_LAYERS, RIM_PAINT_TEXTURE_SWITCH, RIM_SOLID_FINISH, SHARED_FRAME_GLOSS,
                                     STRIPE_PAINT, TINTED_LENSES, WHEEL_ATLAS_GLOSS, WHEEL_ATLAS_SURFACES, atlas_source)
@@ -42,8 +42,6 @@ BADGE_EDGE_TEXELS = 2
 # Matte: at 0.7 the slightly tilted horn-pad quad caught the windscreen in its upper strokes only and the outline
 # read in two tones (owner, visual-55).
 CABIN_BADGE_GLOSS = 0.15
-# The cut-out cabin emblem on m_002 (fix-08): FM4 `badge` reflects the env cube; m_002's own gloss is 0.98.
-CABIN_EMBLEM_GLOSS = 0.7
 FM4_PAINT_SCALES = {'plastic':.75,'plastic2':.75,'misc':.25,'reflector':.75,'textured_reflector':.30}
 F0_A, F0_B = 0x1f9b6488, 0x9114636b
 REFLECTORS = frozenset(("reflector", "textured_reflector"))
@@ -210,6 +208,16 @@ class Textures:
                 self.decoded[suffix] = np.frombuffer(bytes(rgba), np.uint8).reshape(height, width, 4)
         return self.decoded[suffix]
 
+    def varying(self, suffix):
+        """Opaque texels of the body atlas `suffix` whose colour changes with the paint combination, or None when
+        the car has one atlas. FM4 manufacturer colours name their own body atlas (Combo_Colors.BaseTexture:
+        POR_997GT3RS_07 nodamage, nodamagegreen, nodamageorange); the stripe changes (black, orange), the wing
+        and trim art stays black in all of them."""
+        key = ("varying", suffix)
+        if key not in self.decoded:
+            self.decoded[key] = paint_varying(self, suffix)
+        return self.decoded[key]
+
     def swatch(self, suffix, role, scale=1.0, livery=False, base=None):
         """Game path of the swatchbin for `suffix`: role 'diff' (opaque RGB, times `scale` in linear light),
         'opac' (alpha as grey) or 'rimpaint' (rim_paint_layer against the sRGB rim level `base`)."""
@@ -224,6 +232,10 @@ class Textures:
         image = pixels.copy()
         if role == "opac":
             image[..., :3] = pixels[..., 3:4]
+        elif role in ("opac_vary", "opac_fixed"):
+            vary = self.varying(suffix)
+            keep = vary if role == "opac_vary" else ~vary
+            image[..., :3] = np.where(keep, pixels[..., 3], 0)[..., None]
         elif role == "outline":
             image[..., :3] = badge_outline(pixels)
         elif role == "rim":
@@ -259,6 +271,41 @@ class Textures:
         path = "\\".join(("Game:", "Media", "cars", self.alias, *folder.strip("/").split("/"), "")) + name + ".swatchbin"
         self.paths[key] = path
         return path
+
+
+PAINT_VARY_LEVELS = 24
+
+
+def combination_stems(ir):
+    """Distinct body atlas stems of the manufacturer colours (Combo_Colors.BaseTexture 'nodamage*.tga')."""
+    tables = ir.get("sections", {}).get("physics", {}).get("data", {}).get("tables", {})
+    stems = []
+    for row in tables.get("Combo_Colors", ()):
+        texture = str(row.get("record", {}).get("BaseTexture") or "").casefold()
+        stem, _, extension = texture.rpartition(".")
+        if extension == "tga" and stem.startswith("nodamage") and stem not in stems:
+            stems.append(stem)
+    return stems
+
+
+def paint_varying(textures, suffix):
+    """See Textures.varying. EXPANDED_GARAGE_STRIPE_SPLIT=off: None (one stripe colour for all opaque art)."""
+    if os.environ.get("EXPANDED_GARAGE_STRIPE_SPLIT") == "off" or textures.ir["vehicle"].get("source_game") == "fh1":
+        return None
+    base = textures.pixels(suffix)
+    if base is None:
+        return None
+    lod0 = "_lod0" in suffix.casefold()
+    others = []
+    for stem in combination_stems(textures.ir):
+        pixels = textures.pixels(f"/{stem}_lod0.xds" if lod0 else f"/{stem}.xds")
+        if pixels is not None and pixels.shape == base.shape:
+            others.append(pixels)
+    if len(others) < 2:
+        return np.zeros(base.shape[:2], bool)   # one atlas: all its art is fixed
+    rgb = np.stack([p[..., :3].astype(np.int16) for p in others])
+    spread = (rgb.max(axis=0) - rgb.min(axis=0)).max(axis=-1)
+    return (spread > PAINT_VARY_LEVELS) & (base[..., 3] >= 128)
 
 
 def grey_dilate(rgb, steps):
@@ -690,7 +737,8 @@ def cabin_badge_scale(root, ir):
     if os.environ.get("EXPANDED_GARAGE_CABIN_BADGE_SCALE") == "off":
         return 1.0
     from .fh4 import cockpit_texel_scales, raw_member
-    return min(1.0, max(0.0, cockpit_texel_scales(raw_member(root, ir, "/shadersettings.xml")).get("badge", 1.0)))
+    return min(1.0, max(0.0, cockpit_texel_scales(raw_member(root, ir, "/shadersettings.xml"),
+                                                     ir["vehicle"].get("source_game", "fm4")).get("badge", 1.0)))
 
 
 def parameters(root, ir, alias, library, grouped):
@@ -781,11 +829,16 @@ def parameters(root, ir, alias, library, grouped):
                 out[key] = race_livery_block(library, diffuse)
             continue
         if library_member == STRIPE_PAINT:
-            opacity = textures.swatch(suffix, "opac")
+            opacity = textures.swatch(suffix, "opac" if textures.varying(suffix) is None else "opac_vary")
             if opacity:
                 out[key] = stripe_block(library, opacity)
             continue
-        diffuse = textures.swatch(suffix, "outline" if source == "cabin_badge" else "diff", scale)
+        # Cabin logos take the atlas colour like FM4's cockpit_badge (texel x PaintScale, cut by the alpha). The
+        # 'outline' fill (visual-57) only with the old opaque binding: it emptied flat logos, the GUM_ApolloS_10
+        # white griffon became a dark shape with a light rim and the black button symbols vanished
+        # (fh4-badge-research).
+        outline = source == "cabin_badge" and os.environ.get("EXPANDED_GARAGE_CABIN_BADGE") == "outline"
+        diffuse = textures.swatch(suffix, "outline" if outline else "diff", scale)
         if diffuse is None:
             continue
         if library_member == EXTERIOR_ATLAS_PLASTIC:
@@ -794,10 +847,18 @@ def parameters(root, ir, alias, library, grouped):
             out[key] = _block(library, library_member, {
                 "CH1DiffColTextureSwitchBool": 1, "CH1NormalMapSwitchBool": 0, "CH1LocalAOSwitchBool": 0,
                 "DiffuseColorGroupColorParam": (1.0, 1.0, 1.0, 1.0), "GlossA_floatVal": gloss}, {DIFFUSE: diffuse})
+        elif library_member == EXTERIOR_STICKER and source == "cabin_badge":
+            # Cut-out cabin logo (fh4_material_contract, fix-09): the atlas colour at the source badge texel scale,
+            # the whole atlas alpha as mask.
+            level = cabin_badge_scale(root, ir)
+            out[key] = _block(library, library_member, {
+                "CH1DiffColTextureSwitchBool": 1, "CH1OpacityMaskSwitchBool": 1,
+                "DiffuseColorGroupColorParam": (level, level, level, 1.0), "GlossA_floatVal": CABIN_BADGE_GLOSS},
+                {DIFFUSE: diffuse, OPACITY: textures.swatch(suffix, "opac")})
+        elif library_member == EXTERIOR_STICKER and name == STRIPE_ART:
+            out[key] = badge_parameters(library, diffuse, textures.swatch(suffix, "opac_fixed"), STICKER_GLOSS)
         elif library_member == EXTERIOR_STICKER:
-            cabin = source == "cabin_badge"
-            out[key] = badge_parameters(library,diffuse,textures.swatch(suffix,"edge" if cabin else "opac"),
-                                        CABIN_BADGE_GLOSS if cabin else STICKER_GLOSS)
+            out[key] = badge_parameters(library, diffuse, textures.swatch(suffix, "opac"), STICKER_GLOSS)
         elif library_member == COCKPIT_ATLAS_MATERIAL:
             out[key] = _block(library, library_member, {
                 "CH1DiffColTextureSwitchBool": 1, "CH1NormalMapSwitchBool": 0, "CH1LocalAOSwitchBool": 0,
@@ -807,17 +868,6 @@ def parameters(root, ir, alias, library, grouped):
         elif library_member == GRILLE_MESH:
             out[key] = _block(library, library_member, {"CH1OpacityMaskSwitchBool": 1},
                               {OPACITY: textures.swatch(suffix, "opac")})
-        elif library_member == EXTERIOR_ATLAS_MATERIAL and source == "cabin_badge":
-            # Cut-out cabin emblem (fh4_material_contract, fix-08): the outline fill as diffuse at the FM4 badge
-            # texel scale, the atlas alpha as mask.
-            opacity = textures.swatch(suffix, "opac")
-            if opacity is None:
-                continue
-            level = cabin_badge_scale(root, ir)
-            out[key] = _block(library, library_member, {
-                "CH1DiffColTextureSwitchBool": 1, "CH1OpacityMaskSwitchBool": 1,
-                "DiffuseColorGroupColorParam": (level, level, level, 1.0), "GlossA_floatVal": CABIN_EMBLEM_GLOSS},
-                {DIFFUSE: diffuse, OPACITY: opacity})
         elif library_member == EXTERIOR_ATLAS_MATERIAL:
             gloss = WHEEL_ATLAS_GLOSS if name in WHEEL_ATLAS_SURFACES and source == "wheel" else (
                 EXTERIOR_ATLAS_GLOSS.get(name, 0.85))

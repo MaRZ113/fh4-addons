@@ -21,7 +21,7 @@ from .fh4_scene_contract import NativeCarSceneContract
 from .fh4_runtime_rig import NativeRuntimeRigCompiler, modelbin_view, verify_skeleton
 from . import fh4_ao_volume, fh4_dirt, fh4_driver_rig, fh4_livery, fh4_paint, fh4_wheel_model
 from .fh4_granny_animation import verify_gauge_graph
-from .fh4_material_contract import DEFROST_SHEET, MaterialUse, canonical, surface_binding
+from .fh4_material_contract import DEFROST_SHEET, STRIPE_ART, MaterialUse, canonical, surface_binding
 from .fh4_motion import GAUGES
 from .fh4_wheel_transform import WheelTransformCompiler
 from . import fh4_vehicle_systems as systems
@@ -878,7 +878,8 @@ def gauge_texture_parameters(root, ir, alias, library=None):
     members.update(dash_members)
     if library is not None:
         parameters.update(cockpit_atlas_parameters(library, textures[donor["diffuse"]],
-                                                   cockpit_texel_scales(raw_member(root, ir, "/shadersettings.xml"))))
+                                                   cockpit_texel_scales(raw_member(root, ir, "/shadersettings.xml"),
+                                                                       ir["vehicle"].get("source_game", "fm4"))))
         parameters.update(needle_parameters(library, textures[donor["diffuse"]]))
     return parameters, members
 
@@ -984,12 +985,21 @@ SHADER_SECTION = re.compile(r"<\s*(cockpit_\w+)\s*>(.*?)<\s*/\s*\1\s*>", re.S | 
 SHADER_VALUE = re.compile(r'<\s*(\w+)\s+value\s*=\s*"([^"]+)"', re.I)
 
 
-def cockpit_texel_scales(car_settings=None):
-    """{FM4 cockpit class: texel multiplier (linear)}: fm4-cockpit-shading-v1.json (FM4 shared Normal.xml)
-    overridden by the car's own ShaderSettings.xml. EXPANDED_GARAGE_COCKPIT_SCALE=off gives 1 everywhere."""
+COCKPIT_PROFILE = {"fm3": "fm3", "fm2": "fm2"}   # source game -> shared Normal.xml profile; others (FH1 = FM4) fm4
+
+
+def cockpit_texel_scales(car_settings=None, source_game="fm4"):
+    """{cockpit class: texel multiplier (linear)}: the source game's shared Normal.xml profile
+    (<game>-cockpit-shading-v1.json; FM4 and FH1 share one) overridden by the car's own ShaderSettings.xml.
+    FM3 scales only plastic and mottled: FM4's metal 0.002 times the FH4 shader's 0.02 floor turned the FM3
+    POR_997GT2_08 steering crest into flat grey (fh4-badge-research). EXPANDED_GARAGE_COCKPIT_PROFILE=fm4: the FM4
+    profile for every game. EXPANDED_GARAGE_COCKPIT_SCALE=off gives 1 everywhere."""
     if os.environ.get("EXPANDED_GARAGE_COCKPIT_SCALE") == "off":
         return {}
-    record = json.loads(files(__package__).joinpath("fm4-cockpit-shading-v1.json").read_text(encoding="utf-8"))
+    profile = "fm4"
+    if os.environ.get("EXPANDED_GARAGE_COCKPIT_PROFILE") != "fm4":
+        profile = COCKPIT_PROFILE.get(str(source_game).casefold(), "fm4")
+    record = json.loads(files(__package__).joinpath(f"{profile}-cockpit-shading-v1.json").read_text(encoding="utf-8"))
     priority = record["priority"]
     scales = {name: entry["scale"] for name, entry in record["techniques"].items()}
     if car_settings:
@@ -2324,17 +2334,48 @@ def atlas_stripe_overlays(root, ir, draws, cache={}):
             draws[index] = replace(d, source_material="plastic2", target_material=binding.member,
                                    transparent=binding.transparent)
             continue
-        tri = d.indices[hit]
-        used, remap = np.unique(tri, return_inverse=True)
-        normals = d.normals[used] / np.maximum(np.linalg.norm(d.normals[used], axis=1, keepdims=True), 1e-9)
-        binding = bind_surface(label, "exterior", "body")
-        out.append(replace(d, name=d.name + "_stripe", source_material=label,
-                           target_material=binding.member, transparent=binding.transparent,
-                           positions=np.asarray(d.positions[used] + normals * STRIPE_OFFSET_M, dtype=np.float32),
-                           normals=d.normals[used], uv0=d.uv0[used], uv1=d.uv1[used],
-                           indices=remap.reshape(-1, 3).astype(d.indices.dtype),
-                           **({"color": d.color[used]} if getattr(d, "color", None) is not None else {})))
+        parts = [(label, hit, "_stripe")]
+        if not race:
+            # FM4 draws the atlas colour on its opaque texels whatever the paint. Texels that change with the
+            # manufacturer colour (its BaseTexture atlas) are the paint-dependent stripe (`stripe_badge`, colour in
+            # slot 2); the rest is fixed art drawn from the atlas (`stripe_art`). POR_997GT3RS_07: the sill stripe
+            # (black/orange) is stripe, the black wing and trim art fixed; averaged together the orange stripe came
+            # out half black (owner, fix-09). Single-atlas cars: all fixed.
+            vary = stripe_textures(root, ir).varying("/nodamage_lod0.xds" if d.lod == 0 else "/nodamage.xds")
+            if vary is not None and vary.shape == alpha.shape:
+                height, width = alpha.shape
+                uv = d.uv0[d.indices] % 1
+                samples = np.concatenate([uv, uv.mean(axis=1, keepdims=True)], axis=1)
+                rows = np.clip((samples[..., 1] * height).astype(int), 0, height - 1)
+                cols = np.clip((samples[..., 0] * width).astype(int), 0, width - 1)
+                opaque = alpha[rows, cols] > 16
+                changing = vary[rows, cols]
+                parts = [(label, hit & (opaque & changing).any(axis=1), "_stripe"),
+                         (STRIPE_ART, hit & (opaque & ~changing).any(axis=1), "_art")]
+        for part_label, part_hit, suffix in parts:
+            if not part_hit.any():
+                continue
+            tri = d.indices[part_hit]
+            used, remap = np.unique(tri, return_inverse=True)
+            normals = d.normals[used] / np.maximum(np.linalg.norm(d.normals[used], axis=1, keepdims=True), 1e-9)
+            binding = bind_surface(part_label, "exterior", "body")
+            out.append(replace(d, name=d.name + suffix, source_material=part_label,
+                               target_material=binding.member, transparent=binding.transparent,
+                               positions=np.asarray(d.positions[used] + normals * STRIPE_OFFSET_M, dtype=np.float32),
+                               normals=d.normals[used], uv0=d.uv0[used], uv1=d.uv1[used],
+                               indices=remap.reshape(-1, 3).astype(d.indices.dtype),
+                               **({"color": d.color[used]} if getattr(d, "color", None) is not None else {})))
     return out
+
+
+def stripe_textures(root, ir, cache={}):
+    """One fh4_source_atlas.Textures per car for the stripe split (decoded atlases stay cached)."""
+    from .fh4_source_atlas import Textures
+    key = (str(root), ir["vehicle"].get("media_name"))
+    if key not in cache:
+        cache.clear()
+        cache[key] = Textures(root, ir, ir["vehicle"]["media_name"])
+    return cache[key]
 
 
 RIM_LAYER_OFFSET_M = 0.0005
@@ -2376,11 +2417,52 @@ def race_livery_badges(ir, grouped):
                     # sank under it in pieces (owner: FM3/FM4 race Porsches, torn sponsor names).
                     offset = 0.0 if os.environ.get("EXPANDED_GARAGE_BADGE_LIFT") == "off" else LIVERY_BADGE_LIFT_M
                     n = d.normals / (np.linalg.norm(d.normals, axis=1, keepdims=True) + 1e-12)
+                    if offset and os.environ.get("EXPANDED_GARAGE_BADGE_CONFORM") != "off":
+                        offset = offset + decal_clearance(d, n, [b for b in draws if b.lod == d.lod and
+                                                                 b.source_material.casefold() in ("body", "body_2")])
+                    else:
+                        offset = np.full((len(d.positions), 1), offset)
                     draws[i] = replace(d, source_material=RACE_LIVERY_BADGE, target_material=binding.member,
                                        transparent=binding.transparent,
                                        positions=np.asarray(d.positions + n * offset, dtype=np.float32))
                     moved += 1
     return moved
+
+
+DECAL_CLEARANCE_M = 0.0005   # decal above the livery shell where the body rises under a flat decal
+DECAL_REACH_M = (0.01, 0.005)   # lateral, height: body points that count as under a decal vertex
+
+
+def decal_clearance(decal, normals, bodies):
+    """(n, 1) extra metres per decal vertex, so the vertex clears the livery shell (body + STRIPE_OFFSET_M) by
+    DECAL_CLEARANCE_M beyond LIVERY_BADGE_LIFT_M. FM4 decals are flat shells about 1.5 mm off a curved body and
+    FM4 draws them after it; at the edges of a curved panel the body runs within 0.5 mm of the decal (AUD_3_R18TDI_11:
+    4 % of the side-pod decal vertices, 10 % on the trunk) and the shell cut straight-edged pieces out of the Audi
+    rings and the drivers' names (owner, fix-09). EXPANDED_GARAGE_BADGE_CONFORM=off: the flat lift."""
+    from scipy.spatial import cKDTree
+    extra = np.zeros((len(decal.positions), 1))
+    samples = []
+    for b in bodies:
+        p = b.positions[b.indices]
+        for u, v in ((1 / 3, 1 / 3), (0.6, 0.2), (0.2, 0.6), (0.2, 0.2), (0.45, 0.45), (0.1, 0.45), (0.45, 0.1),
+                     (0, 0), (1, 0), (0, 1)):
+            samples.append(p[:, 0] * (1 - u - v) + p[:, 1] * u + p[:, 2] * v)
+    if not samples:
+        return extra
+    points = np.concatenate(samples)
+    lateral, height = DECAL_REACH_M
+    near = cKDTree(points).query_ball_point(decal.positions, r=float(np.hypot(lateral, height)))
+    for k, idx in enumerate(near):
+        if not idx:
+            continue
+        rel = points[idx] - decal.positions[k]
+        up = rel @ normals[k]
+        side = np.linalg.norm(rel - up[:, None] * normals[k], axis=1)
+        above = up[(side <= lateral) & (up <= height)]
+        if above.size:
+            need = above.max() + STRIPE_OFFSET_M + DECAL_CLEARANCE_M - LIVERY_BADGE_LIFT_M
+            extra[k, 0] = max(0.0, float(need))
+    return extra
 
 
 def livery_draws(draws):

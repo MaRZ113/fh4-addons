@@ -611,6 +611,20 @@ WHEEL_MESH, WHEEL_BLUR = 2, 1
 WHEEL_RADIUS_MORPH = 1.318
 WHEEL_WIDTH_MORPH = -0.9
 WHEEL_FACE_DEPTH = 0.1
+WHEEL_RIM_RADIUS = 0.14          # normalised lip radius (fh4_wheel_model.RIM_RADIUS)
+WHEEL_BARREL_SHARE = (0.85, 0.95)  # share of the lip radius over which geometry turns from hub to barrel
+
+
+def wheel_barrel(positions):
+    """Per vertex 0..1: how much of the vertex is barrel (stretched to the rim width) rather than spokes and hub
+    (kept in metres at any depth). Deep-dish race rims mount the spokes 0.12-0.18 m behind the face (AUD_3_R18TDI_11);
+    stretched as barrel to the 360 mm tyre they slid inboard of the metric brakes and the rotor showed in front of
+    them (owner, fix-09). EXPANDED_GARAGE_WHEEL_HUB=barrel: every vertex past the face zone is barrel, as before."""
+    if os.environ.get("EXPANDED_GARAGE_WHEEL_HUB") == "barrel":
+        return np.ones(len(positions))
+    lo, hi = WHEEL_BARREL_SHARE
+    share = np.hypot(positions[:, 1], positions[:, 2]) / WHEEL_RIM_RADIUS
+    return np.clip((share - lo) / (hi - lo), 0.0, 1.0)
 
 
 def wheel_morph(draw, role):
@@ -628,7 +642,8 @@ def wheel_morph(draw, role):
         entries = [radius_pos, radius_normal]
     else:
         width_pos = np.zeros((count, 4))
-        width_pos[:, 0] = WHEEL_WIDTH_MORPH * np.clip((p[:, 0] - WHEEL_FACE_DEPTH) / (1 - WHEEL_FACE_DEPTH), 0, 1)
+        width_pos[:, 0] = WHEEL_WIDTH_MORPH * np.clip((p[:, 0] - WHEEL_FACE_DEPTH) / (1 - WHEEL_FACE_DEPTH), 0, 1) * (
+            wheel_barrel(p))
         width_pos[:, 3] = 1.0
         width_normal = np.zeros((count, 4))
         width_normal[:, 3] = 1.0

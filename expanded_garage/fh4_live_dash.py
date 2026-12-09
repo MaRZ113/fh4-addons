@@ -397,4 +397,13 @@ def build(root, ir, alias, tach_max):
             (folder / name).write_bytes(path.read_bytes())
         dash = dash_scene.Dash(folder, media)
         scene = Scene(dash, dash_scene, float(dash.number("TACH_MAX") or tach_max))
-        return page(alias, scene, unit_flags(files))
+        # FM4 scenes name their label art as scene objects (POR_997GT3RS_07: POR_996GT3_04_TXT_KMH.TGA, TXT_KM;
+        # LAM_008_Gallardo_11: DASH_MFD_SQUARE_TEXT_MPH.TGA), with no sprite files beside the scene: the page kept the
+        # US flags and read mph under km/h labels (owner, fix-09). EXPANDED_GARAGE_DASH_UNITS=files: files only.
+        # The sprite files decide when they carry unit art: AST_Rapide_10 ships km/h sprites and also keeps a
+        # TXT_MPH scene object (both labels in one scene); the objects alone flipped it to mph.
+        names = list(files)
+        if (os.environ.get("EXPANDED_GARAGE_DASH_UNITS") != "files"
+                and not any(METRIC_ART.search(n.casefold()) or IMPERIAL_ART.search(n.casefold()) for n in names)):
+            names += [o.name for o in dash.objs.values() if o.name]
+        return page(alias, scene, unit_flags(names))
