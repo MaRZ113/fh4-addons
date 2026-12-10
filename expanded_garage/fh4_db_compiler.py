@@ -14,7 +14,7 @@ from .fh4_db import snapshot
 from .fh4_dynamics import NativeDynamicsCompiler, shift_accepted, TARGET_FIELDS, aero_offsets, drive_class, localized_rows, ratios, clear_stale_slots
 from .fh4_trial_dynamics import TrialDynamics
 from .fh4_presentation import NativeLocalization, generate_art
-from .fh4_scene_contract import FAMILIES, NativeCarSceneContract
+from .fh4_scene_contract import CAGE, FAMILIES, NativeCarSceneContract
 from .fh4_thumbnail import thumbnail_catalogue_path
 from .fh4_tires import NativeTireCompiler, UnknownTire, WIDTH_TABLES, dimensions
 from .vehicle_ir import read_asset, write_json
@@ -55,6 +55,9 @@ PERFORMANCE_UPGRADES = frozenset({
     # Rim diameters: native rows all carry RequiresGraphics=0 (2,936 front rows); the game resizes the wheel model
     # itself through its morph targets (fh4_model wheel MBuf). FM4 ships 584 front / 636 rear levels.
     "List_UpgradeRimSizeFront", "List_UpgradeRimSizeRear",
+    # Chassis stiffening levels: native street levels carry RequiresGraphics=0; the race level owns the cage model
+    # (fh4_scene_contract roll cage family).
+    "List_UpgradeCarBodyChassisStiffness",
 })
 
 
@@ -465,6 +468,7 @@ def compile_vehicle(graph, vehicle, locale, tires, dynamics, buckets, families, 
     contract = NativeCarSceneContract(vehicle.ir, body_id)
     variant_tables = {family.table for family in FAMILIES}
     variant_keys = {(part.family.table, part.source_key) for part in contract.parts}
+    modelled_keys = {(part.family.table, part.source_key) for part in contract.parts if part.components}
 
     def selected_upgrades():
         for table, entries in sorted(src.tables.items()):
@@ -624,8 +628,11 @@ def compile_vehicle(graph, vehicle, locale, tires, dynamics, buckets, families, 
         if "RequiresGraphics" in cols:
             overrides["RequiresGraphics"] = int(
                 (table in GRAPHICS and table not in variant_tables) or table == "List_UpgradeBrakes"
-                or (table, row["Id"]) in variant_keys)
-        if "partsstringid" in lookup:
+                or (table, row["Id"]) in (modelled_keys if table == CAGE else variant_keys))
+        if table == CAGE and "partsstringid" in lookup:
+            # Native race cage label (136) and street levels (0), as the source authors them.
+            overrides[lookup["partsstringid"]] = int(row[next(k for k in row if k.casefold() == "partsstringid")])
+        elif "partsstringid" in lookup:
             column = lookup["partsstringid"]
             dtype = next(c[2] for c in graph.db.execute(f"PRAGMA table_info({ident(table)})") if c[1] == column)
             overrides[column] = "0" if dtype == "TEXT" else 0

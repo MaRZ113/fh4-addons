@@ -194,7 +194,7 @@ CATEGORY_RULES = (
     (r"^bumperf", "BumperF"), (r"^bumperr", "BumperR"), (r"^hood", "Hood"), (r"^trunk", "Trunk"),
     (r"^skirt", "SideSkirts"), (r"^wing", "Trunk"), (r"^mirror|^door", "Doors"), (r"^body", "Platform"),
     (r"^seat", "Seats"), (r"_min", "Gauges"), (r"pillar", "Pillar"), (r"^interior", "InteriorLOD"),
-    (r"^steering", "Dash"), (r"^plate", "Plate"),
+    (r"^steering", "Dash"), (r"^plate", "Plate"), (r"^cage", "Floor"),   # rollCage_a: scene/Interior/Floor
 )
 
 
