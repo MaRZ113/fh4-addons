@@ -485,8 +485,56 @@ def compile_vehicle(graph, vehicle, locale, tires, dynamics, buckets, families, 
                         or table in PERFORMANCE_UPGRADES and os.environ.get("EXPANDED_GARAGE_UPGRADES") != "stock"):
                     yield table, entry, None
         yield from drivetrain_swaps()
+        yield from engine_swaps()
 
-    swap_report = []
+    swap_report, engine_report = [], []
+
+    def engine_swaps():
+        """Engine swaps (FM4 AUD_8_TTR_04: V8 224 -> R15 TDI V10 641, own camshaft and torque curve, 5,500 rpm
+        redline): the car's own List_UpgradeEngine rows past stock, each with its own Data_Engine and every engine
+        part family under it, as native FH4 cars carry them (FOR_FiestaST_14: 2139 stock, 2154 swap). The swap
+        engine's MediaName (<alias>_E<n>) gets its own sound mapping (fh4_audio.compile_fleet).
+        EXPANDED_GARAGE_SWAPS=off: stock engine only."""
+        if (engine is None or os.environ.get("EXPANDED_GARAGE_SWAPS") == "off"
+                or os.environ.get("EXPANDED_GARAGE_UPGRADES") == "stock"):
+            return
+        rows = sorted((e for e in src.entries("List_UpgradeEngine")
+                       if e["record"].get("Ordinal") == src.id and not e["record"]["IsStock"]
+                       and e["record"]["EngineID"] != engine["EngineID"]),
+                      key=lambda e: e["record"]["Id"])
+        families = sorted(t for t in actual_schema if t.startswith("List_UpgradeEngine") and t != "List_UpgradeEngine")
+        for number, entry in enumerate(rows, start=1):
+            row = entry["record"]
+            if number > 9:
+                raise ValueError("More than nine engine swaps")
+            source_engine, = src.raw_records("Data_Engine", "EngineID", row["EngineID"])
+            data = source_engine["record"]
+            media = f"{alias}_E{number}"
+            swap_engine = insert("Data_Engine", car_id * 10 + number, data, {"MediaName": media},
+                                 f'FM4 swap engine {source_engine["provenance"]["asset"]} '
+                                 f'{source_engine["provenance"]["locator"]}',
+                                 (borrow("List_EngineConfig", data["ConfigID"]),))
+            parts = {}
+            for table in families:
+                children = src.raw_records(table, "EngineID", row["EngineID"])
+                if not children:
+                    continue
+                # Add-on induction (CSC, DSC, Turbo*) has no stock row on an engine without it (FM4 ALF_Mito_09
+                # swap 575: CSC levels 1-3 only); the camshaft carries the stock torque curve.
+                stock_rows = sum(c["record"]["IsStock"] == 1 for c in children)
+                if stock_rows > 1 or (stock_rows != 1 and table == "List_UpgradeEngineCamshaft"):
+                    raise ValueError(f"Swap engine {row['EngineID']} has {stock_rows} stock {table} rows")
+                parts[table.removeprefix("List_UpgradeEngine")] = len(children)
+                for child in children:
+                    yield table, child, {"owners": {"engineid": swap_engine},
+                                         "key": swap_engine.value * 1000 + child["record"]["Id"] % 1000}
+            if "Camshaft" not in parts:
+                raise ValueError(f"Swap engine {row['EngineID']} has no camshaft (torque curve) rows")
+            yield "List_UpgradeEngine", entry, {"owners": {"ordinal": car, "engineid": swap_engine},
+                                                "key": body_id + row["Id"] % 1000}
+            engine_report.append({"source_row": row["Id"], "source_engine": row["EngineID"],
+                                  "engine": swap_engine.value, "media_name": media, "level": row["Level"],
+                                  "parts": parts})
 
     def drivetrain_swaps():
         """Drivetrain swaps (FM4 AUD_TT_07 AWD -> RWD 223, VW_GolfGTi_06 FWD -> AWD 107): the car's own
@@ -649,7 +697,7 @@ def compile_vehicle(graph, vehicle, locale, tires, dynamics, buckets, families, 
                         row_trial.update(fields)
                         if evidence:
                             row_evidence[axle] = evidence
-        if table == "List_UpgradeDrivetrainDriveline" and row["IsStock"]:
+        if table == "List_UpgradeDrivetrainDriveline" and row["IsStock"] and not swap:
             row_trial,row_evidence = trial.driveline()
         if table == "List_UpgradeTireCompound":
             try:
@@ -696,7 +744,7 @@ def compile_vehicle(graph, vehicle, locale, tires, dynamics, buckets, families, 
     physical_unmapped = [item for item in physical_unmapped if (item["table"],item["field"]) not in coverage]
     unresolved("Upgrades", {"detail": "Unresolved alternatives remain in the IR.", "source_variants": contract.unresolved})
     return {"car_id": car_id, "bucket": {"id": bucket, "name": bucket_name} if bucket is not None else None,
-            "native_load_contract":load_contract, "drivetrain_swaps": swap_report,
+            "native_load_contract":load_contract, "drivetrain_swaps": swap_report, "engine_swaps": engine_report,
             "tires": {"dimensions": {axle: tires.stock_size(tire_dimensions, axle) for axle in tire_dimensions},
                       "rows": tire_rows, "unsupported": unsupported_tires},
             "dynamics": {"source_checks": mechanical, "shift": shift, "unresolved_target_fields": physical_unmapped,

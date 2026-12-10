@@ -41,3 +41,17 @@ class SoundBranchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SwapEngineSourceTests(unittest.TestCase):
+    def test_own_swap_rows_in_compiler_order(self):
+        from .fh4_audio import swap_engine_sources
+        rows = [(470000, 224, 1, 470), (470002, 700, 0, 470), (470001, 641, 0, 470), (420001, 641, 0, 420),
+                (470003, 224, 0, 470)]
+        ir = {"vehicle": {"source_id": 470},
+              "sections": {"physics": {"data": {"tables": {
+                  "Data_Engine": [{"record": {"EngineID": 224}}],
+                  "List_UpgradeEngine": [{"record": {"Id": i, "EngineID": e, "IsStock": s, "Ordinal": o}}
+                                         for i, e, s, o in rows]}}}}}
+        # Another car's row (420001) and a row back to the stock engine (470003) are not swaps of this car.
+        self.assertEqual(swap_engine_sources(ir), [641, 700])
