@@ -276,7 +276,20 @@ def safe_name(name):
 AUTOVISTA_FILE = "fh4-autovista-v1.json"
 
 
-def autovista(points, locator_names, driver_side, popups=False):
+# Rear-door points of interest native two-door cars switch off (AH_3000_65: Visibility Enabled="0" on the
+# template's rear doors, rear seats and the front-door variants that wait for an open rear door).
+REAR_POI = re.compile(r"Rear(?:Door|Side|Open)|Rear$")
+FOUR_DOOR_FILE = "fh4-four-door-cars.json"
+AERO_PINS_FILE = "fh4-autovista-aero-v1.json"
+
+
+def four_door(media_name):
+    """Whether the source car has rear passenger doors (fh4-four-door-cars.json; the sources carry no count)."""
+    record = json.loads(files(__package__).joinpath(FOUR_DOOR_FILE).read_text(encoding="utf-8"))
+    return media_name.casefold() in {name.casefold() for name in record["cars"]}
+
+
+def autovista(points, locator_names, driver_side, popups=False, rear_doors=True, aero_anchor=None):
     """<media>.avpins from the native donor: root-frame positions mapped onto the car.
 
     Every native archive (299 of 300 sampled) carries an Autovista points-of-interest
@@ -357,6 +370,36 @@ def autovista(points, locator_names, driver_side, popups=False):
 
     walk(root, "root")
     seat_views(root, locator_names, referenced)
+    # Two-door cars: the four-door donor's rear-door pins switched off (EXPANDED_GARAGE_REAR_DOORS=on keeps them).
+    hidden = []
+    if not rear_doors and os.environ.get("EXPANDED_GARAGE_REAR_DOORS") != "on":
+        for poi in root.iter("PointOfInterest"):
+            visibility = poi.find("Visibility")
+            if REAR_POI.search(poi.get("Name", "")) and visibility is not None:
+                visibility.set("Enabled", "0")
+                hidden.append(poi.get("Name"))
+    # Active rear wing (fh4_aero): the native Raise / Lower Wing pins (POR_911TurboS_14) at their donor offset from
+    # the wing, closed at start as in the 210 native files that set ActiveAeroClosed.
+    aero_pins = []
+    if aero_anchor is not None:
+        aero = json.loads(files(__package__).joinpath(AERO_PINS_FILE).read_text(encoding="utf-8"))
+        offset = np.asarray(aero_anchor, float) - np.asarray(aero["wing_locator"], float)
+        states = root.find("InitialStates")
+        if states is None:
+            states = ET.Element("InitialStates")
+            root.insert(0, states)
+        if not any(n.get("State") == aero["initial_state"] for n in states):
+            ET.SubElement(states, "Set", State=aero["initial_state"], OverrideMode="Add")
+        existing = {poi.get("Name") for poi in root.iter("PointOfInterest")}
+        for text in aero["pins"]:
+            poi = ET.fromstring(text)
+            if poi.get("Name") in existing:
+                continue
+            pos = poi.find("Visibility/Pos")
+            for axis, delta in zip("XYZ", offset):
+                pos.set(axis, f"{float(pos.get(axis)) + delta:.6f}")
+            root.append(poi)
+            aero_pins.append(poi.get("Name"))
     unknown = sorted(r for r in referenced if r != "root" and r not in locator_names)
     if unknown:
         raise ValueError(f"Autovista references locators the car lacks: {unknown}")
@@ -364,7 +407,8 @@ def autovista(points, locator_names, driver_side, popups=False):
     return data, {"donor": record["donor"], "donor_sha256": record["donor_sha256"],
                   "template": root.get("Template"), "moved_root_positions": moved,
                   "max_hardpoint_residual_m": residual, "referenced_locators": sorted(referenced),
-                  "driver_side": driver_side, "donor_driver_side": record["driver_side"], "mirrored_x": mirror}
+                  "driver_side": driver_side, "donor_driver_side": record["driver_side"], "mirrored_x": mirror,
+                  "rear_doors": rear_doors, "hidden_rear_pins": hidden, "aero_pins": aero_pins}
 
 
 # Front seat views on the car's seat camera locators, as native .avpins (ACU_IntegraR_01, ACU_RSXTypeS_02:

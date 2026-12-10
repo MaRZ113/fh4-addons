@@ -97,6 +97,15 @@ def granny_container(main, types, root_type, tag):
 GROUP_BONES = {"root_boneGauges": ("boneFuel", "boneSpeed", "boneTach", "boneTemp"),
                "root_boneHeadlightL": ("boneHeadlightL",), "root_boneHeadlightR": ("boneHeadlightR",),
                "root_boneWipers": ("boneWiperL", "boneWiperR")}
+# Groups whose members are named by prefix: the active wing's parts (fh4_aero: boneWing_<part>). The native
+# active-aero graph (POR_911TurboS_14) samples the subtree under root_boneWing, as the pop-up graph does under
+# root_boneHeadlightL/R; with the wing bones on `root` the wing never moved (owner, aero02).
+GROUP_PREFIXES = {"root_boneWing": "boneWing"}
+
+
+def group_of(name):
+    return next((g for g, ms in GROUP_BONES.items() if name in ms), None) or next(
+        (g for g, prefix in GROUP_PREFIXES.items() if name.startswith(prefix)), None)
 
 
 def granny_bones(bones):
@@ -107,14 +116,14 @@ def granny_bones(bones):
         return list(bones)
     out, remap = list(bones[:2]), {0: 0, 1: 1}
     groups = {}
-    for group, members in GROUP_BONES.items():
-        if any(m in names for m in members):
+    for group in [*GROUP_BONES, *GROUP_PREFIXES]:
+        if any(group_of(name) == group for name in names[2:]):
             groups[group] = len(out)
             out.append(Bone(group, 1))
-    owner = {m: g for g, ms in GROUP_BONES.items() if g in groups for m in ms}
     for i, bone in enumerate(bones[2:], start=2):
         remap[i] = len(out)
-        parent = groups[owner[bone.name]] if bone.name in owner and bone.parent == 1 else remap[bone.parent]
+        group = group_of(bone.name)
+        parent = groups[group] if group and bone.parent == 1 else remap[bone.parent]
         out.append(Bone(bone.name, parent, bone.translation, bone.rotation))
     return out
 
@@ -123,7 +132,7 @@ def modelbin_view(rig):
     """Granny readback rows with the identity group bones folded away (Modelbin bone order)."""
     keep, remap = [], {}
     for i, row in enumerate(rig):
-        if row["name"] in GROUP_BONES:
+        if row["name"] in GROUP_BONES or row["name"] in GROUP_PREFIXES:
             if any(row["local_m"]) or "local_rotation" in row:
                 raise ValueError("Granny group bone is not an identity frame")
             remap[i] = remap[row["parent"]]
@@ -316,10 +325,10 @@ def verify_skeleton(data, alias):
 class NativeRuntimeRigCompiler:
     """Build the shared rest rig and its source-owned accessory motion."""
 
-    def bind_motion(self, alias, ir, bones, points, grouped, popups=None, wipers=None):
+    def bind_motion(self, alias, ir, bones, points, grouped, popups=None, wipers=None, aero=None):
         from .fh4_motion import compile_motion
 
-        return compile_motion(alias,ir,bones,points,grouped,popups=popups,wipers=wipers)
+        return compile_motion(alias,ir,bones,points,grouped,popups=popups,wipers=wipers,aero=aero)
 
     def compile(self, alias, bones, components, seat):
         data = skeleton_file(alias, bones)

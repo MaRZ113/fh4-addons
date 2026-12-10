@@ -11,6 +11,7 @@ over all native archives (fh4-paint-palette-v1.json).
 from functools import lru_cache
 from importlib.resources import files
 import json
+import os
 import struct
 
 from .fh4_model import Chunk, bundle
@@ -103,7 +104,7 @@ def consistent(member, entry):
     return True
 
 
-def nearest_material(rgb, metallic, available):
+def nearest_material(rgb, metallic, available, matte=False):
     """The FH4 material native cars use for this FM4 colour; otherwise the closest paint (calibrated colour) in
     the paint folders, never one of the opposite finish first.
 
@@ -114,13 +115,17 @@ def nearest_material(rgb, metallic, available):
     import os
     raw = os.environ.get("EXPANDED_GARAGE_PAINT_MATCH") == "raw"
     known = paint_map()["colors"].get("%02x%02x%02x" % tuple(rgb), {}) if not raw else {}
-    for member, _ in sorted(known.items(), key=lambda item: (-item[1], item[0])):
+    for member, _ in sorted(known.items(), key=lambda item: (-item[1], item[0])) if not matte else ():
         if member in available and member in palette() and paint(member) and consistent(member, palette()[member]):
             return member
     target = rgb if raw else calibrated(rgb)
     opposite = "solid" if metallic else "metallic"
     candidates = [(m, e) for m, e in palette().items() if m in available
                   and (raw or (paint(m) and consistent(m, e)))]
+    if matte:
+        # Matte source paints (matte_colors) among the library's matte paints, which paint() leaves out.
+        candidates = [(m, e) for m, e in palette().items() if m in available and matte_paint(m)
+                      and consistent(m, e)] or candidates
     if not candidates:
         raise ValueError("No native paint material from the palette exists in the shared library")
     # Only the opposite finish is pushed back: most carcolors/ names carry no finish word.
@@ -130,6 +135,130 @@ def nearest_material(rgb, metallic, available):
     return ranked[0][0]
 
 
+METALLIC_PAINT_SCALE = 0.5   # FM4 Media/Cars/Shared.zip and FH1 Shared.zip ShaderSettings/Metallic.xml body
+
+
+def scaled_rgb(rgb, scale):
+    """sRGB 0..255 times `scale` in linear light (FM4 body PaintScale multiplies the paint colour)."""
+    return tuple(int(round(255 * min(1.0, (c / 255) ** 2.2 * scale) ** (1 / 2.2))) for c in rgb)
+
+
+FINISH_FIELDS = ("PaintScale", "SpecularAmount2", "SpecularAmount3")
+# Shared ShaderSettings body defaults (FM4 Media/Cars/Shared.zip, FH1 Shared.zip): Normal.xml, Metallic.xml.
+FINISH_DEFAULTS = {False: {"PaintScale": 1.0, "SpecularAmount2": 0.0, "SpecularAmount3": 0.0},
+                   True: {"PaintScale": METALLIC_PAINT_SCALE, "SpecularAmount2": 7.0, "SpecularAmount3": 6.0}}
+FLAKE_AMOUNT = 0x86EF8FB1
+LOCAL_FOLDER = "materials/carcolors"
+
+
+def finish_settings(read):
+    """{Sequence: {field: value}} of the FINISH_FIELDS in ColorShaderSettings<N>.xml <body>."""
+    import re
+    out = {}
+    for sequence in range(1, 256):
+        raw = read(f"/colorshadersettings{sequence}.xml")
+        if raw is None:
+            continue
+        body = re.search(r"<body>(.*?)</body>", raw.decode("utf-8-sig", "replace"), re.S | re.I)
+        fields = {}
+        for field in FINISH_FIELDS:
+            value = body and re.search(rf'<{field}\s+value\s*=\s*"([^"]+)"', body.group(1), re.I)
+            if value:
+                fields[field] = float(value.group(1))
+        if fields:
+            out[sequence] = fields
+    return out
+
+
+def relative_finish(row):
+    """(brightness, highlight) of a colour relative to a plain paint of its finish. Brightness: PaintScale over the
+    default (Gallardo Giallo Fly 0.8 / 0.5 = 1.6). Highlight: the metallic specular lobes SpecularAmount2 + 3 over
+    the default 7 + 6 (Gallardo Imperial Blue 2 + 6 = 0.62); solid paints have no lobes to compare."""
+    metallic = bool(row["Metallic"])
+    default = FINISH_DEFAULTS[metallic]
+    finish = row.get("Finish") or ({"PaintScale": row["PaintScale"]} if "PaintScale" in row else {})
+    brightness = finish.get("PaintScale", default["PaintScale"]) / default["PaintScale"]
+    highlight = 1.0
+    if metallic and ("SpecularAmount2" in finish or "SpecularAmount3" in finish):
+        highlight = ((finish.get("SpecularAmount2", default["SpecularAmount2"])
+                      + finish.get("SpecularAmount3", default["SpecularAmount3"]))
+                     / (default["SpecularAmount2"] + default["SpecularAmount3"]))
+    return brightness, highlight
+
+
+def local_material(member, brightness, highlight):
+    """The library paint `member` with its PaintColor (linear) times `brightness`, capped so no channel passes 1,
+    and FlakeAmount times `highlight` (0..1): (bytes, receipt) or None without a PaintColor. The MTPR keeps its
+    records, types and GUIDs (fh4_mtpr.patch); the MATL parent shader and every other blob stay byte for byte."""
+    from . import fh4_mtpr
+    from .fh4 import library_member, previous_readers
+    raw = library_member(str(LIBRARY), member)
+    _, geometry = previous_readers()
+    blob = next(b for b in geometry.blobs(raw) if b["tag"] == "MTPR")
+    mtpr = raw[blob["offset"]:blob["offset"] + blob["size"]]
+    values = fh4_mtpr.values(mtpr, blob["version"])
+    colour = values.get(PAINT_COLOR)
+    if colour is None:
+        return None
+    applied = min(brightness, 1.0 / max(max(colour[:3]), 1e-6)) if brightness > 1 else brightness
+    changes = {PAINT_COLOR: (*(c * applied for c in colour[:3]), colour[3])}
+    receipt = {"template": member, "brightness": round(brightness, 4), "brightness_applied": round(applied, 4)}
+    if highlight != 1.0 and FLAKE_AMOUNT in values:
+        changes[FLAKE_AMOUNT] = min(1.0, max(0.0, values[FLAKE_AMOUNT] * highlight))
+        receipt.update(highlight=round(highlight, 4), flake=[round(values[FLAKE_AMOUNT], 4),
+                                                              round(changes[FLAKE_AMOUNT], 4)])
+    patched = fh4_mtpr.patch(mtpr, changes, blob["version"])
+    if len(patched) != len(mtpr):
+        raise ValueError(f"Paint MTPR changed size: {member}")
+    return raw[:blob["offset"]] + patched + raw[blob["offset"] + blob["size"]:], receipt
+
+
+def paint_scales(read):
+    """{Sequence: body PaintScale} from FM4 ColorShaderSettings<N>.xml (N = Combo_Colors Sequence; LAM_Gallardo_05
+    1, 4, 9 of 9 colours: 0.8). `read(name)` -> bytes or None. Relative to the finish default (manufacturer_colors; Shared.zip
+    ShaderSettings/Normal.xml body). EXPANDED_GARAGE_PAINT_SCALE=off: none."""
+    import os
+    import re
+    if os.environ.get("EXPANDED_GARAGE_PAINT_SCALE") == "off":
+        return {}
+    out = {}
+    for sequence in range(1, 256):
+        raw = read(f"/colorshadersettings{sequence}.xml")
+        if raw is None:
+            continue
+        body = re.search(r"<body>(.*?)</body>", raw.decode("utf-8-sig", "replace"), re.S | re.I)
+        value = body and re.search(r'<PaintScale\s+value\s*=\s*"([^"]+)"', body.group(1), re.I)
+        if value:
+            scale = float(value.group(1))
+            if 0 < scale <= 4:
+                out[sequence] = scale
+    return out
+
+
+def matte_paint(member):
+    name = member.rsplit("/", 1)[-1]
+    return member.startswith(PAINT_FOLDERS) and "matt" in name and not any(w in name for w in ("carbon", "liver"))
+
+
+def matte_colors(read):
+    """Sequences whose ColorShaderSettings<N>.xml body has FresnelScalar 0: no clear-coat reflection, the
+    Shared ShaderSettings/Matte.xml finish (FH1 FOR_FocusRS500_10 colour 1). EXPANDED_GARAGE_MATTE_PAINT=off: none."""
+    import os
+    import re
+    if os.environ.get("EXPANDED_GARAGE_MATTE_PAINT") == "off":
+        return set()
+    out = set()
+    for sequence in range(1, 256):
+        raw = read(f"/colorshadersettings{sequence}.xml")
+        if raw is None:
+            continue
+        body = re.search(r"<body>(.*?)</body>", raw.decode("utf-8-sig", "replace"), re.S | re.I)
+        value = body and re.search(r'<FresnelScalar\s+value\s*=\s*"([^"]+)"', body.group(1), re.I)
+        if value and float(value.group(1)) == 0.0:
+            out.add(sequence)
+    return out
+
+
 def unpack_rgb(value):
     return ((value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF)
 
@@ -137,7 +266,7 @@ def unpack_rgb(value):
 LIVERY_MATERIAL = "exterior_misc/carpaint_livery.materialbin"
 
 
-def manufacturer_colors(colors, available, stripes=None, livery=False):
+def manufacturer_colors(colors, available, stripes=None, livery=False, owner=None, payloads=None):
     """colors: Combo_Colors rows (Sequence, RGB, Metallic). Returns (bytes, receipt). `livery`: every colour also
     carries the race livery in slot 2 (flag 2, the paint RGB, exterior_misc/carpaint_livery), as native race
     cars do; the game draws the carbin's livery models (material flag 2) only for such a colour."""
@@ -147,11 +276,37 @@ def manufacturer_colors(colors, available, stripes=None, livery=False):
     payload = bytearray([len(rows)])
     receipt = []
     for row in rows:
-        rgb = unpack_rgb(int(row["RGB"]))
-        member = nearest_material(rgb, bool(row["Metallic"]), available)
+        rgb = swatch = unpack_rgb(int(row["RGB"]))
+        brightness, highlight = relative_finish(row)
+        local = None
+        if (owner and payloads is not None and LIBRARY is not None
+                and os.environ.get("EXPANDED_GARAGE_PAINT_FINISH") != "library"
+                and (abs(brightness - 1) > 1e-3 or abs(highlight - 1) > 1e-3)):
+            # Own material per colour (fh4-factory-paint-audit): the swatch's native paint with the source's
+            # brightness and highlight, in the car's archive, as native CAP_T1_13 and ALF_8C_HE_08 carry theirs.
+            template = nearest_material(swatch, bool(row["Metallic"]), available, matte=bool(row.get("Matte")))
+            made = local_material(template, brightness, highlight)
+            if made is not None:
+                entry_name = f"{LOCAL_FOLDER}/factory_{row['Sequence']:03d}.materialbin"
+                payloads[entry_name] = made[0]
+                local = (f"Game:\\Media\\Cars\\{owner}\\" + entry_name.replace("/", "\\"), template, made[1])
+        # PaintScale is relative to the finish's own default (FM4/FH1 Shared ShaderSettings: Normal.xml 1.0,
+        # Metallic.xml 0.5): FH1 writes 0.5 into every plain metallic's file, and FM4 LAM_Gallardo_05 Giallo Fly's
+        # 0.8 draws it 1.6 times brighter than a plain metallic, not darker (fh4-factory-paint-audit VERDICT.md:
+        # read against 1.0, 68 of 79 colours took a darker paint). With an own material (above) the paint itself
+        # carries the scale; otherwise (EXPANDED_GARAGE_PAINT_FINISH=library) only a darker library paint is
+        # reachable (a brighter one clips) and brighter ones keep the swatch's paint.
+        scale = brightness
+        if scale < 1.0 and local is None:
+            rgb = scaled_rgb(rgb, scale)
+        member = local[1] if local else nearest_material(rgb, bool(row["Metallic"]), available,
+                                                          matte=bool(row.get("Matte")))
         stripe = (stripes or {}).get(row["Sequence"])
-        slots = [(0x1d, rgb, member)]
+        slots = [(0x1d, rgb, local[0] if local else member)]
         entry = {"sequence": row["Sequence"], "rgb": list(rgb), "metallic": bool(row["Metallic"]),
+                 **({"matte": True} if row.get("Matte") else {}),
+                 **({"paint_scale": row["PaintScale"], "relative_scale": round(scale, 4)} if "PaintScale" in row else {}),
+                 **({"local": {"path": local[0], **local[2]}} if local else {}),
                  "material": member, "material_rgb": palette()[member]["rgb"]}
         if stripe is not None:
             stripe_member = nearest_material(stripe, False, available)
@@ -162,7 +317,7 @@ def manufacturer_colors(colors, available, stripes=None, livery=False):
             entry["livery"] = LIVERY_MATERIAL
         payload.append(len(slots))
         for flag, colour, art in slots:
-            path = (LIBRARY_PREFIX + art.replace("/", "\\")).encode("ascii")
+            path = (art if art.startswith("Game:") else LIBRARY_PREFIX + art.replace("/", "\\")).encode("ascii")
             if len(path) > 255:
                 raise ValueError(f"Paint material path too long: {art}")
             payload += struct.pack("<I3fB", flag, *(c / 255 for c in colour), len(path)) + path
@@ -172,8 +327,11 @@ def manufacturer_colors(colors, available, stripes=None, livery=False):
     return bundle([Chunk("MNCL", (1, 1), bytes(payload))]), receipt
 
 
-def read_manufacturer_colors(data, *, include_stripes=False):
-    """Parse a generated file back into [(rgb floats, library member)]."""
+def read_manufacturer_colors(data, *, include_stripes=False, owner=None):
+    """Parse a generated file back into [(rgb floats, library member)]. With `owner` (the car's archive stem) the
+    primary slot may name the car's own paint (manufacturer_colors local): its member is returned as
+    `self:<archive member>`, e.g. self:materials/carcolors/factory_004.materialbin."""
+    own = f"Game:\\Media\\Cars\\{owner}\\".casefold() if owner else None
     if data[:4] != b"burG" or data[20:24] != b"LCNM":
         raise ValueError("Unexpected ManufacturerColors bundle")
     offset, size = struct.unpack_from("<II", data, 20 + 12)
@@ -189,11 +347,14 @@ def read_manufacturer_colors(data, *, include_stripes=False):
             o += 17
             path = payload[o:o + length].decode("ascii")
             o += length
-            if flag != (0x1d if slot == 0 else 2) or not path.casefold().startswith(LIBRARY_PREFIX.casefold()):
+            local = own is not None and slot == 0 and path.casefold().startswith(own)
+            if flag != (0x1d if slot == 0 else 2) or not (local or path.casefold().startswith(LIBRARY_PREFIX.casefold())):
                 raise ValueError("Invalid ManufacturerColors paint slot")
             if not all(0 <= v <= 1 for v in rgb):
                 raise ValueError("Invalid ManufacturerColors swatch RGB")
-            if slot == 0 or include_stripes:
+            if local:
+                result.append((tuple(rgb), "self:" + path[len(own):].replace("\\", "/").lower()))
+            elif slot == 0 or include_stripes:
                 result.append((tuple(rgb), path[len(LIBRARY_PREFIX):].replace("\\", "/").lower()))
     if payload[o:] not in (b"", b"\0\0"):
         raise ValueError("Trailing ManufacturerColors bytes")

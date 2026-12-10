@@ -9,7 +9,7 @@ class Family:
     table: str
     part_type: int
     prefixes: tuple
-    first_label: int
+    first_label: int | None
     race_label: int | None = None
 
 
@@ -19,11 +19,19 @@ FAMILIES = (
     Family("List_UpgradeCarBodyHood", 36, ("hood",), 108),
     Family("List_UpgradeCarBodySideSkirt", 37, ("skirtl", "skirtr"), 82),
     Family("List_UpgradeRearWing", 9, ("wing",), 55, 81),
+    # Roll cage: FM4 `cagerace` (cockpit LOD0, exterior LOD1-5) is the race ChassisStiffness row, PartsStringID
+    # 136 as in FH4 (716 native rows Level 3 / 136, RequiresGraphics 1); the stock and street rows have no model.
+    # Native carbins bind rollCage_a to group 41 (AUD_TTRS_10, AUD_TTS_15, FOR_FiestaST_14;
+    # fh4-swap-cage-audit). EXPANDED_GARAGE_ROLL_CAGE=off: no cage, as before.
+    *((Family("List_UpgradeCarBodyChassisStiffness", 41, ("cage",), None, 136),)
+      if os.environ.get("EXPANDED_GARAGE_ROLL_CAGE") != "off" else ()),
 )
+CAGE = "List_UpgradeCarBodyChassisStiffness"
 REAR_BUMPER = "List_UpgradeCarBodyRearBumper"
 EXHAUST_PREFIXES = ("exhaust", "exhaustl", "exhaustr")
 VIEW_ONLY = {"speed_min", "speed_max", "speed_mid", "tach_min", "tach_max", "tach_mid",
-             "fuel_min", "fuel_max", "fuel_mid", "boost_min", "boost_max", "boost_mid", "cagerace"}
+             "fuel_min", "fuel_max", "fuel_mid", "boost_min", "boost_max", "boost_mid",
+             *(("cagerace",) if os.environ.get("EXPANDED_GARAGE_ROLL_CAGE") == "off" else ())}
 
 
 @dataclass(frozen=True)
@@ -66,7 +74,7 @@ class NativeCarSceneContract:
                     self.unresolved.append({"table": family.table, "id": row["Id"], "reason": "invalid FM4 part label"})
                     continue
                 label = int(field)
-                delta = label - family.first_label
+                delta = label - family.first_label if family.first_label is not None else -1
                 if family.race_label == label:
                     suffix = "race"
                 elif 0 <= delta < 26:

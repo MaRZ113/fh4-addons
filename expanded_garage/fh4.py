@@ -21,7 +21,8 @@ from .fh4_scene_contract import NativeCarSceneContract
 from .fh4_runtime_rig import NativeRuntimeRigCompiler, modelbin_view, verify_skeleton
 from . import fh4_ao_volume, fh4_dirt, fh4_driver_rig, fh4_livery, fh4_paint, fh4_wheel_model
 from .fh4_granny_animation import verify_gauge_graph
-from .fh4_material_contract import DEFROST_SHEET, STRIPE_ART, MaterialUse, canonical, surface_binding
+from . import fh1_effects
+from .fh4_material_contract import SHARED_BRAKE, DEFROST_SHEET, STRIPE_ART, MaterialUse, canonical, surface_binding
 from .fh4_motion import GAUGES
 from .fh4_wheel_transform import WheelTransformCompiler
 from . import fh4_vehicle_systems as systems
@@ -194,7 +195,7 @@ CATEGORY_RULES = (
     (r"^bumperf", "BumperF"), (r"^bumperr", "BumperR"), (r"^hood", "Hood"), (r"^trunk", "Trunk"),
     (r"^skirt", "SideSkirts"), (r"^wing", "Trunk"), (r"^mirror|^door", "Doors"), (r"^body", "Platform"),
     (r"^seat", "Seats"), (r"_min", "Gauges"), (r"pillar", "Pillar"), (r"^interior", "InteriorLOD"),
-    (r"^steering", "Dash"), (r"^plate", "Plate"),
+    (r"^steering", "Dash"), (r"^plate", "Plate"), (r"^cage", "Floor"),   # rollCage_a: scene/Interior/Floor
 )
 
 
@@ -651,8 +652,20 @@ def popup_skipped(names):
     return {n for n in names if n.endswith(drop) and n[:-len(drop)] + other in names}
 
 
+def shared_brake_model(src):
+    """FM2 brakes come from the game-wide Media/Brakes library (<size>_caliper_<pistons>.rmb.carbin,
+    <size>_rotor_<type>.rmb.carbin; FM2_M20b_Pilot.stage_fm2.brake_parts), UV-mapped to the shared
+    Media/Cars/Shared/rotor0 maps, not to the car's nodamage atlas: on that atlas SEA_5_CupraGT_05 discs and calipers
+    showed its XBOX livery art (audit fh4-fm2-livery-brakes-audit). FM3/FM4/FH1 brakes are the car's own
+    <car>_caliperLF_LOD0.carbin parts drawn on its atlas. EXPANDED_GARAGE_FM2_SHARED_BRAKES=atlas: as before."""
+    member = src.get("member", "").casefold()
+    return (src.get("role") in ("caliper", "rotor") and "/" not in member and member.endswith(".rmb.carbin")
+            and os.environ.get("EXPANDED_GARAGE_FM2_SHARED_BRAKES") != "atlas")
+
+
 def load_draws(root, src, *, source_game="fm4"):
     arrays = root / src["arrays"]
+    shared_brake = shared_brake_model(src)
     if src["arrays"] != f'geometry/{src["raw"]}.npz' or sha256(arrays) != src["arrays_sha256"]:
         raise ValueError(f"Invalid array resource for {src['member']}")
     popups = popup_skipped(section["name"] for section in src["components"])
@@ -668,7 +681,7 @@ def load_draws(root, src, *, source_game="fm4"):
                 normals = vertices[p["normal"]][ids]
                 role = src["role"]
                 kind = "exterior" if role.startswith("exterior") else "brake" if role in ("caliper", "rotor") else role
-                label = draw["material"]
+                label = SHARED_BRAKE if shared_brake else draw["material"]
                 if source_game == "fh1" and kind == "cockpit":
                     if section["name"] in FH1_GAUGE_POSES and label.casefold() == "gauge_emissive":
                         label = "gauge_needle"
@@ -888,6 +901,7 @@ def exterior_overlap(draws, keys):
 # .scratch/fh4-wiper-pillar-audit). The coinciding triangles go to a model without bit 4: the cockpit cameras
 # (32) still draw the cabin copy, every other view only the body's.
 BODY_SHELL_DRAW = 34
+IMPACT_MASK_GAMES = ("fh1", "fm4", "fm3", "fm2")   # fh1_effects.impact_mask from the damage atlas pair
 BODY_SHELL_SUFFIX = "_bodyshell"
 
 
@@ -1297,6 +1311,31 @@ def cockpit_atlas_parameters(library, atlas_path, scales=None):
     return out
 
 
+def wood_parameters(root, ir, alias, library):
+    """({(CABIN_WOOD, material): (version, MTPR)}, {member: swatchbin}): the car's wood.xds on the textured cabin
+    shader, times the source cockpit_wood texel scale. Empty without the texture or with
+    EXPANDED_GARAGE_COCKPIT_WOOD=off (the plain fallback)."""
+    if library is None or os.environ.get("EXPANDED_GARAGE_COCKPIT_WOOD") == "off":
+        return {}, {}
+    from . import fh4_mtpr, fh4_source_atlas
+    from .fh4_material_contract import CABIN_WOOD, CABIN_WOOD_GLOSS, COCKPIT_ATLAS_MATERIAL
+    textures = fh4_source_atlas.Textures(root, ir, alias)
+    diffuse = textures.swatch("/wood.xds", "diff")
+    if diffuse is None:
+        return {}, {}
+    scale = cockpit_texel_scales(raw_member(root, ir, "/shadersettings.xml"),
+                                 ir["vehicle"].get("source_game", "fm4")).get("wood", 1.0)
+    member = COCKPIT_ATLAS_MATERIAL + ".materialbin"
+    body, version = library_mtpr(library, member)
+    patched = fh4_mtpr.patch(body, {
+        "CH1DiffColTextureSwitchBool": 1, "CH1NormalMapSwitchBool": 0, "CH1LocalAOSwitchBool": 0,
+        "CH1OpacityMaskSwitchBool": 0, "DiffuseColorGroupColorParam": (1.0, 1.0, 1.0, 1.0),
+        "GlossA_floatVal": CABIN_WOOD_GLOSS, "GlossB_floatVal": CABIN_WOOD_GLOSS,
+        "DiffTintColorParam": (*(min(1.0, max(0.0, scale)),) * 3, 1.0)}, version)
+    block = fh4_mtpr.set_textures(patched, {ATLAS_DIFFUSE: diffuse}, version)
+    return {(CABIN_WOOD, member): (tuple(version), block)}, dict(textures.payloads)
+
+
 def make_models(root, ir, identity, library):
     rows = ir["sections"]["physics"]["data"]["tables"]
     points = systems.hardpoints(root, ir)
@@ -1446,6 +1485,17 @@ def make_models(root, ir, identity, library):
         from . import fh4_lamp_layers
 
         fh4_lamp_layers.separate_rear_lamps(grouped["exterior"])
+    # Cabin wood with the car's own texture (wood_parameters), on the cockpit models and their exterior-view copies.
+    wood_entries, wood_payloads = wood_parameters(root, ir, identity["media_name"], library)
+    if wood_entries:
+        from .fh4_material_contract import CABIN_WOOD
+        car_parameters.update(wood_entries)
+        texture_payloads.update(wood_payloads)
+        wood_binding = surface_binding(CABIN_WOOD, "cockpit", "")
+        for kind in ("cockpit", "exterior"):
+            for key, draws in grouped[kind].items():
+                draws[:] = [replace(d, source_material=CABIN_WOOD, target_material=wood_binding.member)
+                            if d.source_material.casefold() == "wood" else d for d in draws]
     # Cabin badges get their own MatI label, on the cockpit models and on their exterior-view copies.
     from .fh4_material_contract import CABIN_BADGE, COCKPIT_EXTERIOR_PARTS as _BODY_PARTS
     if os.environ.get("EXPANDED_GARAGE_CABIN_BADGE") != "atlas":
@@ -1582,12 +1632,17 @@ def make_models(root, ir, identity, library):
     for part, entries in paint_area.items():
         component_parameters.setdefault(part, {}).update(entries)
     wiper_report["paint_area"] = sorted("/".join(part) for part in paint_area)
+    # FM4 active rear wings (CarAnimationEvents.xml RearWing) on the native active-aero graph.
+    from . import fh4_aero
+    aero_rigs, aero_conditions, aero_report = fh4_aero.rig_wing(root, ir, grouped)
     attachments, animation_payloads, motion = native_rig.bind_motion(aliases,ir,bones,points,grouped,popups=popups,
-                                                                     wipers=wipers)
+                                                                     wipers=wipers, aero=(aero_rigs, aero_conditions))
+    motion["aero_fit"] = aero_report
     motion["popup_fit"] = popup_report
     motion["wiper_fit"] = wiper_report
     motion["lamp_detail"] = lamp_detail_report   # build report only (fh4_source_atlas.textured_lamps)
-    popup_keys = {lamp["key"] for lamp in popups.values()}
+    popup_keys = {lamp["key"] for lamp in popups.values()} | ({rig["key"] for rig in aero_rigs.values()}
+                                                              if motion.get("aero") else set())
     if not any(bone.name == "boneSteeringWheelSpindle" for bone in bones):
         reasons = [item["reason"] for item in motion.get("unresolved", []) if item.get("role") == "steering"]
         raise ValueError("Driver anchors need the steering spindle bone: "
@@ -1799,12 +1854,17 @@ def make_models(root, ir, identity, library):
                         emit(kind, key + LIVERY_MODEL, livery, attachment=attachments.get(key),
                              component=key.casefold(), view_key=key, mesh_bone=animated)
         paint = None
-        colors = rows_for(rows, "Combo_Colors") if "Combo_Colors" in rows else []
+        colors = livery_colors(root, ir, rows_for(rows, "Combo_Colors")) if "Combo_Colors" in rows else []
         if colors:
             stripes = None
             if source_game == "fh1":
                 from .fh1_effects import factory_stripes
-                stripes = factory_stripes(root, ir, aliases, grouped["exterior"], colors)
+                # FH1 authors each colour's stripe (Combo_Colors_Exceptions HasStripe/ColorStripe): the texel
+                # estimate missed DOD_ChallengerSRT8392_12 and FOR_ShelbyGT500_13 entirely and put 83 levels off
+                # (and 11 stripes too many) on MIN_Coopers_11 (fh4-factory-paint-audit VERDICT.md).
+                stripes = fh1_effects.authored_stripes(root, ir, grouped["exterior"])
+                if stripes is None:
+                    stripes = factory_stripes(root, ir, aliases, grouped["exterior"], colors)
             elif os.environ.get("EXPANDED_GARAGE_FACTORY_STRIPES") != "fh1":
                 # FM4/FM3 bodies are paint x atlas: the stripe overlay's colour is the atlas colour under it, per
                 # paint combination (BaseTexture). Without slot 2 the carpaint_livery stripe took the paint colour,
@@ -1816,8 +1876,17 @@ def make_models(root, ir, identity, library):
             # without it the livery models never drew, in Autoshow or the garage (owner, livery-03).
             livery = race_livery(ir, root) and os.environ.get("EXPANDED_GARAGE_LIVERY_SLOT") != "off"
             fh4_paint.LIBRARY = library
-            payloads["ManufacturerColors.bin"], paint = fh4_paint.manufacturer_colors(colors, set(available), stripes,
-                                                                                      livery=livery)
+            # FM4 per-colour body finish (ColorShaderSettings<Sequence>.xml): the colour scale.
+            finishes = ({} if os.environ.get("EXPANDED_GARAGE_PAINT_SCALE") == "off"
+                        else fh4_paint.finish_settings(lambda name: raw_member(root, ir, name)))
+            colors = [{**c, "Finish": finishes[c["Sequence"]],
+                       **({"PaintScale": finishes[c["Sequence"]]["PaintScale"]}
+                          if "PaintScale" in finishes[c["Sequence"]] else {})}
+                      if c["Sequence"] in finishes else c for c in colors]
+            matte = fh4_paint.matte_colors(lambda name: raw_member(root, ir, name))
+            colors = [{**c, "Matte": True} if c["Sequence"] in matte else c for c in colors]
+            payloads["ManufacturerColors.bin"], paint = fh4_paint.manufacturer_colors(
+                colors, set(available), stripes, livery=livery, owner=identity["media_name"], payloads=payloads)
         wheel = [d for draws in grouped["wheel"].values() for d in draws]
         wheel_model = None
         if wheel and os.environ.get("EXPANDED_GARAGE_WHEELS", "native") == "carbin":
@@ -1943,9 +2012,12 @@ def make_models(root, ir, identity, library):
     payloads.update(fh4_dirt.members(
         dirt_draws, windscreen,
         [(c["origin_m"], c["radius_m"], c["width_m"]) for c in corners.values()], driver_side, wipers=wipers))
-    if source_game == "fh1":
+    # Every Xbox 360 source ships the pristine/damaged atlas pair FH1's mask is estimated from (FM4 246 cars,
+    # FM2/FM3 145: none had an impactMask; .scratch/fm4-transfer-audit). EXPANDED_GARAGE_IMPACT_MASK=fh1: FH1 only.
+    impact_games = ("fh1",) if os.environ.get("EXPANDED_GARAGE_IMPACT_MASK") == "fh1" else IMPACT_MASK_GAMES
+    if source_game in impact_games:
         from .fh1_effects import impact_mask
-        payloads.update(impact_mask(root, ir, aliases))
+        payloads.update(impact_mask(root, ir, aliases, strict=source_game == "fh1"))
     if points:
         authored = {"carLocator_" + point.name for point in points.values()}
         extra, driver_rig["locators"] = fh4_driver_rig.transferred_locators(
@@ -1976,8 +2048,14 @@ def make_models(root, ir, identity, library):
         for part, name in ((0, "headlightL"), (1, "headlightR"), (2, "taillightL"), (3, "taillightR")):
             if part not in view_points and "carLocator_" + name in fitted:
                 view_points[part] = systems.Hardpoint(name, tuple(fitted["carLocator_" + name]), "donor-fit", part)
-        avpins, driver_rig["autovista"] = fh4_driver_rig.autovista(view_points, locator_names, driver_side,
-                                                                    popups=bool(popups))
+        anchor = None
+        if motion.get("aero"):
+            # The wing pins sit beside the wing's top at rest: the moving part with the widest span.
+            wing_key = max(aero_rigs, key=lambda k: aero_rigs[k]["span_m"])
+            anchor = aero_rigs[wing_key]["top"]
+        avpins, driver_rig["autovista"] = fh4_driver_rig.autovista(
+            view_points, locator_names, driver_side, popups=bool(popups),
+            rear_doors=fh4_driver_rig.four_door(ir["vehicle"]["media_name"]), aero_anchor=anchor)
         # Bisection (visual-48): the Integra, which gets no .avpins (right-hand drive), shows rain drops; the
         # SX4 and RUF, which do, never did. EXPANDED_GARAGE_AUTOVISTA=off ships none.
         if os.environ.get("EXPANDED_GARAGE_AUTOVISTA") == "off":
@@ -2267,17 +2345,72 @@ RACE_LIVERY_BADGE = "race_livery_badge"
 LIVERY_MODEL = "livery"
 
 
+# FM2 paints its full-colour liveries over a hot-pink placeholder stock colour (Combo_Colors RGB 0xff0090:
+# SEA_5_CupraGT_05, AUD_1_R8_02, DOD_58_ViperGTSR_01, DOD_77_ViperACR_05, POR_22_996GT3Cup_03,
+# POR_23_911GT3RSR_04, POR_57_996GT3Cup_02; no other FM2 car uses it). The adapted Data_Car.HasRaceLivery is the
+# FM4 compatibility donor's (KOE_CCGT_08: 1, the Porsche Cups' donors: 0), so it is not FM2 evidence.
+FM2_LIVERY_MARKER = 0xff0090
+LIVERY_GROUND = {}
+
+
+def fm2_livery_marker(ir):
+    if ir.get("vehicle", {}).get("source_game") != "fm2" or os.environ.get("EXPANDED_GARAGE_FM2_LIVERY") == "donor":
+        return False
+    tables = ir.get("sections", {}).get("physics", {}).get("data", {}).get("tables", {})
+    return any(isinstance(r.get("record", {}).get("RGB"), int) and r["record"]["RGB"] & 0xffffff == FM2_LIVERY_MARKER
+               for r in tables.get("Combo_Colors", ()))
+
+
+def livery_ground(root, ir):
+    """The livery's ground colour on the LOD0 body (the most common 32-level colour bin of the body texels under
+    the triangle centroids, averaged): the paint under the livery shell, where the shell leaves the body visible
+    at panel edges and cut-outs. SEA_5_CupraGT_05: black. None when the car has no FM2 marker livery."""
+    key = (ir["vehicle"]["source_game"], ir["vehicle"]["media_name"])
+    if key in LIVERY_GROUND:
+        return LIVERY_GROUND[key]
+    rgb = None
+    if fm2_livery_marker(ir) and race_livery(ir, root) and os.environ.get("EXPANDED_GARAGE_LIVERY_GROUND") != "off":
+        samples = body_texels(root, ir)
+        if samples is not None and len(samples):
+            bins = (samples // 32).astype(np.int32)
+            code = bins[:, 0] * 64 + bins[:, 1] * 8 + bins[:, 2]
+            values, counts = np.unique(code, return_counts=True)
+            mean = samples[code == values[counts.argmax()]].mean(axis=0)
+            rgb = int(round(mean[0])) << 16 | int(round(mean[1])) << 8 | int(round(mean[2]))
+    LIVERY_GROUND[key] = rgb
+    return rgb
+
+
+def livery_colors(root, ir, colors):
+    """Combo_Colors rows with the FM2 livery marker replaced by the livery ground (GameDB and ManufacturerColors.bin
+    alike); the alpha byte and every other field stay."""
+    ground = livery_ground(root, ir)
+    if ground is None:
+        return colors
+    return [{**c, "RGB": (c["RGB"] & ~0xffffff) | ground}
+            if isinstance(c.get("RGB"), int) and c["RGB"] & 0xffffff == FM2_LIVERY_MARKER else c for c in colors]
+
+
 RACE_LIVERY_MIN_TINT = 0.02   # tinted share; below it a HasRaceLivery car has a plain atlas (0-0.1% in the fleet)
 RACE_LIVERY_CHECKED = {}
 
 
 def livery_tint_share(root, ir):
     """Share of the LOD0 body texels (nodamage_LOD0 under `body` / `race_livery`) that tint the paint."""
+    rgb = body_texels(root, ir)
+    if rgb is None:
+        return 1.0
+    lum = rgb @ np.array([0.299, 0.587, 0.114], np.float32)
+    return float(((lum < 200) | (np.ptp(rgb, axis=1) > 40)).mean())
+
+
+def body_texels(root, ir):
+    """RGB of the body atlas under the LOD0 `body` / `race_livery` triangle centroids (None: no atlas or body)."""
     from .fh4_source_atlas import ATLASES, Textures
     textures = Textures(root, ir, ir["vehicle"]["media_name"])
     pixels = next((p for p in (textures.pixels(s) for s in ATLASES["body"]) if p is not None), None)
     if pixels is None:
-        return 1.0
+        return None
     h, w = pixels.shape[:2]
     samples = []
     for model in ir["sections"]["geometry"]["data"]["models"]:
@@ -2288,11 +2421,7 @@ def livery_tint_share(root, ir):
                 uv = d.uv0[d.indices.reshape(-1, 3)].mean(axis=1) % 1
                 samples.append(pixels[np.clip((uv[:, 1] * h).astype(int), 0, h - 1),
                                       np.clip((uv[:, 0] * w).astype(int), 0, w - 1), :3].astype(np.float32))
-    if not samples:
-        return 1.0
-    rgb = np.concatenate(samples)
-    lum = rgb @ np.array([0.299, 0.587, 0.114], np.float32)
-    return float(((lum < 200) | (np.ptp(rgb, axis=1) > 40)).mean())
+    return np.concatenate(samples) if samples else None
 
 
 def race_livery(ir, root=None):
@@ -2308,7 +2437,8 @@ def race_livery(ir, root=None):
     if key in RACE_LIVERY_CHECKED:
         return RACE_LIVERY_CHECKED[key]
     tables = ir.get("sections", {}).get("physics", {}).get("data", {}).get("tables", {})
-    if any(int(r.get("record", {}).get("HasRaceLivery") or 0) for r in tables.get("Data_Car", ())):
+    if fm2_livery_marker(ir) or any(int(r.get("record", {}).get("HasRaceLivery") or 0)
+                                    for r in tables.get("Data_Car", ())):
         # The flag alone is not a livery: FM3 POR_Cayenne_09 carries HasRaceLivery 1 on a plain white body atlas
         # (0% tinted texels; POR_31_911GT3RSR_05 45%) and the white livery shell hid every paint but the mirrors
         # (owner). EXPANDED_GARAGE_LIVERY_CHECK=off: the flag decides.
@@ -2547,6 +2677,18 @@ def atlas_stripe_overlays(root, ir, draws, cache={}):
                 width, height, rgba = codec[0](data)
                 pixels = np.frombuffer(bytes(rgba), np.uint8).reshape(height, width, 4)
                 cache[key] = livery_alpha(pixels) if race else pixels[..., 3]
+                if not race and cache[key] is not None:
+                    # FH1 paints its stripes into each colour's own atlas alpha (DOD_ChallengerSRT8392_12
+                    # nodamageBlack/Red/Silver/Grey: 22.7% opaque, nodamage 15.9%; the body shader lerps PaintColor to
+                    # StripeColor by it). The overlay covers every colour's stripe; slot 2 shows it per colour.
+                    for stem in fh1_effects.stripe_atlases(root, ir):
+                        other = raw_member(root, ir, suffix.replace("/nodamage", "/" + stem, 1))
+                        if other is None:
+                            continue
+                        w2, h2, rgba2 = codec[0](other)
+                        if (h2, w2) == cache[key].shape:
+                            cache[key] = np.maximum(cache[key],
+                                                    np.frombuffer(bytes(rgba2), np.uint8).reshape(h2, w2, 4)[..., 3])
         return cache[key]
 
     out = []
@@ -3009,9 +3151,16 @@ def validate_zip(blob, name, car_id, *, trial=None):
         used.update(fh4_livery.verify(lambda n: archive.read(n), names))
         used.update(fh4_dirt.verify(lambda n: archive.read(n), names))
         if "manufacturercolors.bin" in names:
-            if not fh4_paint.read_manufacturer_colors(archive.read(names["manufacturercolors.bin"])):
+            palette_rows = fh4_paint.read_manufacturer_colors(archive.read(names["manufacturercolors.bin"]), owner=aliases)
+            if not palette_rows:
                 raise ValueError("Empty ManufacturerColors.bin")
             used.add("manufacturercolors.bin")
+            for _, member in palette_rows:
+                if member.startswith("self:"):
+                    own = member[len("self:"):]
+                    if own not in names or not {b["tag"] for b in geometry.blobs(archive.read(names[own]))} >= {"MATL", "MTPR"}:
+                        raise ValueError(f"ManufacturerColors names a missing or invalid own paint {own}")
+                    used.add(own)
         wheel_member = fh4_wheel_model.wheel_path(aliases)
         wheel_model = False
         if wheel_member in names:

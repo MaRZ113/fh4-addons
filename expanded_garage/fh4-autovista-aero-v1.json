@@ -1,0 +1,15 @@
+{
+ "format": "fh4-autovista-aero-v1",
+ "donor": "POR_911TurboS_14",
+ "donor_sha256": "15bb1d227a92582775e0c841e2cf886a7211850265cb26566bdea95719148e98",
+ "wing_locator": [
+  -0.0,
+  0.83102,
+  -2.16024
+ ],
+ "initial_state": "ActiveAeroClosed",
+ "pins": [
+  "<PointOfInterest Name=\"CloseActiveAero\" IconPath=\"Pin_Deactivate\" IconType=\"CarInteraction\" Icon=\"LowerWing\" TutorialAudioID=\" \" TutorialTextID=\" \" AutovistaLite=\"1\">\n    <PreConditions>\n      <UnSet State=\"InitialExperience\" OverrideMode=\"Add\" />\n      <UnSet State=\"InsideCar\" OverrideMode=\"Add\" />\n      <UnSet State=\"ActiveAeroClosed\" OverrideMode=\"Add\" />\n      <UnSet State=\"InEngineView\" OverrideMode=\"Add\" />\n    </PreConditions>\n    <Visibility Enabled=\"1\" Locator=\"root\">\n      <Pos X=\"0.420000\" Y=\"0.862000\" Z=\"-2.160000\" />\n      <Axis Yaw=\"-189.000000\" Pitch=\"0.000000\" />\n      <Apex Yaw=\"96.800003\" Pitch=\"180.000000\" />\n      <ActiveApex Yaw=\"90.800003\" Pitch=\"174.000000\" />\n      <MidApex Yaw=\"93.800003\" Pitch=\"177.000000\" />\n      <Distance NearRadius=\"10.000000\" MidRadius=\"10.050000\" FarRadius=\"10.100000\" />\n      </Visibility>\n    <Action Cinematic=\"closeaero\" ShouldHideUI=\"0\" RestoreAnimationState=\"0\" FadeOutUITransition=\"0\" SceneName=\" \">\n      <SetView Name=\" \" TransitionLocator=\" \" TransitionPoint.x=\"0.000000\" TransitionPoint.y=\"0.000000\" TransitionPoint.z=\"0.000000\" TransitionPoint.w=\"0.000000\" />\n    </Action>\n    <PostConditions>\n      <Set State=\"ActiveAeroClosed\" OverrideMode=\"Add\" />\n    </PostConditions>\n  </PointOfInterest>",
+  "<PointOfInterest Name=\"OpenActiveAero\" IconPath=\"Pin_Activate\" IconType=\"CarInteraction\" Icon=\"RaiseWing\" TutorialAudioID=\" \" TutorialTextID=\" \" AutovistaLite=\"1\">\n    <PreConditions>\n      <UnSet State=\"InitialExperience\" OverrideMode=\"Add\" />\n      <UnSet State=\"InsideCar\" OverrideMode=\"Add\" />\n      <Set State=\"ActiveAeroClosed\" OverrideMode=\"Add\" />\n      <UnSet State=\"InEngineView\" OverrideMode=\"Add\" />\n    </PreConditions>\n    <Visibility Enabled=\"1\" Locator=\"root\">\n      <Pos X=\"0.420000\" Y=\"0.815000\" Z=\"-2.160000\" />\n      <Axis Yaw=\"-189.000000\" Pitch=\"0.000000\" />\n      <Apex Yaw=\"97.000000\" Pitch=\"180.000000\" />\n      <ActiveApex Yaw=\"91.000000\" Pitch=\"174.000000\" />\n      <MidApex Yaw=\"94.000000\" Pitch=\"177.000000\" />\n      <Distance NearRadius=\"10.000000\" MidRadius=\"10.050000\" FarRadius=\"10.100000\" />\n      </Visibility>\n    <Action Cinematic=\"openaero\" ShouldHideUI=\"0\" RestoreAnimationState=\"0\" FadeOutUITransition=\"0\" SceneName=\" \">\n      <SetView Name=\" \" TransitionLocator=\" \" TransitionPoint.x=\"0.000000\" TransitionPoint.y=\"0.000000\" TransitionPoint.z=\"0.000000\" TransitionPoint.w=\"0.000000\" />\n    </Action>\n    <PostConditions>\n      <UnSet State=\"ActiveAeroClosed\" OverrideMode=\"Add\" />\n    </PostConditions>\n  </PointOfInterest>"
+ ]
+}

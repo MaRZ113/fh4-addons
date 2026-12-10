@@ -323,13 +323,16 @@ def audit_catalogue(candidate, identity, scene, scene_contract, native=None, tir
     for group in scene["groups"]:
         kind = group["type"]
         table = TYPE_TO_TABLE[kind]
+        modelled = {item["id"] for binding in group["shared"] for item in binding["ids"]}
         for part in group["upgrades"]:
             row, = candidate.execute(f"SELECT * FROM {ident(table)} WHERE Id=?", (part["id"],)).fetchall()
+            # The bare stock entry of the roll cage group has no model and RequiresGraphics=0 (AUD_TTRS_10 1220000).
+            graphics = int(kind != 41 or part["id"] in modelled)
             # Wing uses Ordinal in the catalogue and -1 in the serialized parent field.
             parent, target, native_parent = (("Ordinal", identity["car_id"], -1) if kind == 9 else
                                              ("CarBodyID", identity["body_id"], identity["body_id"]))
             if (row[parent], row["IsStock"], row["Level"], row["RequiresGraphics"], part["parent"]) != (
-                    target, int(part["stock"]), part["level"], 1, native_parent):
+                    target, int(part["stock"]), part["level"], graphics, native_parent):
                 raise ValueError(f"GameDB upgrade parent or flags differ: {table}/{part['id']}")
             seen.add((kind, part["id"]))
     if seen != expected.keys():

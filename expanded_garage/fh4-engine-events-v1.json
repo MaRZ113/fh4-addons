@@ -1,0 +1,1580 @@
+{
+ "events": {
+  "343_Warthog_15": {
+   "bov": [],
+   "transmission": "Transmission_AutomaticStreet_Front",
+   "turbo": "TURBO_Race"
+  },
+  "ACU_IntegraR_01": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "ACU_NSX_16": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_ProductionSupercar_C"
+  },
+  "AC_Class10_15": {
+   "bov": [],
+   "transmission": "Transmission_PaddleRace_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "AH_3000_65": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "ALF_33Stradale_68": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "ALF_4C_14": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified_C"
+  },
+  "ALF_8C_08": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "ALF_GTA_65": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "ALF_Giulia_16": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "ALF_P3_34": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "ALF_Stelvio_18": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "AMC_JavelinAMX_71": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "ARI_Atom_13": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "ARM_GurkhaFF_14": {
+   "bov": [],
+   "transmission": "Transmission_AutomaticStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "AST_DB11_17": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "AST_DB4GTZagato_60": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "AST_DBR1_58": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "AST_DBS_09": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "AST_V12VantageS_14": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "AST_V8Vantage_77": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "AST_Vanquish_13": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "AST_VantageGT12_16": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "AST_Vulcan_16": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "AUD_4_90quattro_89": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Race"
+  },
+  "AUD_67_S3Saloon_14": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Race"
+  },
+  "AUD_R8V10Plus_16": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "AUD_RS3_11": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "AUD_RS4Avant_13": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "AUD_RS4_06": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "AUD_RS6_15": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "AUD_S3Sedan_15": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_ProductionStreet_C"
+  },
+  "AUD_SportQuattro_83": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "AUS_FX4_64": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "BEN_8Litre_31": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "BEN_ContinentalGTS_13": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "BMW_507_59": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "BMW_5_125i_14": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Race"
+  },
+  "BMW_92_M3GTR_09": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Race"
+  },
+  "BMW_E36M3_97": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "BMW_E46M3_05": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "BMW_Isetta_62": {
+   "bov": [],
+   "transmission": "Transmission_AutomaticStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "BMW_M1_81": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified_B"
+  },
+  "BMW_M3E30_91": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "BMW_M3E92_08": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "BMW_M3GTS_10": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "BMW_M4GTS_16": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_ProductionStreet_B"
+  },
+  "BMW_M4_14": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet_B"
+  },
+  "BMW_M5_09": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "BMW_M5_12": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "BMW_MCoupe_02": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "BMW_X5M_11": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "BMW_Z4_19": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet_B"
+  },
+  "BMW_Z8Bond_99": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "BMW_i8_15": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Race"
+  },
+  "BOW_NemesisEXR_12": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "BUG_Chiron_17": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "BUG_EB110SS_92": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "BUG_Type35_24": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Race"
+  },
+  "BUG_VeyronSS_11": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "BUI_RegalGNX_87": {
+   "bov": [],
+   "transmission": "Transmission_AutomaticStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "CAD_Eldorado_59": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "CAD_Escalade_12": {
+   "bov": [],
+   "transmission": "Transmission_AutomaticStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "CAN_Maverick_18": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Rear",
+   "turbo": "TURBO_Modified_B"
+  },
+  "CHE_10_CorvetteDP_15": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Rear",
+   "turbo": "TURBO_Race"
+  },
+  "CHE_3_CorvetteC7R_14": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Race"
+  },
+  "CHE_BelAir_57": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "CHE_Camaro1LE_18": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "CHE_CamaroZ28_70": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "CHE_CamaroZL1_17": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "CHE_Camaro_16": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "CHE_Chevelle_70": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "CHE_ColoradoZR2_17": {
+   "bov": [],
+   "transmission": "Transmission_AutomaticStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "CHE_CorvetteZ06_02": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "CHE_CorvetteZ06_15": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "CHE_CorvetteZR1_95": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "CHE_Corvette_53": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "CHE_Corvette_62": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "CIT_2CV_70": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "DAT_2000_69": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "DOD_ChallengerHellcat_15": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "DOD_ChallengerHemi_70": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "DOD_ChargerSRT8_12": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "DOD_DemonFast8_17": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "DOD_SRT4ACR_05": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "EXO_ExocetOffRoad_18": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet_C"
+  },
+  "FER_250GTLusso_63": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "FER_360Challenge_03": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "FER_365GTB4_68": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "FER_458Speciale_15": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "FER_488GTB_16": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "FER_500TR_54": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "FER_512BBLM_78": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "FER_512TR_91": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "FER_575_02": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified_C"
+  },
+  "FER_599GTO_11": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "FER_599XX_10": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified_C"
+  },
+  "FER_812Superfast_18": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Race_C"
+  },
+  "FER_CaliforniaT_15": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "FER_California_09": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified_C"
+  },
+  "FER_Dino246_69": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "FER_F12_13": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "FER_F40Competizione_89": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Rear",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "FER_F40_87": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "FER_F50GT_96": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "FER_F50_95": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "FER_FXXK_16": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "FER_LaFerrari_13": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "FIA_124Spider_17": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "FIA_595SS_68": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "FIA_AbarthPuntoSS_13": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "FIA_DinoCoupe_69": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "FOR_11_F150TrophyTruck_14": {
+   "bov": [],
+   "transmission": "Transmission_3spd_Front",
+   "turbo": "TURBO_Race"
+  },
+  "FOR_2_CapriTurbo_81": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Race"
+  },
+  "FOR_55_FalconFG_16": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Race"
+  },
+  "FOR_55_GTLM_16": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Race_B"
+  },
+  "FOR_Anglia_59": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "FOR_Capri_74": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "FOR_CrownVictoria_10": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "FOR_DoubleDownBJ_32": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "FOR_EscortRS1600_73": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "FOR_EscortRSCosworth_92": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "FOR_F150Raptor_17": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "FOR_FiestaST_14": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "FOR_FocusRS_03": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "FOR_FocusRS_09": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "FOR_FormulaFord_13": {
+   "bov": [],
+   "transmission": "Transmission_PaddleRace_Rear",
+   "turbo": "TURBO_Race"
+  },
+  "FOR_GT40_64": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Rear",
+   "turbo": "TURBO_Modified_B"
+  },
+  "FOR_GT40_66": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "FOR_GT_05": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "FOR_HoonicornV2_65": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "FOR_HooniganEscortCosworth_91": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Race"
+  },
+  "FOR_HooniganF150_77": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Race_B"
+  },
+  "FOR_HooniganFiestaWRC_17": {
+   "bov": [],
+   "transmission": "Transmission_PaddleRace_Front",
+   "turbo": "TURBO_Race"
+  },
+  "FOR_MustangBoss302_69": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "FOR_MustangGT_15": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "FOR_MustangKingCobra_78": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "FOR_MustangRTRSpec5_18": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "FOR_MustangSVTCobraR_93": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "FOR_Phoenix_16": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "FOR_RS200Evolution_87": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Race"
+  },
+  "FOR_RangerRaptor_19": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "FOR_RoadsterBJ_32": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "FOR_SVTRaptor_12": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "FOR_ShelbyGT350R_16": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "FOR_TransitSSV_11": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "FUN_F9_18": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Rear",
+   "turbo": "TURBO_Race"
+  },
+  "GMC_Syclone_92": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "GMC_Vandura_83": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "GTA_Spano_16": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "HEN_VenomGT_12": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "HOL_22_CommodoreVF_17": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Race"
+  },
+  "HOL_HSVGTSR_96": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "HON_2_Civic_14": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Race"
+  },
+  "HON_CivicGRC_16": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "HON_CivicSi_14": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "HON_CivicTypeR_15": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet_C"
+  },
+  "HON_CivicTypeR_18": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "HON_NSXR_05": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "HON_S2000CR_09": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "HON_TrophyTruck_15": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Rear",
+   "turbo": "TURBO_Race"
+  },
+  "HOT_RipRod_17": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Rear",
+   "turbo": "TURBO_Race"
+  },
+  "HOT_TwinMill_69": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Race"
+  },
+  "HUM_H1AlphaOpenTop_06": {
+   "bov": [],
+   "transmission": "Transmission_AutomaticStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "HUM_H1Alpha_06": {
+   "bov": [],
+   "transmission": "Transmission_AutomaticStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "HYU_GenesisCoupe_13": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "JAG_Etype_61": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_C"
+  },
+  "JAG_FTypeProject7_16": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "JAG_Fpace_17": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified_C"
+  },
+  "JAG_XJ220_93": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "JAG_XJS_90": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "JEE_Gladiator_20": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "JEE_Trackhawk_18": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "JEE_WillysMB_45": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "JEE_Wrangler_12": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "KIA_Stinger_18": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "KOE_AgeraRS_17": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_ProductionSupercar_C"
+  },
+  "KOE_One_15": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_ProductionSupercar_B"
+  },
+  "KOE_Regera_16": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_ProductionSupercar_C"
+  },
+  "KTM_XBowGT4_18": {
+   "bov": [],
+   "transmission": "Transmission_PaddleRace_Rear",
+   "turbo": "TURBO_Race"
+  },
+  "KTM_Xbow_13": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "LAM_18_LP5704_14": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "LAM_Bellissima_17": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "LAM_Countach_88": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "LAM_DiabloSV_97": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "LAM_GallardoLP570_11": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "LAM_Huracan_15": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "LAM_LP6704SV_10": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "LAM_LP7004_12": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "LAM_MiuraP400_67": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "LAM_Veneno_13": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "LAN_037Stradale_82": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Race"
+  },
+  "LAN_Fulvia_68": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_C"
+  },
+  "LOC_RallyFighter_14": {
+   "bov": [],
+   "transmission": "Transmission_PaddleRace_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "LOL_10_T163_69": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Rear",
+   "turbo": "TURBO_Race"
+  },
+  "LOT_2Eleven_09": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_C"
+  },
+  "LOT_3Eleven_16": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "LOT_Carlton_89": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "LOT_Eleven_56": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Race"
+  },
+  "LOT_EliseGT1_97": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "LOT_Elise_99": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_C"
+  },
+  "LOT_Esprit_02": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "LOT_EvoraS_11": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "LOT_ExigeS_12": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "LR_RangeRoverSVR_15": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "MAS_Ghibli_14": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "MAZ_55_787B_91": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Rear",
+   "turbo": "TURBO_Race"
+  },
+  "MAZ_MX5_13": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "MAZ_Mazdaspeed3_10": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet_C"
+  },
+  "MAZ_RX3_73": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "MAZ_RX7SpiritR_02": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet_C"
+  },
+  "MAZ_RX7_97": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "MAZ_RX8R3_11": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "MAZ_Twerkstallion_92": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "MCL_720S_18": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "MCL_F1_93": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "MCL_P1_13": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "MCL_Wellington_18": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified_B"
+  },
+  "MER_190E_90": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_C"
+  },
+  "MER_280SL_67": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_C"
+  },
+  "MER_300SL_54": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_C"
+  },
+  "MER_4_E63AMG_15_Alt": {
+   "bov": [],
+   "transmission": "Transmission_PaddleRaceTruck_Front",
+   "turbo": "TURBO_BF_Truck"
+  },
+  "MER_A45AMG_13": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "MER_AMGGT_15": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "MER_C63AMG_12": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified_C"
+  },
+  "MER_ProjectEAT_17": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "MER_SL65AMG_09": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "MER_SSK_29": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "MER_Unimog_17": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_BF_Truck"
+  },
+  "MER_W154_47": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "MG_MGA_58": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "MG_Metro6R4_86": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Rear",
+   "turbo": "TURBO_Modified_B"
+  },
+  "MIN_CooperS_65": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_C"
+  },
+  "MIN_JCWBuggy_18": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_BF_Truck"
+  },
+  "MIN_XRaidCountryman_13": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "MIT_GTO_97": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "MIT_LancerEvoIXMR_06": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet_B"
+  },
+  "MIT_LancerEvoVIGSR_99": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet_B"
+  },
+  "MIT_LancerEvoVIIIMR_04": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet_B"
+  },
+  "MIT_LancerEvoXGSR_08": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_ProductionStreet_B"
+  },
+  "MOR_3Wheeler_14": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Rear",
+   "turbo": "TURBO_Modified_B"
+  },
+  "MRC_CougarEliminator_70": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "MRC_Coupe_49": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "MRS_Minor_53": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "NIS_23_GTRLM_15": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Race_B"
+  },
+  "NIS_240SX_94": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "NIS_370Z_10": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "NIS_78_300ZX_94": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Race"
+  },
+  "NIS_GTR_12": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "NIS_SentraNismo_18": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "NIS_SilviaK_92": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "NIS_SilviaSpecR_00": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "NIS_SkylineGTRVSpecII_02": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Race_B"
+  },
+  "NIS_SkylineGTR_73": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "NIS_SkylineGTSR_87": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "OLD_442_69": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "PAG_Huayra_12": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "PAG_ZondaCinque_09": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "PAG_ZondaR_10": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "PEE_P50_62": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "PLY_AtomicPunkBJ_59": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "POL_RZR1000_15": {
+   "bov": [],
+   "transmission": "Transmission_AutomaticStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "POR_186_959_86": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Rear",
+   "turbo": "TURBO_Race"
+  },
+  "POR_23_917_71": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "POR_34_718RSK_58": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Race"
+  },
+  "POR_356A_56": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "POR_911GT2_12": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "POR_911GT2_95": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "POR_911GT3RS_12": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "POR_911GT3RS_16": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "POR_911TurboS_14": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "POR_911Turbo_82": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "POR_918Spyder_14": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "POR_944Turbo_89": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "POR_996GT1_98": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Race"
+  },
+  "POR_996GT3_04": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "POR_CarreraGT_03": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "POR_CarreraRS_73": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "POR_CaymanGT4_16": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "POR_MecanTurbo_15": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "POR_Panamera_17": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "POR_Raymond_17": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "QUA_Regalia_23": {
+   "bov": [],
+   "transmission": "Transmission_AutomaticStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "REN_5Turbo_80": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "REN_ClioRS_13": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "RJ_37_Pro2Truck_16": {
+   "bov": [],
+   "transmission": "Transmission_3spd_Front",
+   "turbo": "TURBO_Race"
+  },
+  "SAL_S5SRaptor_10": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "SHE_95_MonacoKingCobra_63": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified"
+  },
+  "SHE_CobraDaytona_65": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "SHE_GT500_07": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "SUB_199_WRXSTIVT15r_16": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Race"
+  },
+  "SUB_BRZ_13": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "SUB_Impreza22b_98": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet_C"
+  },
+  "SUB_WRXSTi_11": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet_C"
+  },
+  "TAL_SunbeamLotus_79": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "TOY_1_BajaTruck_93": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Race_C"
+  },
+  "TOY_LandCruiserArctic_16": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "TVR_Cerbera_98": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "TVR_Sagaris_05": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "ULT_EvolutionCoupe_15": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_ProductionSupercar_C"
+  },
+  "VAU_InsigniaVXR_10": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "VIP_91_Viper_13": {
+   "bov": [],
+   "transmission": "Transmission_StickRace_Front",
+   "turbo": "TURBO_Race"
+  },
+  "VIP_Viper_13": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "VOL_242Turbo_83": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "VOL_850_97": {
+   "bov": [],
+   "transmission": "Transmission_AutomaticStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "VOL_IronKnight_16": {
+   "bov": [],
+   "transmission": "Transmission_PaddleRaceTruck_Front",
+   "turbo": "TURBO_BF_Truck"
+  },
+  "VW_Beetle_66": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified_C"
+  },
+  "VW_Class5Bug_69": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Rear",
+   "turbo": "TURBO_Modified_B"
+  },
+  "VW_GTIVR6_98": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified"
+  },
+  "VW_GolfGTi16vMk2_92": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_C"
+  },
+  "VW_GolfR_10": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_ProductionStreet"
+  },
+  "VW_RabbitGTI_84": {
+   "bov": [],
+   "transmission": "Transmission_StickStreet_Front",
+   "turbo": "TURBO_Modified_C"
+  },
+  "VW_TouaregR50_08": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Front",
+   "turbo": "TURBO_Modified_B"
+  },
+  "WM_LykanHyperSport_16": {
+   "bov": [],
+   "transmission": "Transmission_PaddleStreet_Rear",
+   "turbo": "TURBO_ProductionSupercar"
+  },
+  "ZEN_TSRS_19": {
+   "bov": [],
+   "transmission": "Transmission_PaddleRace_Front",
+   "turbo": "TURBO_Race"
+  }
+ },
+ "format": "fh4-engine-events-v1"
+}

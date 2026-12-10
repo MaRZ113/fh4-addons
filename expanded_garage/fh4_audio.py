@@ -21,6 +21,7 @@ nearest in power (`donor`). EXPANDED_GARAGE_SOUND=off ships no sound.
 """
 
 import io
+import json
 import os
 import re
 import struct
@@ -343,8 +344,47 @@ def open_cars(path=AUDIO_GLOBALS):
     return {n.casefold() for n in re.findall(r'EngineName="([^"]+)"', block.group(1))} if block else set()
 
 
-def donor(mapping_text, db, cylinders_id, aspiration_id, power, excluded=frozenset()):
-    """(engineName, granularBank, granularAssets) of the native granular car whose engine matches best."""
+ENGINE_EVENTS = Path(__file__).with_name("fh4-engine-events-v1.json")
+# Stock forced induction that a native car event voices with a production / race turbo branch (List_Aspiration:
+# 2 turbo, 3 twin turbo, 4 quad turbo, 7 turbo and supercharger); naturally aspirated and supercharged engines
+# carry TURBO_Modified*, heard only with a turbo upgrade (fh4-extra-sound-groups-audit).
+TURBO_ASPIRATION = {2, 3, 4, 7}
+
+
+def engine_events(path=ENGINE_EVENTS):
+    """{engineName casefold: {"turbo", "transmission", "bov"}} (research/extract_engine_events.py)."""
+    if os.environ.get("EXPANDED_GARAGE_SOUND_BRANCHES") == "off" or not Path(path).is_file():
+        return {}
+    return {k.casefold(): v for k, v in json.loads(Path(path).read_text(encoding="utf-8"))["events"].items()}
+
+
+def source_layout(ir):
+    """(engine placement, race car) of the source: Data_Car EnginePlacementID 1 front, 2 mid, 3 rear;
+    CarTypeID 2 (track editions: Challenge, GT3, R8 LMS) and 3 (race cars) take the Race gearbox branches."""
+    record = ir["sections"]["physics"]["data"]["tables"]["Data_Car"][0]["record"]
+    return record.get("EnginePlacementID"), record.get("CarTypeID") in (2, 3)
+
+
+def branch_mismatch(event, aspiration_id, placement, race):
+    """(turbo class, gearbox side, street/race) mismatches of a native engine event against the source car.
+    Native events put the gearbox on the engine's side of the listener (Transmission_*_Front for front engines,
+    _Rear for mid and rear: 36 of 40 cars with their own event)."""
+    if event is None:
+        return (1, 1, 1)
+    turbo = not event["turbo"].startswith("TURBO_Modified")
+    side = event["transmission"].endswith("_Front")
+    return (turbo != (aspiration_id in TURBO_ASPIRATION),
+            placement is not None and side != (placement == 1),
+            race is not None and ("Race" in event["transmission"]) != race)
+
+
+def donor(mapping_text, db, cylinders_id, aspiration_id, power, excluded=frozenset(), layout=None, events=None,
+          own_sound=False):
+    """(engineName, granularBank, granularAssets) of the native granular car whose engine matches best.
+
+    The donor's event also brings its turbo, blow-off and gearbox branches. With `layout` ((placement, race) of
+    the source) and `events` (engine_events) those branches are matched too: first when the car's own recordings
+    replace the donor's engine sound (`own_sound`), after cylinders and aspiration otherwise."""
     rows = {m.casefold(): (c, a, p) for m, c, a, p in db.execute(
         "SELECT MediaName, CylinderID, AspirationID_Stock, EngineGraphingMaxPower FROM Data_Engine")}
     candidates = []
@@ -352,7 +392,11 @@ def donor(mapping_text, db, cylinders_id, aspiration_id, power, excluded=frozens
         c, a, p = rows.get(media.casefold(), (None, None, None))
         if c is None or engine.casefold() in excluded or media.casefold() in excluded:
             continue
-        score = (c != cylinders_id, a != aspiration_id, abs((p or 0) - (power or 0)), media)
+        engine_match = (c != cylinders_id, a != aspiration_id)
+        branches = (branch_mismatch(events.get(engine.casefold()), aspiration_id, *layout)
+                    if events and layout else ())
+        score = ((*branches, *engine_match) if own_sound else (*engine_match, *branches)) + (
+            abs((p or 0) - (power or 0)), media)
         candidates.append((score, (engine, bank, assets)))
     if not candidates:
         raise ValueError("No native granular engine in CarEngineEventMapping.xml")
@@ -360,6 +404,17 @@ def donor(mapping_text, db, cylinders_id, aspiration_id, power, excluded=frozens
 
 
 EV_SOUND = "RIM_Concept2_19"
+
+
+def swap_engine_sources(ir):
+    """Source EngineIDs of the car's own engine swaps in the compiler's order (fh4_db_compiler.engine_swaps)."""
+    tables = ir["sections"]["physics"]["data"]["tables"]
+    engines = tables.get("Data_Engine") or []
+    stock = engines[0]["record"]["EngineID"] if engines else None
+    rows = sorted((e["record"] for e in tables.get("List_UpgradeEngine", [])
+                   if e["record"].get("Ordinal") == ir["vehicle"]["source_id"] and not e["record"]["IsStock"]
+                   and e["record"]["EngineID"] != stock), key=lambda r: r["Id"])
+    return [r["EngineID"] for r in rows]
 CRLF = "\r\n"
 
 
@@ -396,6 +451,15 @@ def compile_fleet(build, vehicles, baseline_db, compiled_db, mapping_path, vgmst
     mapping_text = original.decode("utf-8-sig")
     entries, files, cars = [], [], []
     excluded = open_cars(Path(os.environ.get("EXPANDED_GARAGE_AUDIO_GLOBALS") or AUDIO_GLOBALS))
+    events = engine_events()
+    # Swap engines that are another converted car's stock engine (FM4 AUD_8_TTR_04 V10 641 = AUD_2_R15TDI_09)
+    # take that car's mapping, its own recordings included, when both are in this build.
+    stock_engines = {}
+    for vehicle in vehicles:
+        engines = vehicle.ir["sections"]["physics"]["data"]["tables"].get("Data_Engine") or []
+        if engines:
+            stock_engines[vehicle.ir["vehicle"]["source_game"], engines[0]["record"]["EngineID"]] =                 vehicle.identity["media_name"]
+    pending = []
     with closing(sqlite3.connect(f"file:{baseline_db}?mode=ro", uri=True)) as base, \
             closing(sqlite3.connect(f"file:{compiled_db}?mode=ro", uri=True)) as compiled:
         for vehicle in vehicles:
@@ -409,11 +473,32 @@ def compile_fleet(build, vehicles, baseline_db, compiled_db, mapping_path, vgmst
                 entries.append(f'    <Engine mediaName="{media}" engineName="{EV_SOUND}" />' + CRLF)
                 cars.append({"media_name": media, "engine_donor": EV_SOUND, "electric": True, "packs": {}})
                 continue
-            engine, bank, assets = donor(mapping_text, base, *engine_row, excluded=excluded)
+            layout = source_layout(vehicle.ir)
+            engine, bank, assets = donor(mapping_text, base, *engine_row, excluded=excluded, layout=layout,
+                                         events=events, own_sound=bool(tunings))
+            branches = events.get(engine.casefold())
+            # Engine swaps (fh4_db_compiler.engine_swaps): each swap engine's own MediaName takes the native event
+            # whose engine and branches match it best, with that donor's own sound (the swap has no recordings).
+            swaps = []
+            for swap_media, *swap_row in compiled.execute(
+                    "SELECT MediaName, CylinderID, AspirationID_Stock, EngineGraphingMaxPower FROM Data_Engine "
+                    "ORDER BY MediaName"):
+                if not re.fullmatch(re.escape(media) + r"_E\d", swap_media or ""):
+                    continue
+                swap_engine = donor(mapping_text, base, *swap_row, excluded=excluded, layout=layout, events=events)[0]
+                number = int(swap_media.rsplit("_E", 1)[1])
+                sources = swap_engine_sources(vehicle.ir)
+                record = {"media_name": swap_media, "engine_donor": swap_engine,
+                          "donor_branches": events.get(swap_engine.casefold()),
+                          "source_engine": sources[number - 1] if number <= len(sources) else None}
+                pending.append((record, stock_engines.get((vehicle.ir["vehicle"]["source_game"],
+                                                           record["source_engine"]))))
+                swaps.append(record)
             if not tunings:
                 # The source has no usable harmonic tuning. Use the donor's own sound.
                 entries.append(f'    <Engine mediaName="{media}" engineName="{engine}" />' + CRLF)
-                cars.append({"media_name": media, "engine_donor": engine, "granular_bank": bank,
+                cars.append({"media_name": media, "engine_donor": engine, "donor_branches": branches,
+                         "source_layout": layout, "engine_swaps": swaps, "granular_bank": bank,
                              "granular_assets": assets, "packs": {}, "source_tuning": None})
                 continue
             packs = {}
@@ -435,8 +520,17 @@ def compile_fleet(build, vehicles, baseline_db, compiled_db, mapping_path, vgmst
                 files.append({"path": relative, "sha256": sha256(target)})
                 packs[emitter] = name
             entries.append(mapping_entry(media, engine, bank, assets, packs))
-            cars.append({"media_name": media, "engine_donor": engine, "granular_bank": bank,
+            cars.append({"media_name": media, "engine_donor": engine, "donor_branches": branches,
+                         "source_layout": layout, "engine_swaps": swaps, "granular_bank": bank,
                          "granular_assets": assets, "packs": packs})
+    for record, owner in pending:
+        own = next((e for e in entries if e.startswith(f'    <Engine mediaName="{owner}"')), None) if owner else None
+        if own is not None:
+            entries.append(own.replace(f'mediaName="{owner}"', f'mediaName="{record["media_name"]}"', 1))
+            record["sound_from"] = owner
+        else:
+            entries.append(f'    <Engine mediaName="{record["media_name"]}" engineName="{record["engine_donor"]}" />'
+                           + CRLF)
     if not entries:
         return None
     target = build / MAPPING
