@@ -483,22 +483,72 @@ def compile_vehicle(graph, vehicle, locale, tires, dynamics, buckets, families, 
                 if (row["IsStock"] or (table, row["Id"]) in variant_keys or table in WIDTH_TABLES
                         or table == "List_UpgradeTireCompound"
                         or table in PERFORMANCE_UPGRADES and os.environ.get("EXPANDED_GARAGE_UPGRADES") != "stock"):
-                    yield table, entry
+                    yield table, entry, None
+        yield from drivetrain_swaps()
 
-    for table, entry in selected_upgrades():
+    swap_report = []
+
+    def drivetrain_swaps():
+        """Drivetrain swaps (FM4 AUD_TT_07 AWD -> RWD 223, VW_GolfGTi_06 FWD -> AWD 107): the car's own
+        List_UpgradeDrivetrain rows past stock, each with its own Data_Drivetrain and the four part families under
+        it, as native FH4 cars carry them (FOR_FiestaST_14: FWD 2086, RWD 2170, AWD 2102). Rows selected by the
+        stock DrivetrainID that belong to other cars (FM4 AUD_8_TTR_04 lists seven) are not this car's.
+        EXPANDED_GARAGE_SWAPS=off: stock drivetrain only."""
+        if os.environ.get("EXPANDED_GARAGE_SWAPS") == "off" or os.environ.get("EXPANDED_GARAGE_UPGRADES") == "stock":
+            return
+        rows = sorted((e for e in src.entries("List_UpgradeDrivetrain")
+                       if e["record"].get("Ordinal") == src.id and not e["record"]["IsStock"]
+                       and e["record"]["DrivetrainID"] != drive["DrivetrainID"]),
+                      key=lambda e: e["record"]["Id"])
+        for number, entry in enumerate(rows, start=1):
+            row = entry["record"]
+            if number > 9:
+                raise ValueError("More than nine drivetrain swaps")
+            source_drive, = src.raw_records("Data_Drivetrain", "DrivetrainID", row["DrivetrainID"])
+            data = source_drive["record"]
+            swap_type = borrow("List_DriveType", data["DrivetypeID"])
+            # Own key past the car's stock drivetrain (car_id); parts at key * 1000 + n like native chains.
+            swap_drive = insert("Data_Drivetrain", car_id * 10 + number, data, shift_fields,
+                                f'FM4 swap drivetrain {source_drive["provenance"]["asset"]} '
+                                f'{source_drive["provenance"]["locator"]}; shift mode of the stock gearbox',
+                                (swap_type, *shift_links))
+            powertrain = graph.db.execute("SELECT Id FROM Powertrains WHERE DrivetrainId=? AND EnginePlacementId=?",
+                                          (data["DrivetypeID"], original["EnginePlacementID"])).fetchone()
+            if powertrain is None:
+                raise ValueError(f"No native powertrain for drive type {data['DrivetypeID']}")
+            parts = {}
+            for family in ("Clutch", "Differential", "Driveline", "Transmission"):
+                table = "List_UpgradeDrivetrain" + family
+                children = src.raw_records(table, "DrivetrainID", row["DrivetrainID"])
+                if sum(c["record"]["IsStock"] == 1 for c in children) != 1:
+                    raise ValueError(f"Swap drivetrain {row['DrivetrainID']} lacks one stock {table} row")
+                parts[family] = len(children)
+                for child in children:
+                    yield table, child, {"owners": {"drivetrainid": swap_drive},
+                                         "key": swap_drive.value * 1000 + child["record"]["Id"] % 1000,
+                                         "forward": None}
+            yield "List_UpgradeDrivetrain", entry, {
+                "owners": {"ordinal": car, "drivetrainid": swap_drive}, "key": body_id + row["Id"] % 1000,
+                "fields": {"PowertrainId": powertrain[0]}, "links": (borrow("Powertrains", powertrain[0]),)}
+            swap_report.append({"source_row": row["Id"], "source_drivetrain": row["DrivetrainID"],
+                                "drivetrain": swap_drive.value, "drive_type": data["DrivetypeID"],
+                                "powertrain": powertrain[0], "source_powertrain": row.get("PowertrainId"),
+                                "level": row["Level"], "parts": parts})
+
+    for table, entry, swap in selected_upgrades():
         if table not in actual_schema:
             unresolved(table, "No corresponding FH4 table. Source row retained in the IR.")
             continue
         row = entry["record"]
         if table == "List_UpgradeDrivetrainTransmission":
             row = clear_stale_slots(row)
-            ratios(row, original["NumGears"] if row["IsStock"] else None)
+            ratios(row, (swap or {}).get("forward", original["NumGears"]) if row["IsStock"] else None)
         _, cols = graph.schema(table)
         lookup = {col.casefold(): col for col in cols}
         source_fields = {k.casefold() for k in row}
-        links, overrides = [], {}
+        links, overrides = list((swap or {}).get("links", ())), dict((swap or {}).get("fields", {}))
         row_trial, row_evidence = {}, {}
-        for field, owner in owners.items():
+        for field, owner in (swap["owners"] if swap else owners).items():
             if field in source_fields and field in lookup:
                 links.append(owner)
                 overrides[lookup[field]] = owner.value
@@ -638,7 +688,7 @@ def compile_vehicle(graph, vehicle, locale, tires, dynamics, buckets, families, 
             overrides[column] = "0" if dtype == "TEXT" else 0
         pk = graph.schema(table)[0]
         source_pk = row[pk]
-        insert(table, body_id + source_pk % 1000, row, {**overrides,**row_trial},
+        insert(table, swap["key"] if swap else body_id + source_pk % 1000, row, {**overrides,**row_trial},
                f'FM4 upgrade {entry["provenance"]["asset"]} {entry["provenance"]["locator"]}', links,
                row_trial,row_evidence)
     coverage = {(entry["table"],field) for entry in trial_proof for field in entry["fields"]}
@@ -646,7 +696,7 @@ def compile_vehicle(graph, vehicle, locale, tires, dynamics, buckets, families, 
     physical_unmapped = [item for item in physical_unmapped if (item["table"],item["field"]) not in coverage]
     unresolved("Upgrades", {"detail": "Unresolved alternatives remain in the IR.", "source_variants": contract.unresolved})
     return {"car_id": car_id, "bucket": {"id": bucket, "name": bucket_name} if bucket is not None else None,
-            "native_load_contract":load_contract,
+            "native_load_contract":load_contract, "drivetrain_swaps": swap_report,
             "tires": {"dimensions": {axle: tires.stock_size(tire_dimensions, axle) for axle in tire_dimensions},
                       "rows": tire_rows, "unsupported": unsupported_tires},
             "dynamics": {"source_checks": mechanical, "shift": shift, "unresolved_target_fields": physical_unmapped,
