@@ -109,7 +109,12 @@ def wing_events(raw):
         op = COMPARE_OPERATIONS.get(conditions[0].get("Operator"))
         if op is None:
             return f"Unknown FM4 operator {conditions[0].get('Operator')}"
-        out.append((op, float(conditions[0].get("Value"))))
+        value = float(conditions[0].get("Value"))
+        if not 0 <= value < 999:
+            # NASCAR roof flaps (CHE_2_MonteCarloSS_11, FOR_1_Fusion_11) open at <= -40 mph, backwards; the native
+            # graph's speedmphlongitudinal parameter spans 0..999.
+            return f"RearWing triggers at {value} mph, outside the 0..999 mph the native graph reads"
+        out.append((op, value))
     if down.get("Target") != default:
         return "RearWing does not return to its default state"
     return out[0], out[1], float(up.get("Duration") or 1.0)

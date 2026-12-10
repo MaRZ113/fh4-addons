@@ -21,6 +21,10 @@ class WingEventTests(unittest.TestCase):
         self.assertEqual(wing_events(TT_EVENTS), ((COMPARE_OPERATIONS["GreaterOrEqual"], 74.0),
                                                   (COMPARE_OPERATIONS["StrictlyLess"], 50.0), 2.0))
 
+    def test_reverse_speed_flaps_are_declined(self):
+        flaps = TT_EVENTS.replace(b'Operator="GreaterOrEqual" Value="74"', b'Operator="LessOrEqual" Value="-40"')
+        self.assertIsInstance(wing_events(flaps), str)
+
     def test_other_parts_or_inputs_are_declined_with_a_reason(self):
         self.assertIsInstance(wing_events(TT_EVENTS.replace(b"RearWing", b"Spoiler")), str)
         self.assertIsInstance(wing_events(TT_EVENTS.replace(b'"SpeedMPH" Operator="StrictlyLess"',
