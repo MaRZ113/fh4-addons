@@ -23,7 +23,9 @@ STOCK = ROOT / "game/ForzaHorizon4/media"
 BASELINE = ROOT / ".scratch/phase7_1/camera-owner-test/baseline.sqlite"
 MANIFEST = ROOT / ".scratch/phase3/fixed-layout/zipmanifest.plain.xml"
 MATERIALS = STOCK / "cars/_library/Materials.zip"
-FIXTURES = (("SUZ_SX4_11",12000,2,"L"),("HON_IntegraR_00",12002,2,"R"),("RUF_CTR2_95",12001,2,"L"))
+# Resolved needles: with wipers (fh4_wiper, every car since 2026-12-10) the SX4 and Integra take the wiper
+# skeleton template, whose fuel slot drives their FM4 fuel needle too.
+FIXTURES = (("SUZ_SX4_11",12000,3,"L"),("HON_IntegraR_00",12002,3,"R"),("RUF_CTR2_95",12001,2,"L"))
 
 
 class ScopeTests(unittest.TestCase):
@@ -74,7 +76,7 @@ class RealRuntimeTests(unittest.TestCase):
                 payloads, report, _ = fh4.make_models(
                     source_path,source,{"media_name":alias,"car_id":car_id,"body_id":car_id*1000},MATERIALS)
                 motion = report["runtime_rig"]["motion_contract"]
-                self.assertEqual(len(motion["gauges"]),gauges)
+                self.assertEqual(len([g for g in motion["gauges"] if not g.get("static")]),gauges)
                 self.assertEqual(report["driver_geometry"]["driver_side"],side)
                 self.assertIn("steering",motion)
                 skeletal = f"scene/{alias.casefold()}_skeleton.gr2"

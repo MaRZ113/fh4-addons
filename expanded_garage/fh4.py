@@ -1402,6 +1402,22 @@ def make_models(root, ir, identity, library):
                 if kind == "exterior" or key.casefold().startswith(cabin_parts):
                     draws.extend(atlas_stripe_overlays(root, ir, draws))
         race_livery_badges(ir, grouped)
+    if (source_game == "fm2" and "Combo_Colors" in rows and not race_livery(ir, root)
+            and os.environ.get("EXPANDED_GARAGE_FM2_DECALS") != "stripe"):
+        # FM2 keeps its decals in the one body atlas, cut by its alpha (ACU_IntegraVIS_00 "VIS Racing Sports"
+        # side art in red, white and black). On `stripe_badge` they take slot 2, which no colour of 77 of the
+        # 80 FM2 cars carries: the decals never drew (owner, 2026-12-10). Without a stripe colour they are the
+        # atlas art. EXPANDED_GARAGE_FM2_DECALS=stripe: as before.
+        from .fh1_effects import factory_stripes
+        if not factory_stripes(root, ir, identity["media_name"].lower(), grouped["exterior"],
+                               livery_colors(root, ir, rows_for(rows, "Combo_Colors")), strict=False):
+            art = surface_binding(STRIPE_ART, "exterior", "body")
+            for group in ("exterior", "cockpit"):
+                for draws in grouped[group].values():
+                    draws[:] = [replace(d, source_material=STRIPE_ART, target_material=art.member,
+                                        transparent=art.transparent)
+                                if d.source_material == "stripe_badge" else d for d in draws]
+
     lit_lamp_covers(grouped)
     shared_bumper_frames(root, ir, grouped)
     for draws in grouped["wheel"].values():
@@ -1451,9 +1467,21 @@ def make_models(root, ir, identity, library):
             for key in keys:
                 draws = grouped["exterior"][key]
                 under = housing if key.casefold().startswith("glass") else ()
-                draws[:] = [d for d in (uncovered_lamp_glass(d, group, reach=0.015 if under else 0.012, under=under,
+                # The cover reaches 4-5 cm over the housing's red lens on AUD_S5_DLC (two models: the clear sheen
+                # over the inner section came and went with the camera, owner 2026-12-10); 15 mm held for the
+                # Cayman only. EXPANDED_GARAGE_COVER_HOUSING_REACH (m) overrides.
+                housing_reach = float(os.environ.get("EXPANDED_GARAGE_COVER_HOUSING_REACH", COVER_HOUSING_REACH_M))
+                draws[:] = [d for d in (uncovered_lamp_glass(d, group, reach=housing_reach if under else 0.012,
+                                                             under=under,
                                                              islands=True if lamp == "tl" else HEAD_COVER_ISLAND_SHARE)
                                         for d in draws) if d is not None]
+                if under and os.environ.get("EXPANDED_GARAGE_COINCIDENT_LENS") != "keep":
+                    # A cover's own lenses lying on the housing's lens (AST_DB7Zagato_03 glassLTL detail_glass_red
+                    # 0.5-1.4 mm over taillightL lights_glass): the same surface twice in two models, its rings
+                    # swapped with the camera (owner, 2026-12-10). The cover's copy goes; the housing keeps the lens.
+                    draws[:] = [d for d in (uncovered_lamp_glass(d, group, reach=COINCIDENT_LENS_M, under=under,
+                                                                 islands=True, near=0.0, lens_cover=True)
+                                            for d in draws) if d is not None]
                 if lamp == "tl" and body_lenses and key.casefold().startswith("glass"):
                     # The body's lenses lie 1-8 cm under the cover (Gallardo red lens median 14 mm, clear 83 mm).
                     draws[:] = [d for d in (uncovered_lamp_glass(d, body_lenses, reach=BODY_LENS_REACH_M,
@@ -2203,6 +2231,11 @@ def dark_paint_split(root, ir, grouped):
 
 
 BODY_LENS_REACH_M = 0.10
+# Tail-lamp cover glass over its housing's translucent layers (AUD_S5_DLC 38-50 mm; FM3 Cayman 3-12 mm).
+COVER_HOUSING_REACH_M = 0.06
+# A cover lens this close over a housing layer is the same surface modelled twice (AST_DB7Zagato_03 p90 1.4 mm;
+# the FM3 Cayman cover red lens lies 2.9 mm and more over its housing).
+COINCIDENT_LENS_M = 0.0025
 COVER_ISLAND_SHARE = 0.2
 # Head lamp covers: whole islands too, but only when half of one lies over the tinted lens (a third of the
 # Integra cover over its amber repeater stays); dropped triangle by triangle, POR_80_GT3RSR_07 headlight glass
@@ -2211,8 +2244,8 @@ HEAD_COVER_ISLAND_SHARE = 0.5
 LAMP_GLASS_LIFT_M = 0.002
 
 
-def lenses_under(draw, lenses, reach):
-    """Triangles of `draw` with a centre of a `lenses` triangle 1.5 mm to `reach` under them."""
+def lenses_under(draw, lenses, reach, near=0.0015):
+    """Triangles of `draw` with a centre of a `lenses` triangle `near` (1.5 mm) to `reach` under them."""
     c = draw.positions[draw.indices].astype(np.float64)
     a, ab, ac = c[:, 0], c[:, 1] - c[:, 0], c[:, 2] - c[:, 0]
     normal = np.cross(ab, ac)
@@ -2227,7 +2260,7 @@ def lenses_under(draw, lenses, reach):
         d20, d21 = np.sum(q * ab[None], axis=2), np.sum(q * ac[None], axis=2)
         v = (d11[None] * d20 - d01[None] * d21) / den[None]
         w = (d00[None] * d21 - d01[None] * d20) / den[None]
-        ok = (v >= -0.02) & (w >= -0.02) & (v + w <= 1.02) & (along >= 0.0015) & (along <= reach)
+        ok = (v >= -0.02) & (w >= -0.02) & (v + w <= 1.02) & (along >= near) & (along <= reach)
         hit |= ok.any(axis=0)
     return hit
 
@@ -2262,15 +2295,20 @@ def cover_islands(draw, covered, share=None):
     return out
 
 
-def uncovered_lamp_glass(draw, draws, reach=0.012, under=(), islands=False):
-    """`draw` without the clear-glass triangles lying 1.5 mm to `reach` over a tinted lens of the same lamp and LOD,
-    or over any of `under` (a cover glass over its housing's translucent layers)."""
-    if not draw.target_material.endswith("gls_clear.materialbin"):
+def uncovered_lamp_glass(draw, draws, reach=0.012, under=(), islands=False, near=0.0015, lens_cover=False):
+    """`draw` without the clear-glass triangles lying `near` (1.5 mm) to `reach` over a tinted lens of the same lamp
+    and LOD, or over any of `under` (a cover glass over its housing's translucent layers). `lens_cover`: `draw` is a
+    tinted lens of the cover model lying on the housing's layers (`under` only, any translucent material)."""
+    if lens_cover:
+        if not draw.transparent:
+            return draw
+        draws = ()
+    elif not draw.target_material.endswith("gls_clear.materialbin"):
         return draw
     # Only plain cover glass goes. FM lens techniques (detail_glass_clear: the FM3 Cayman's ribbed reversing and
     # indicator lens, a few mm over its red lens in the same housing) are lenses to be seen: with the islands of
     # fix03 the whole ribbed lens went (owner, fix10). EXPANDED_GARAGE_LAMP_LENS_COVER=on drops them as before.
-    if (draw.source_material.casefold().startswith("detail_glass")
+    if (not lens_cover and draw.source_material.casefold().startswith("detail_glass")
             and os.environ.get("EXPANDED_GARAGE_LAMP_LENS_COVER") != "on"):
         return draw
     lenses = [d for d in draws if d.lod == draw.lod and d.target_material.endswith("gls_colored.materialbin")]
@@ -2294,11 +2332,11 @@ def uncovered_lamp_glass(draw, draws, reach=0.012, under=(), islands=False):
         v = (d11[None] * d20 - d01[None] * d21) / den[None]
         w = (d00[None] * d21 - d01[None] * d20) / den[None]
         inside = (v >= -0.05) & (w >= -0.05) & (v + w <= 1.05)
-        covered[start:start + 256] = np.any(inside & (along >= 0.0015) & (along <= reach), axis=1)
+        covered[start:start + 256] = np.any(inside & (along >= near) & (along <= reach), axis=1)
     if islands:
         # And the cover triangles a lens triangle's centre lies under: a large cover triangle over small lens
         # triangles has its own centre off every lens (LAM_Gallardo_05: 6% found forward, 62% of the area this way).
-        covered |= lenses_under(draw, lenses, reach)
+        covered |= lenses_under(draw, lenses, reach, near)
     if not covered.any():
         return draw
     if islands and os.environ.get("EXPANDED_GARAGE_LAMP_COVER_ISLANDS") != "off":

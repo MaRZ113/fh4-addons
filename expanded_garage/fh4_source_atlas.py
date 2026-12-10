@@ -865,7 +865,9 @@ def parameters(root, ir, alias, library, grouped):
                 "DiffuseColorGroupColorParam": (level, level, level, 1.0), "GlossA_floatVal": CABIN_BADGE_GLOSS},
                 {DIFFUSE: diffuse, OPACITY: textures.swatch(suffix, "opac")})
         elif library_member == EXTERIOR_STICKER and name == STRIPE_ART:
-            out[key] = badge_parameters(library, diffuse, textures.swatch(suffix, "opac_fixed"), STICKER_GLOSS)
+            # One atlas (FM2 decals, fh4 fm2 relabel): nothing varies, the whole alpha is the art.
+            out[key] = badge_parameters(library, diffuse, textures.swatch(
+                suffix, "opac" if textures.varying(suffix) is None else "opac_fixed"), STICKER_GLOSS)
         elif library_member == EXTERIOR_STICKER:
             out[key] = badge_parameters(library, diffuse, textures.swatch(suffix, "opac"), STICKER_GLOSS)
         elif library_member == COCKPIT_ATLAS_MATERIAL:

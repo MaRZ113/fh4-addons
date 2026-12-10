@@ -240,8 +240,8 @@ def blade_ends(blade, pivot):
     return tuple(tuple(map(float, e)) for e in ends)
 
 
-# Cars whose wipers are animated until the owner accepts the pilot (fix10); EXPANDED_GARAGE_WIPERS=animate: every
-# car whose wipers are found, =off: none.
+# The fix10 pilot car. Every car whose wipers are found is animated by default since the owner asked for working
+# wipers fleet-wide (2026-12-10); EXPANDED_GARAGE_WIPERS=pilot: WIPER_PILOTS only, =off: none.
 WIPER_PILOTS = {"por_caymans_06"}
 
 
@@ -250,7 +250,7 @@ def rig_wipers(grouped, driver_side, media_name=""):
 
     Returns ({key: {"pivot", "axis", "sweep", "reach", "bone", "channel"}}, report). EXPANDED_GARAGE_WIPERS=off:
     static wipers as before fix10."""
-    mode = os.environ.get("EXPANDED_GARAGE_WIPERS", "pilot")
+    mode = os.environ.get("EXPANDED_GARAGE_WIPERS", "animate")
     if mode == "off" or (mode == "pilot" and media_name.casefold().removeprefix("eg_") not in WIPER_PILOTS):
         return {}, {"mode": mode}
     from scipy.spatial import cKDTree

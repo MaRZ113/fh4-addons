@@ -159,3 +159,30 @@ class TexturedLampTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TailLampLayerTest(unittest.TestCase):
+    """fix13 (2026-12-10): one translucent layer per pixel of a tail lamp built from two models."""
+
+    @staticmethod
+    def glass(label, z, target):
+        draw = quad(label, z, 0.0, transparent=True)
+        return Draw(label, 0, label, target, True, draw.positions, draw.normals, draw.uv0, draw.uv1, draw.indices, {})
+
+    def test_cover_lens_lying_on_the_housing_lens_goes(self):
+        from .fh4 import COINCIDENT_LENS_M, uncovered_lamp_glass
+        housing = self.glass("lights_glass", 0.0, "exterior_glass/gls_colored.materialbin")
+        cover = self.glass("detail_glass_red", -0.001, "exterior_glass/gls_colored.materialbin")   # DB7 Zagato 1 mm
+        self.assertIsNone(uncovered_lamp_glass(cover, [cover, housing], reach=COINCIDENT_LENS_M, under=[housing],
+                                               islands=True, near=0.0, lens_cover=True))
+        apart = self.glass("detail_glass_red", -0.004, "exterior_glass/gls_colored.materialbin")   # Cayman 3+ mm
+        self.assertIs(uncovered_lamp_glass(apart, [apart, housing], reach=COINCIDENT_LENS_M, under=[housing],
+                                           islands=True, near=0.0, lens_cover=True), apart)
+
+    def test_clear_cover_far_over_the_housing_lens_goes(self):
+        from .fh4 import COVER_HOUSING_REACH_M, uncovered_lamp_glass
+        housing = self.glass("detail_glass_red", 0.0, "exterior_glass/gls_colored.materialbin")
+        cover = self.glass("glass", -0.044, "exterior_glass/gls_clear.materialbin")                # S5 44 mm
+        self.assertIsNone(uncovered_lamp_glass(cover, [cover, housing], reach=COVER_HOUSING_REACH_M,
+                                               under=[housing], islands=True))
+        self.assertIs(uncovered_lamp_glass(cover, [cover, housing], reach=0.015, under=[housing], islands=True), cover)
