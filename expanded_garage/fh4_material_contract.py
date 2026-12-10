@@ -184,6 +184,8 @@ MIRROR_SURFACES = {"mirrorleft": "specificuse/mirrorleft", "mirrorright": "speci
 # MTPR blocks are keyed car-wide by (label, member): sharing `badge` with the exterior stickers gave one of the
 # two the other's atlas and mask (owner, visual-56: RUF horn-pad logo in two tones).
 CABIN_BADGE = "cabin_badge"
+# FM2 shared-library brakes (fh4.shared_brake_model): native brakes/metal, never the car's body atlas.
+SHARED_BRAKE = "shared_brake"
 # FM4 `wood` (cockpit_wood): the car's own wood.xds through UV0, tiled (AST_DB7Zagato_03 UV0 -1.3..2.5), the texel
 # times PaintScale 0.25. FH4's interior_wood shaders sample a tiled library wood through TEXCOORD1; the cabin
 # atlas shader takes the car's texture on UV0 instead. fh4.wood_parameters relabels the draws when a car has
@@ -342,7 +344,7 @@ def surface_binding(label, component_kind="", component=""):
     if name in ("blur_rim", "chrome_blur_rim"):
         # Native blurRim meshes: specificuse/wheel_blur, translucent (bucket 28), shown by the game at speed.
         return bind("specificuse/wheel_blur",MaterialUse.RUNTIME,True)
-    if name in {"caliper","brake","rotor","hub","metal","drum"}:  # drum: FM3 CHE_Aveo5_09 rear drum brakes
+    if name in {"caliper","brake","rotor","hub","metal","drum",SHARED_BRAKE}:  # drum: FM3 CHE_Aveo5_09 rear drums
         return bind("brakes/metal",MaterialUse.RUNTIME)
     if name in LAMP_SURFACES:
         # FM4 lamp techniques glow through a native lit reflector whose MatI carries the light function

@@ -21,7 +21,7 @@ from .fh4_scene_contract import NativeCarSceneContract
 from .fh4_runtime_rig import NativeRuntimeRigCompiler, modelbin_view, verify_skeleton
 from . import fh4_ao_volume, fh4_dirt, fh4_driver_rig, fh4_livery, fh4_paint, fh4_wheel_model
 from .fh4_granny_animation import verify_gauge_graph
-from .fh4_material_contract import DEFROST_SHEET, STRIPE_ART, MaterialUse, canonical, surface_binding
+from .fh4_material_contract import SHARED_BRAKE, DEFROST_SHEET, STRIPE_ART, MaterialUse, canonical, surface_binding
 from .fh4_motion import GAUGES
 from .fh4_wheel_transform import WheelTransformCompiler
 from . import fh4_vehicle_systems as systems
@@ -651,8 +651,20 @@ def popup_skipped(names):
     return {n for n in names if n.endswith(drop) and n[:-len(drop)] + other in names}
 
 
+def shared_brake_model(src):
+    """FM2 brakes come from the game-wide Media/Brakes library (<size>_caliper_<pistons>.rmb.carbin,
+    <size>_rotor_<type>.rmb.carbin; FM2_M20b_Pilot.stage_fm2.brake_parts), UV-mapped to the shared
+    Media/Cars/Shared/rotor0 maps, not to the car's nodamage atlas: on that atlas SEA_5_CupraGT_05 discs and calipers
+    showed its XBOX livery art (audit fh4-fm2-livery-brakes-audit). FM3/FM4/FH1 brakes are the car's own
+    <car>_caliperLF_LOD0.carbin parts drawn on its atlas. EXPANDED_GARAGE_FM2_SHARED_BRAKES=atlas: as before."""
+    member = src.get("member", "").casefold()
+    return (src.get("role") in ("caliper", "rotor") and "/" not in member and member.endswith(".rmb.carbin")
+            and os.environ.get("EXPANDED_GARAGE_FM2_SHARED_BRAKES") != "atlas")
+
+
 def load_draws(root, src, *, source_game="fm4"):
     arrays = root / src["arrays"]
+    shared_brake = shared_brake_model(src)
     if src["arrays"] != f'geometry/{src["raw"]}.npz' or sha256(arrays) != src["arrays_sha256"]:
         raise ValueError(f"Invalid array resource for {src['member']}")
     popups = popup_skipped(section["name"] for section in src["components"])
@@ -668,7 +680,7 @@ def load_draws(root, src, *, source_game="fm4"):
                 normals = vertices[p["normal"]][ids]
                 role = src["role"]
                 kind = "exterior" if role.startswith("exterior") else "brake" if role in ("caliper", "rotor") else role
-                label = draw["material"]
+                label = SHARED_BRAKE if shared_brake else draw["material"]
                 if source_game == "fh1" and kind == "cockpit":
                     if section["name"] in FH1_GAUGE_POSES and label.casefold() == "gauge_emissive":
                         label = "gauge_needle"
@@ -1841,7 +1853,7 @@ def make_models(root, ir, identity, library):
                         emit(kind, key + LIVERY_MODEL, livery, attachment=attachments.get(key),
                              component=key.casefold(), view_key=key, mesh_bone=animated)
         paint = None
-        colors = rows_for(rows, "Combo_Colors") if "Combo_Colors" in rows else []
+        colors = livery_colors(root, ir, rows_for(rows, "Combo_Colors")) if "Combo_Colors" in rows else []
         if colors:
             stripes = None
             if source_game == "fh1":
@@ -2321,17 +2333,72 @@ RACE_LIVERY_BADGE = "race_livery_badge"
 LIVERY_MODEL = "livery"
 
 
+# FM2 paints its full-colour liveries over a hot-pink placeholder stock colour (Combo_Colors RGB 0xff0090:
+# SEA_5_CupraGT_05, AUD_1_R8_02, DOD_58_ViperGTSR_01, DOD_77_ViperACR_05, POR_22_996GT3Cup_03,
+# POR_23_911GT3RSR_04, POR_57_996GT3Cup_02; no other FM2 car uses it). The adapted Data_Car.HasRaceLivery is the
+# FM4 compatibility donor's (KOE_CCGT_08: 1, the Porsche Cups' donors: 0), so it is not FM2 evidence.
+FM2_LIVERY_MARKER = 0xff0090
+LIVERY_GROUND = {}
+
+
+def fm2_livery_marker(ir):
+    if ir.get("vehicle", {}).get("source_game") != "fm2" or os.environ.get("EXPANDED_GARAGE_FM2_LIVERY") == "donor":
+        return False
+    tables = ir.get("sections", {}).get("physics", {}).get("data", {}).get("tables", {})
+    return any(isinstance(r.get("record", {}).get("RGB"), int) and r["record"]["RGB"] & 0xffffff == FM2_LIVERY_MARKER
+               for r in tables.get("Combo_Colors", ()))
+
+
+def livery_ground(root, ir):
+    """The livery's ground colour on the LOD0 body (the most common 32-level colour bin of the body texels under
+    the triangle centroids, averaged): the paint under the livery shell, where the shell leaves the body visible
+    at panel edges and cut-outs. SEA_5_CupraGT_05: black. None when the car has no FM2 marker livery."""
+    key = (ir["vehicle"]["source_game"], ir["vehicle"]["media_name"])
+    if key in LIVERY_GROUND:
+        return LIVERY_GROUND[key]
+    rgb = None
+    if fm2_livery_marker(ir) and race_livery(ir, root) and os.environ.get("EXPANDED_GARAGE_LIVERY_GROUND") != "off":
+        samples = body_texels(root, ir)
+        if samples is not None and len(samples):
+            bins = (samples // 32).astype(np.int32)
+            code = bins[:, 0] * 64 + bins[:, 1] * 8 + bins[:, 2]
+            values, counts = np.unique(code, return_counts=True)
+            mean = samples[code == values[counts.argmax()]].mean(axis=0)
+            rgb = int(round(mean[0])) << 16 | int(round(mean[1])) << 8 | int(round(mean[2]))
+    LIVERY_GROUND[key] = rgb
+    return rgb
+
+
+def livery_colors(root, ir, colors):
+    """Combo_Colors rows with the FM2 livery marker replaced by the livery ground (GameDB and ManufacturerColors.bin
+    alike); the alpha byte and every other field stay."""
+    ground = livery_ground(root, ir)
+    if ground is None:
+        return colors
+    return [{**c, "RGB": (c["RGB"] & ~0xffffff) | ground}
+            if isinstance(c.get("RGB"), int) and c["RGB"] & 0xffffff == FM2_LIVERY_MARKER else c for c in colors]
+
+
 RACE_LIVERY_MIN_TINT = 0.02   # tinted share; below it a HasRaceLivery car has a plain atlas (0-0.1% in the fleet)
 RACE_LIVERY_CHECKED = {}
 
 
 def livery_tint_share(root, ir):
     """Share of the LOD0 body texels (nodamage_LOD0 under `body` / `race_livery`) that tint the paint."""
+    rgb = body_texels(root, ir)
+    if rgb is None:
+        return 1.0
+    lum = rgb @ np.array([0.299, 0.587, 0.114], np.float32)
+    return float(((lum < 200) | (np.ptp(rgb, axis=1) > 40)).mean())
+
+
+def body_texels(root, ir):
+    """RGB of the body atlas under the LOD0 `body` / `race_livery` triangle centroids (None: no atlas or body)."""
     from .fh4_source_atlas import ATLASES, Textures
     textures = Textures(root, ir, ir["vehicle"]["media_name"])
     pixels = next((p for p in (textures.pixels(s) for s in ATLASES["body"]) if p is not None), None)
     if pixels is None:
-        return 1.0
+        return None
     h, w = pixels.shape[:2]
     samples = []
     for model in ir["sections"]["geometry"]["data"]["models"]:
@@ -2342,11 +2409,7 @@ def livery_tint_share(root, ir):
                 uv = d.uv0[d.indices.reshape(-1, 3)].mean(axis=1) % 1
                 samples.append(pixels[np.clip((uv[:, 1] * h).astype(int), 0, h - 1),
                                       np.clip((uv[:, 0] * w).astype(int), 0, w - 1), :3].astype(np.float32))
-    if not samples:
-        return 1.0
-    rgb = np.concatenate(samples)
-    lum = rgb @ np.array([0.299, 0.587, 0.114], np.float32)
-    return float(((lum < 200) | (np.ptp(rgb, axis=1) > 40)).mean())
+    return np.concatenate(samples) if samples else None
 
 
 def race_livery(ir, root=None):
@@ -2362,7 +2425,8 @@ def race_livery(ir, root=None):
     if key in RACE_LIVERY_CHECKED:
         return RACE_LIVERY_CHECKED[key]
     tables = ir.get("sections", {}).get("physics", {}).get("data", {}).get("tables", {})
-    if any(int(r.get("record", {}).get("HasRaceLivery") or 0) for r in tables.get("Data_Car", ())):
+    if fm2_livery_marker(ir) or any(int(r.get("record", {}).get("HasRaceLivery") or 0)
+                                    for r in tables.get("Data_Car", ())):
         # The flag alone is not a livery: FM3 POR_Cayenne_09 carries HasRaceLivery 1 on a plain white body atlas
         # (0% tinted texels; POR_31_911GT3RSR_05 45%) and the white livery shell hid every paint but the mirrors
         # (owner). EXPANDED_GARAGE_LIVERY_CHECK=off: the flag decides.

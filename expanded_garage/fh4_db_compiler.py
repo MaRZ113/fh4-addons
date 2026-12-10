@@ -395,8 +395,13 @@ def compile_vehicle(graph, vehicle, locale, tires, dynamics, buckets, families, 
         raise ValueError(f"Missing source vehicle display strings for {alias}")
     native_make_name = (graph.rows[make].values["DisplayName"] if make in graph.rows else
                         graph.db.execute("SELECT DisplayName FROM List_CarMake WHERE ID=?", (make.value,)).fetchone()[0])
+    # FM2 marker liveries (fh4.fm2_livery_marker) decide the livery flags, not the FM4 donor's copy: the Porsche
+    # Cups' donors carry 0 and their livery never showed.
+    from .fh4 import fm2_livery_marker, livery_colors, race_livery
+    livery_flags = ({"HasLivery": 1, "HasRaceLivery": 1}
+                    if fm2_livery_marker(vehicle.ir) and race_livery(vehicle.ir, vehicle.root) else {})
     car = insert("Data_Car", car_id, original,
-                 {"ModelId": car_id, "MediaName": alias, "MakeID": make.value, "ClassID": class_key.value,
+                 {**livery_flags, "ModelId": car_id, "MediaName": alias, "MakeID": make.value, "ClassID": class_key.value,
                   "StockWheelID": wheel.value, "ContentId": 0, "IsPurchased": 1, "IsInstalled": 1,
                   "IsDrivable": 1, "NotAvailableInAutoshow": 0, "VisibleOnlyIfOwned": 0,
                   **steering, **car_settings, **load_fields,
@@ -445,7 +450,8 @@ def compile_vehicle(graph, vehicle, locale, tires, dynamics, buckets, families, 
     if "Combo_Colors" in src.tables:
         for item in sorted(src.raw_records("Combo_Colors", "Ordinal", src.id), key=lambda i: i["record"]["Sequence"]):
             row = item["record"]
-            insert("Combo_Colors", car_id * 1000 + row["Sequence"], row, {"Ordinal": car_id},
+            ground, = livery_colors(vehicle.root, vehicle.ir, [row])   # FM2 pink livery marker -> livery ground
+            insert("Combo_Colors", car_id * 1000 + row["Sequence"], row, {"Ordinal": car_id, "RGB": ground["RGB"]},
                    "FM4 stock manufacturer colour; swatches and paint materials in ManufacturerColors.bin", (car,))
     companion_rows(graph, alias, car_id, body_id, car, body)
     for item in src.raw_records("CarPartPositions", "Ordinal", src.id):
