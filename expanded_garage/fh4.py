@@ -1877,12 +1877,16 @@ def make_models(root, ir, identity, library):
             livery = race_livery(ir, root) and os.environ.get("EXPANDED_GARAGE_LIVERY_SLOT") != "off"
             fh4_paint.LIBRARY = library
             # FM4 per-colour body finish (ColorShaderSettings<Sequence>.xml): the colour scale.
-            scales = fh4_paint.paint_scales(lambda name: raw_member(root, ir, name))
-            colors = [{**c, "PaintScale": scales[c["Sequence"]]} if c["Sequence"] in scales else c for c in colors]
+            finishes = ({} if os.environ.get("EXPANDED_GARAGE_PAINT_SCALE") == "off"
+                        else fh4_paint.finish_settings(lambda name: raw_member(root, ir, name)))
+            colors = [{**c, "Finish": finishes[c["Sequence"]],
+                       **({"PaintScale": finishes[c["Sequence"]]["PaintScale"]}
+                          if "PaintScale" in finishes[c["Sequence"]] else {})}
+                      if c["Sequence"] in finishes else c for c in colors]
             matte = fh4_paint.matte_colors(lambda name: raw_member(root, ir, name))
             colors = [{**c, "Matte": True} if c["Sequence"] in matte else c for c in colors]
-            payloads["ManufacturerColors.bin"], paint = fh4_paint.manufacturer_colors(colors, set(available), stripes,
-                                                                                      livery=livery)
+            payloads["ManufacturerColors.bin"], paint = fh4_paint.manufacturer_colors(
+                colors, set(available), stripes, livery=livery, owner=identity["media_name"], payloads=payloads)
         wheel = [d for draws in grouped["wheel"].values() for d in draws]
         wheel_model = None
         if wheel and os.environ.get("EXPANDED_GARAGE_WHEELS", "native") == "carbin":
@@ -3147,9 +3151,16 @@ def validate_zip(blob, name, car_id, *, trial=None):
         used.update(fh4_livery.verify(lambda n: archive.read(n), names))
         used.update(fh4_dirt.verify(lambda n: archive.read(n), names))
         if "manufacturercolors.bin" in names:
-            if not fh4_paint.read_manufacturer_colors(archive.read(names["manufacturercolors.bin"])):
+            palette_rows = fh4_paint.read_manufacturer_colors(archive.read(names["manufacturercolors.bin"]), owner=aliases)
+            if not palette_rows:
                 raise ValueError("Empty ManufacturerColors.bin")
             used.add("manufacturercolors.bin")
+            for _, member in palette_rows:
+                if member.startswith("self:"):
+                    own = member[len("self:"):]
+                    if own not in names or not {b["tag"] for b in geometry.blobs(archive.read(names[own]))} >= {"MATL", "MTPR"}:
+                        raise ValueError(f"ManufacturerColors names a missing or invalid own paint {own}")
+                    used.add(own)
         wheel_member = fh4_wheel_model.wheel_path(aliases)
         wheel_model = False
         if wheel_member in names:

@@ -50,3 +50,51 @@ class AuthoredStripeTests(unittest.TestCase):
             self.assertEqual(fh1_effects.authored_stripes(None, None, {"body": []}), {})
         with mock.patch.object(fh1_effects, "stripe_rows", return_value={}):
             self.assertIsNone(fh1_effects.authored_stripes(None, None, {}))
+
+
+class OwnFinishMaterialTests(unittest.TestCase):
+    LIBRARY = "C:/Forza_Research/game/ForzaHorizon4/media/cars/_library/Materials.zip"
+
+    def test_relative_finish(self):
+        giallo = {"Metallic": 1, "Finish": {"PaintScale": 0.8, "FresnelScale": 2.0}}
+        blue = {"Metallic": 1, "Finish": {"PaintScale": 0.8, "SpecularAmount2": 2.0}}
+        self.assertEqual(fh4_paint.relative_finish(giallo), (1.6, 1.0))
+        self.assertAlmostEqual(fh4_paint.relative_finish(blue)[1], 8 / 13)
+        self.assertEqual(fh4_paint.relative_finish({"Metallic": 1, "Finish": {"PaintScale": 0.5}}), (1.0, 1.0))
+        self.assertEqual(fh4_paint.relative_finish({"Metallic": 0, "Finish": {"SpecularAmount2": 3.0}}), (1.0, 1.0))
+
+    def test_own_material_scales_paint_and_flake_only(self):
+        import os
+        if not os.path.exists(self.LIBRARY):
+            self.skipTest("FH4 material library not present")
+        from . import fh4_mtpr
+        from .fh4 import library_mtpr, previous_readers
+        old_library, fh4_paint.LIBRARY = fh4_paint.LIBRARY, self.LIBRARY
+        try:
+            member = "carcolors/imperialblue03focusrs.materialbin"
+            data, receipt = fh4_paint.local_material(member, 1.6, 0.5)
+            block, version = library_mtpr(self.LIBRARY, member)
+            before = fh4_mtpr.values(block, version)
+            _, geometry = previous_readers()
+            b = next(b for b in geometry.blobs(data) if b["tag"] == "MTPR")
+            after = fh4_mtpr.values(data[b["offset"]:b["offset"] + b["size"]], b["version"])
+            self.assertEqual({k for k in before if before[k] != after[k]}, {fh4_paint.PAINT_COLOR, fh4_paint.FLAKE_AMOUNT})
+            for old, new in zip(before[fh4_paint.PAINT_COLOR][:3], after[fh4_paint.PAINT_COLOR][:3]):
+                self.assertAlmostEqual(new, old * 1.6, places=5)
+            self.assertAlmostEqual(after[fh4_paint.FLAKE_AMOUNT], before[fh4_paint.FLAKE_AMOUNT] / 2, places=5)
+            # A bright paint is capped at 1 in its strongest channel.
+            _, capped = fh4_paint.local_material("carcolors/gialloflyyellow.materialbin", 1.6, 1.0)
+            self.assertLess(capped["brightness_applied"], 1.6)
+
+            payloads = {}
+            rows = [{"Sequence": 4, "RGB": 0x12288e, "Metallic": 1, "Finish": {"PaintScale": 0.8}, "PaintScale": 0.8},
+                    {"Sequence": 5, "RGB": 0xa5a3aa, "Metallic": 1}]
+            data, receipt = fh4_paint.manufacturer_colors(rows, set(fh4_paint.palette()), owner="EG_X", payloads=payloads)
+            self.assertEqual(list(payloads), ["materials/carcolors/factory_004.materialbin"])
+            parsed = fh4_paint.read_manufacturer_colors(data, owner="eg_x")
+            self.assertEqual(parsed[0][1], "self:materials/carcolors/factory_004.materialbin")
+            self.assertFalse(parsed[1][1].startswith("self:"))
+            with self.assertRaises(ValueError):
+                fh4_paint.read_manufacturer_colors(data)   # a foreign path without the owner
+        finally:
+            fh4_paint.LIBRARY = old_library
