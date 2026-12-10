@@ -95,8 +95,10 @@ def factory_stripes(root, ir, alias, exterior, rows, strict=True):
         if extension != "tga" or not stem.startswith("nodamage"):
             raise ValueError(f"Unexpected manufacturer colour atlas {row['BaseTexture']}")
         pixels = images.pixels(f"/{stem}_lod0.xds")
-        if pixels is None and not strict:
-            pixels = images.pixels(f"/{stem}.xds")   # FM2: no LOD0 atlas
+        if pixels is None:
+            # FM2, and FH1 cars without a LOD0 model (FOR_F350SuperDuty_08, TOY_CorollaDX_95, VOL_XC70_12): no LOD0
+            # atlas; their near parts are the LOD1 models (EXPANDED_GARAGE_NEAR_FROM_FAR), drawn on nodamage.xds.
+            pixels = images.pixels(f"/{stem}.xds")
         if pixels is None:
             raise ValueError(f"Missing GTX1 paint combination atlas {stem}")
         height, width, _ = pixels.shape
