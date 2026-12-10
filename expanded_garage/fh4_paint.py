@@ -103,7 +103,7 @@ def consistent(member, entry):
     return True
 
 
-def nearest_material(rgb, metallic, available):
+def nearest_material(rgb, metallic, available, matte=False):
     """The FH4 material native cars use for this FM4 colour; otherwise the closest paint (calibrated colour) in
     the paint folders, never one of the opposite finish first.
 
@@ -114,13 +114,17 @@ def nearest_material(rgb, metallic, available):
     import os
     raw = os.environ.get("EXPANDED_GARAGE_PAINT_MATCH") == "raw"
     known = paint_map()["colors"].get("%02x%02x%02x" % tuple(rgb), {}) if not raw else {}
-    for member, _ in sorted(known.items(), key=lambda item: (-item[1], item[0])):
+    for member, _ in sorted(known.items(), key=lambda item: (-item[1], item[0])) if not matte else ():
         if member in available and member in palette() and paint(member) and consistent(member, palette()[member]):
             return member
     target = rgb if raw else calibrated(rgb)
     opposite = "solid" if metallic else "metallic"
     candidates = [(m, e) for m, e in palette().items() if m in available
                   and (raw or (paint(m) and consistent(m, e)))]
+    if matte:
+        # Matte source paints (matte_colors) among the library's matte paints, which paint() leaves out.
+        candidates = [(m, e) for m, e in palette().items() if m in available and matte_paint(m)
+                      and consistent(m, e)] or candidates
     if not candidates:
         raise ValueError("No native paint material from the palette exists in the shared library")
     # Only the opposite finish is pushed back: most carcolors/ names carry no finish word.
@@ -130,6 +134,9 @@ def nearest_material(rgb, metallic, available):
     return ranked[0][0]
 
 
+METALLIC_PAINT_SCALE = 0.5   # FM4 Media/Cars/Shared.zip and FH1 Shared.zip ShaderSettings/Metallic.xml body
+
+
 def scaled_rgb(rgb, scale):
     """sRGB 0..255 times `scale` in linear light (FM4 body PaintScale multiplies the paint colour)."""
     return tuple(int(round(255 * min(1.0, (c / 255) ** 2.2 * scale) ** (1 / 2.2))) for c in rgb)
@@ -137,7 +144,7 @@ def scaled_rgb(rgb, scale):
 
 def paint_scales(read):
     """{Sequence: body PaintScale} from FM4 ColorShaderSettings<N>.xml (N = Combo_Colors Sequence; LAM_Gallardo_05
-    1, 4, 9 of 9 colours: 0.8). `read(name)` -> bytes or None. FM4's shared default is 1.0 (Shared.zip
+    1, 4, 9 of 9 colours: 0.8). `read(name)` -> bytes or None. Relative to the finish default (manufacturer_colors; Shared.zip
     ShaderSettings/Normal.xml body). EXPANDED_GARAGE_PAINT_SCALE=off: none."""
     import os
     import re
@@ -154,6 +161,30 @@ def paint_scales(read):
             scale = float(value.group(1))
             if 0 < scale <= 4:
                 out[sequence] = scale
+    return out
+
+
+def matte_paint(member):
+    name = member.rsplit("/", 1)[-1]
+    return member.startswith(PAINT_FOLDERS) and "matt" in name and not any(w in name for w in ("carbon", "liver"))
+
+
+def matte_colors(read):
+    """Sequences whose ColorShaderSettings<N>.xml body has FresnelScalar 0: no clear-coat reflection, the
+    Shared ShaderSettings/Matte.xml finish (FH1 FOR_FocusRS500_10 colour 1). EXPANDED_GARAGE_MATTE_PAINT=off: none."""
+    import os
+    import re
+    if os.environ.get("EXPANDED_GARAGE_MATTE_PAINT") == "off":
+        return set()
+    out = set()
+    for sequence in range(1, 256):
+        raw = read(f"/colorshadersettings{sequence}.xml")
+        if raw is None:
+            continue
+        body = re.search(r"<body>(.*?)</body>", raw.decode("utf-8-sig", "replace"), re.S | re.I)
+        value = body and re.search(r'<FresnelScalar\s+value\s*=\s*"([^"]+)"', body.group(1), re.I)
+        if value and float(value.group(1)) == 0.0:
+            out.add(sequence)
     return out
 
 
@@ -175,14 +206,20 @@ def manufacturer_colors(colors, available, stripes=None, livery=False):
     receipt = []
     for row in rows:
         rgb = unpack_rgb(int(row["RGB"]))
-        scale = row.get("PaintScale", 1.0)
-        if scale != 1.0:
+        # PaintScale is relative to the finish's own default (FM4/FH1 Shared ShaderSettings: Normal.xml 1.0,
+        # Metallic.xml 0.5): FH1 writes 0.5 into every plain metallic's file, and FM4 LAM_Gallardo_05 Giallo Fly's
+        # 0.8 draws it 1.6 times brighter than a plain metallic, not darker (fh4-factory-paint-audit VERDICT.md:
+        # read against 1.0, 68 of 79 colours took a darker paint). Only a darker paint is reachable from the shared
+        # library (a brighter one clips); brighter ones keep the swatch's paint.
+        scale = row.get("PaintScale", 1.0) / (METALLIC_PAINT_SCALE if row["Metallic"] else 1.0)
+        if scale < 1.0:
             rgb = scaled_rgb(rgb, scale)
-        member = nearest_material(rgb, bool(row["Metallic"]), available)
+        member = nearest_material(rgb, bool(row["Metallic"]), available, matte=bool(row.get("Matte")))
         stripe = (stripes or {}).get(row["Sequence"])
         slots = [(0x1d, rgb, member)]
         entry = {"sequence": row["Sequence"], "rgb": list(rgb), "metallic": bool(row["Metallic"]),
-                 **({"paint_scale": scale} if scale != 1.0 else {}),
+                 **({"matte": True} if row.get("Matte") else {}),
+                 **({"paint_scale": row["PaintScale"], "relative_scale": round(scale, 4)} if "PaintScale" in row else {}),
                  "material": member, "material_rgb": palette()[member]["rgb"]}
         if stripe is not None:
             stripe_member = nearest_material(stripe, False, available)

@@ -7,6 +7,36 @@ import numpy as np
 from . import fh4_cache, fh4_dirt, fh4_source_atlas
 
 
+def stripe_rows(root, ir):
+    """FH1 Combo_Colors_Exceptions rows with HasStripe=1 from the source GameDB snapshot ({} elsewhere).
+    EXPANDED_GARAGE_FH1_STRIPES=estimate: none (texel estimate as before)."""
+    if ir["vehicle"]["source_game"] != "fh1" or os.environ.get("EXPANDED_GARAGE_FH1_STRIPES") == "estimate":
+        return {}
+    from .fh4_db_compiler import Source
+    source = Source(root, ir)
+    return {r["record"]["Sequence"]: r["record"] for r in source.raw_records("Combo_Colors_Exceptions", "Ordinal", source.id)
+            if r["record"].get("HasStripe")}
+
+
+def stripe_atlases(root, ir):
+    """Atlas stems (nodamageblack, ...) of the colours that carry an FH1 stripe."""
+    striped = stripe_rows(root, ir)
+    colors = ir["sections"]["physics"]["data"]["tables"].get("Combo_Colors", [])
+    stems = {str(c["record"].get("BaseTexture") or "").casefold().rsplit(".", 1)[0]
+             for c in colors if c["record"]["Sequence"] in striped}
+    return sorted(s for s in stems if s.startswith("nodamage") and s != "nodamage")
+
+
+def authored_stripes(root, ir, exterior):
+    """{Sequence: sRGB} of the FH1 authored stripe colours, when the car has stripe overlays to show them; None when
+    the source has no stripe table (other games, or EXPANDED_GARAGE_FH1_STRIPES=estimate)."""
+    striped = stripe_rows(root, ir)
+    if not striped:
+        return None
+    if not any(d.source_material.casefold() == "stripe_badge" for draws in exterior.values() for d in draws):
+        return {}
+    return {seq: ((r["ColorStripe"] >> 16) & 255, (r["ColorStripe"] >> 8) & 255, r["ColorStripe"] & 255)
+            for seq, r in striped.items()}
 
 
 def factory_stripes(root, ir, alias, exterior, rows, strict=True):

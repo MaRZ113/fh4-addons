@@ -21,6 +21,7 @@ from .fh4_scene_contract import NativeCarSceneContract
 from .fh4_runtime_rig import NativeRuntimeRigCompiler, modelbin_view, verify_skeleton
 from . import fh4_ao_volume, fh4_dirt, fh4_driver_rig, fh4_livery, fh4_paint, fh4_wheel_model
 from .fh4_granny_animation import verify_gauge_graph
+from . import fh1_effects
 from .fh4_material_contract import SHARED_BRAKE, DEFROST_SHEET, STRIPE_ART, MaterialUse, canonical, surface_binding
 from .fh4_motion import GAUGES
 from .fh4_wheel_transform import WheelTransformCompiler
@@ -1858,7 +1859,12 @@ def make_models(root, ir, identity, library):
             stripes = None
             if source_game == "fh1":
                 from .fh1_effects import factory_stripes
-                stripes = factory_stripes(root, ir, aliases, grouped["exterior"], colors)
+                # FH1 authors each colour's stripe (Combo_Colors_Exceptions HasStripe/ColorStripe): the texel
+                # estimate missed DOD_ChallengerSRT8392_12 and FOR_ShelbyGT500_13 entirely and put 83 levels off
+                # (and 11 stripes too many) on MIN_Coopers_11 (fh4-factory-paint-audit VERDICT.md).
+                stripes = fh1_effects.authored_stripes(root, ir, grouped["exterior"])
+                if stripes is None:
+                    stripes = factory_stripes(root, ir, aliases, grouped["exterior"], colors)
             elif os.environ.get("EXPANDED_GARAGE_FACTORY_STRIPES") != "fh1":
                 # FM4/FM3 bodies are paint x atlas: the stripe overlay's colour is the atlas colour under it, per
                 # paint combination (BaseTexture). Without slot 2 the carpaint_livery stripe took the paint colour,
@@ -1873,6 +1879,8 @@ def make_models(root, ir, identity, library):
             # FM4 per-colour body finish (ColorShaderSettings<Sequence>.xml): the colour scale.
             scales = fh4_paint.paint_scales(lambda name: raw_member(root, ir, name))
             colors = [{**c, "PaintScale": scales[c["Sequence"]]} if c["Sequence"] in scales else c for c in colors]
+            matte = fh4_paint.matte_colors(lambda name: raw_member(root, ir, name))
+            colors = [{**c, "Matte": True} if c["Sequence"] in matte else c for c in colors]
             payloads["ManufacturerColors.bin"], paint = fh4_paint.manufacturer_colors(colors, set(available), stripes,
                                                                                       livery=livery)
         wheel = [d for draws in grouped["wheel"].values() for d in draws]
@@ -2665,6 +2673,18 @@ def atlas_stripe_overlays(root, ir, draws, cache={}):
                 width, height, rgba = codec[0](data)
                 pixels = np.frombuffer(bytes(rgba), np.uint8).reshape(height, width, 4)
                 cache[key] = livery_alpha(pixels) if race else pixels[..., 3]
+                if not race and cache[key] is not None:
+                    # FH1 paints its stripes into each colour's own atlas alpha (DOD_ChallengerSRT8392_12
+                    # nodamageBlack/Red/Silver/Grey: 22.7% opaque, nodamage 15.9%; the body shader lerps PaintColor to
+                    # StripeColor by it). The overlay covers every colour's stripe; slot 2 shows it per colour.
+                    for stem in fh1_effects.stripe_atlases(root, ir):
+                        other = raw_member(root, ir, suffix.replace("/nodamage", "/" + stem, 1))
+                        if other is None:
+                            continue
+                        w2, h2, rgba2 = codec[0](other)
+                        if (h2, w2) == cache[key].shape:
+                            cache[key] = np.maximum(cache[key],
+                                                    np.frombuffer(bytes(rgba2), np.uint8).reshape(h2, w2, 4)[..., 3])
         return cache[key]
 
     out = []
