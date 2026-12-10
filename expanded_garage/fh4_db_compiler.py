@@ -41,7 +41,8 @@ TUNED_SOURCE = {
 # Performance upgrades with no model of their own (the stock brake models stay, as on native cars, whose
 # brake rows all carry RequiresGraphics=1 over fixed brake models). FM4 ships these levels per car; only the
 # stock rows were converted and the cars could not be upgraded beyond tyres, rims and aero (owner, visual-53).
-# Body kits, roll cage (ChassisStiffness), engine/drivetrain swaps and rim sizes need models: still stock only.
+# Body kits and roll cage (ChassisStiffness) need models, engine/drivetrain swaps their own engine and drivetrain
+# chains: still stock only.
 # EXPANDED_GARAGE_UPGRADES=stock: stock rows only.
 PERFORMANCE_UPGRADES = frozenset({
     *(f"List_UpgradeEngine{part}" for part in (
@@ -51,6 +52,9 @@ PERFORMANCE_UPGRADES = frozenset({
     *(f"List_UpgradeDrivetrain{part}" for part in ("Clutch", "Differential", "Driveline", "Transmission")),
     "List_UpgradeCarBodyWeight", "List_UpgradeAntiSwayFront", "List_UpgradeAntiSwayRear",
     "List_UpgradeSpringDamper", "List_UpgradeBrakes", "List_UpgradeMotorParts",
+    # Rim diameters: native rows all carry RequiresGraphics=0 (2,936 front rows); the game resizes the wheel model
+    # itself through its morph targets (fh4_model wheel MBuf). FM4 ships 584 front / 636 rear levels.
+    "List_UpgradeRimSizeFront", "List_UpgradeRimSizeRear",
 })
 
 
