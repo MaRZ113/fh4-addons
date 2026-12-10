@@ -127,3 +127,36 @@ class PaintAreaTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ImpactMaskTest(unittest.TestCase):
+    def test_scratches_are_dark_on_white_like_native_masks(self):
+        # Native impactMask (ACU_RSXTypeS_02 ... BMW_M5_95): mean ~245, dark scratches on the panels. The source
+        # atlas difference was the inverse (ALF_Mito_09: white over 92 % of the atlas).
+        import numpy as np
+        from .fh1_effects import scratch_mask
+        damaged = np.full((4, 4, 4), 255, np.uint8)
+        damaged[:2, :, :3] = 160                                         # grey damaged paint, the clean level
+        damaged[0, 0, :3] = 40                                           # a scratch
+        changed = np.zeros((4, 4), bool)
+        changed[:2] = True
+        mask = scratch_mask(damaged, changed)
+        self.assertEqual(int(mask[1, 1]), 255)                           # clean damaged paint
+        self.assertLess(int(mask[0, 0]), 80)                             # the scratch
+        self.assertTrue(np.all(mask[2:] == 255))                         # outside the damaged paint area
+
+
+class FactoryFinishTest(unittest.TestCase):
+    def test_paint_scale_darkens_the_matched_colour(self):
+        # LAM_Gallardo_05 ColorShaderSettings1/4/9.xml: body PaintScale 0.8 (FM4 default 1.0).
+        from . import fh4_paint
+        files = {"/colorshadersettings4.xml": b'<ShaderSettings><body><PaintScale value="0.800000"/></body></ShaderSettings>'}
+        self.assertEqual(fh4_paint.paint_scales(files.get), {4: 0.8})
+        self.assertEqual(fh4_paint.scaled_rgb((255, 200, 0), 0.8), (230, 181, 0))
+        with mock.patch.dict(os.environ, {"EXPANDED_GARAGE_PAINT_SCALE": "off"}):
+            self.assertEqual(fh4_paint.paint_scales(files.get), {})
+
+    def test_cabin_wood_takes_the_textured_cabin_shader(self):
+        from .fh4_material_contract import CABIN_WOOD, COCKPIT_ATLAS_MATERIAL, surface_binding
+        self.assertEqual(surface_binding(CABIN_WOOD, "cockpit", "interior").member, COCKPIT_ATLAS_MATERIAL + ".materialbin")
+        self.assertEqual(surface_binding("wood", "cockpit", "interior").member, "interior_plastic/plastic_mgl.materialbin")

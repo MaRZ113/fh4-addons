@@ -1,5 +1,7 @@
 """Convert source GTX1 surface data for the FH4 pilot."""
 
+import os
+
 import numpy as np
 
 from . import fh4_cache, fh4_dirt, fh4_source_atlas
@@ -79,8 +81,31 @@ def factory_stripes(root, ir, alias, exterior, rows, strict=True):
     return stripes
 
 
-def impact_mask(root, ir, alias):
-    """Estimate a TEXCOORD3 impact mask from FH1's matching diffuse and damage atlases."""
+# Native impactMask (ACU_RSXTypeS_02, FOR_FiestaST_14, POR_CaymanGTS_15, BMW_M5_95: mean 245/255) is white with dark
+# scratches over the body panels. The difference of the source atlases was the inverse: white over every damaged
+# texel, FM4 ALF_Mito_09 92 % of the atlas (its damage atlas repaints the whole paint area grey). The scratch
+# pattern is the damage atlas itself: its luminance over the clean level of the damaged area, white elsewhere.
+# EXPANDED_GARAGE_IMPACT_MASK_FORM=difference: the old mask.
+IMPACT_CHANGED = 8          # sRGB difference that marks a damaged texel
+IMPACT_CLEAN_PERCENTILE = 80
+# The paint area: white in the pristine atlas (FM4/FH1 nodamage, FM3 too); trim, badges and discs keep their own
+# colour, change in the damage atlas as well (ALF_Mito_09 greys its badge and disc) and stay unscratched.
+IMPACT_PAINT_AREA = 200
+
+
+def scratch_mask(damaged, changed):
+    """uint8 mask: 255 outside `changed`, the damaged luminance relative to its clean level inside."""
+    luminance = damaged[..., :3].astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)
+    out = np.full(luminance.shape, 255, np.uint8)
+    if changed.any():
+        clean = max(float(np.percentile(luminance[changed], IMPACT_CLEAN_PERCENTILE)), 1.0)
+        out[changed] = np.clip(luminance[changed] / clean * 255, 0, 255).astype(np.uint8)
+    return out
+
+
+def impact_mask(root, ir, alias, strict=True):
+    """Estimate a TEXCOORD3 impact mask from the matching diffuse and damage atlases (FH1, FM4, FM3, FM2: the
+    same nodamage/damage pair, FM2 without the LOD0 one). Not strict: {} without a pair."""
     images = fh4_source_atlas.Textures(root, ir, alias)
     pristine = images.pixels("/nodamage_lod0.xds")
     damaged = images.pixels("/damage_lod0.xds")
@@ -88,11 +113,17 @@ def impact_mask(root, ir, alias):
         # FH1 FOR_F350SuperDuty_08 ships only the LOD1+ atlases (nodamage.xds, damage.xds).
         pristine, damaged = images.pixels("/nodamage.xds"), images.pixels("/damage.xds")
     if pristine is None or damaged is None or pristine.shape != damaged.shape:
+        if not strict:
+            return {}
         raise ValueError("The GTX1 pilot needs paired pristine and damaged LOD0 textures")
 
     def encode():
         difference = np.abs(pristine.astype(np.int16) - damaged.astype(np.int16))
-        intensity = np.clip((difference.max(axis=2) - 8) * 3, 0, 255).astype(np.uint8)
+        if os.environ.get("EXPANDED_GARAGE_IMPACT_MASK_FORM") == "difference":
+            intensity = np.clip((difference.max(axis=2) - 8) * 3, 0, 255).astype(np.uint8)
+        else:
+            paint = pristine[..., :3].min(axis=2) >= IMPACT_PAINT_AREA
+            intensity = scratch_mask(damaged, (difference.max(axis=2) > IMPACT_CHANGED) & paint)
         rgba = np.empty_like(pristine)
         rgba[..., :3] = intensity[..., None]
         rgba[..., 3] = 255
@@ -100,5 +131,6 @@ def impact_mask(root, ir, alias):
         return fh4_dirt.swatch(rgba, "BC1_UNORM", fh4_dirt.BC1_FORMAT, 8)
 
     payload = fh4_cache.cached_bytes("fh1-impact-mask", (__name__, fh4_dirt.__name__),
-                                     (pristine, damaged), encode)
+                                     (pristine, damaged, os.environ.get("EXPANDED_GARAGE_IMPACT_MASK_FORM", "")),
+                                     encode)
     return {"Textures/Damage/impactMask.swatchbin": payload}

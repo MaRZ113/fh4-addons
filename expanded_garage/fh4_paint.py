@@ -130,6 +130,33 @@ def nearest_material(rgb, metallic, available):
     return ranked[0][0]
 
 
+def scaled_rgb(rgb, scale):
+    """sRGB 0..255 times `scale` in linear light (FM4 body PaintScale multiplies the paint colour)."""
+    return tuple(int(round(255 * min(1.0, (c / 255) ** 2.2 * scale) ** (1 / 2.2))) for c in rgb)
+
+
+def paint_scales(read):
+    """{Sequence: body PaintScale} from FM4 ColorShaderSettings<N>.xml (N = Combo_Colors Sequence; LAM_Gallardo_05
+    1, 4, 9 of 9 colours: 0.8). `read(name)` -> bytes or None. FM4's shared default is 1.0 (Shared.zip
+    ShaderSettings/Normal.xml body). EXPANDED_GARAGE_PAINT_SCALE=off: none."""
+    import os
+    import re
+    if os.environ.get("EXPANDED_GARAGE_PAINT_SCALE") == "off":
+        return {}
+    out = {}
+    for sequence in range(1, 256):
+        raw = read(f"/colorshadersettings{sequence}.xml")
+        if raw is None:
+            continue
+        body = re.search(r"<body>(.*?)</body>", raw.decode("utf-8-sig", "replace"), re.S | re.I)
+        value = body and re.search(r'<PaintScale\s+value\s*=\s*"([^"]+)"', body.group(1), re.I)
+        if value:
+            scale = float(value.group(1))
+            if 0 < scale <= 4:
+                out[sequence] = scale
+    return out
+
+
 def unpack_rgb(value):
     return ((value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF)
 
@@ -148,10 +175,14 @@ def manufacturer_colors(colors, available, stripes=None, livery=False):
     receipt = []
     for row in rows:
         rgb = unpack_rgb(int(row["RGB"]))
+        scale = row.get("PaintScale", 1.0)
+        if scale != 1.0:
+            rgb = scaled_rgb(rgb, scale)
         member = nearest_material(rgb, bool(row["Metallic"]), available)
         stripe = (stripes or {}).get(row["Sequence"])
         slots = [(0x1d, rgb, member)]
         entry = {"sequence": row["Sequence"], "rgb": list(rgb), "metallic": bool(row["Metallic"]),
+                 **({"paint_scale": scale} if scale != 1.0 else {}),
                  "material": member, "material_rgb": palette()[member]["rgb"]}
         if stripe is not None:
             stripe_member = nearest_material(stripe, False, available)

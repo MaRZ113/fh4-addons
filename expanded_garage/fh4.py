@@ -888,6 +888,7 @@ def exterior_overlap(draws, keys):
 # .scratch/fh4-wiper-pillar-audit). The coinciding triangles go to a model without bit 4: the cockpit cameras
 # (32) still draw the cabin copy, every other view only the body's.
 BODY_SHELL_DRAW = 34
+IMPACT_MASK_GAMES = ("fh1", "fm4", "fm3", "fm2")   # fh1_effects.impact_mask from the damage atlas pair
 BODY_SHELL_SUFFIX = "_bodyshell"
 
 
@@ -1297,6 +1298,31 @@ def cockpit_atlas_parameters(library, atlas_path, scales=None):
     return out
 
 
+def wood_parameters(root, ir, alias, library):
+    """({(CABIN_WOOD, material): (version, MTPR)}, {member: swatchbin}): the car's wood.xds on the textured cabin
+    shader, times the source cockpit_wood texel scale. Empty without the texture or with
+    EXPANDED_GARAGE_COCKPIT_WOOD=off (the plain fallback)."""
+    if library is None or os.environ.get("EXPANDED_GARAGE_COCKPIT_WOOD") == "off":
+        return {}, {}
+    from . import fh4_mtpr, fh4_source_atlas
+    from .fh4_material_contract import CABIN_WOOD, CABIN_WOOD_GLOSS, COCKPIT_ATLAS_MATERIAL
+    textures = fh4_source_atlas.Textures(root, ir, alias)
+    diffuse = textures.swatch("/wood.xds", "diff")
+    if diffuse is None:
+        return {}, {}
+    scale = cockpit_texel_scales(raw_member(root, ir, "/shadersettings.xml"),
+                                 ir["vehicle"].get("source_game", "fm4")).get("wood", 1.0)
+    member = COCKPIT_ATLAS_MATERIAL + ".materialbin"
+    body, version = library_mtpr(library, member)
+    patched = fh4_mtpr.patch(body, {
+        "CH1DiffColTextureSwitchBool": 1, "CH1NormalMapSwitchBool": 0, "CH1LocalAOSwitchBool": 0,
+        "CH1OpacityMaskSwitchBool": 0, "DiffuseColorGroupColorParam": (1.0, 1.0, 1.0, 1.0),
+        "GlossA_floatVal": CABIN_WOOD_GLOSS, "GlossB_floatVal": CABIN_WOOD_GLOSS,
+        "DiffTintColorParam": (*(min(1.0, max(0.0, scale)),) * 3, 1.0)}, version)
+    block = fh4_mtpr.set_textures(patched, {ATLAS_DIFFUSE: diffuse}, version)
+    return {(CABIN_WOOD, member): (tuple(version), block)}, dict(textures.payloads)
+
+
 def make_models(root, ir, identity, library):
     rows = ir["sections"]["physics"]["data"]["tables"]
     points = systems.hardpoints(root, ir)
@@ -1446,6 +1472,17 @@ def make_models(root, ir, identity, library):
         from . import fh4_lamp_layers
 
         fh4_lamp_layers.separate_rear_lamps(grouped["exterior"])
+    # Cabin wood with the car's own texture (wood_parameters), on the cockpit models and their exterior-view copies.
+    wood_entries, wood_payloads = wood_parameters(root, ir, identity["media_name"], library)
+    if wood_entries:
+        from .fh4_material_contract import CABIN_WOOD
+        car_parameters.update(wood_entries)
+        texture_payloads.update(wood_payloads)
+        wood_binding = surface_binding(CABIN_WOOD, "cockpit", "")
+        for kind in ("cockpit", "exterior"):
+            for key, draws in grouped[kind].items():
+                draws[:] = [replace(d, source_material=CABIN_WOOD, target_material=wood_binding.member)
+                            if d.source_material.casefold() == "wood" else d for d in draws]
     # Cabin badges get their own MatI label, on the cockpit models and on their exterior-view copies.
     from .fh4_material_contract import CABIN_BADGE, COCKPIT_EXTERIOR_PARTS as _BODY_PARTS
     if os.environ.get("EXPANDED_GARAGE_CABIN_BADGE") != "atlas":
@@ -1816,6 +1853,9 @@ def make_models(root, ir, identity, library):
             # without it the livery models never drew, in Autoshow or the garage (owner, livery-03).
             livery = race_livery(ir, root) and os.environ.get("EXPANDED_GARAGE_LIVERY_SLOT") != "off"
             fh4_paint.LIBRARY = library
+            # FM4 per-colour body finish (ColorShaderSettings<Sequence>.xml): the colour scale.
+            scales = fh4_paint.paint_scales(lambda name: raw_member(root, ir, name))
+            colors = [{**c, "PaintScale": scales[c["Sequence"]]} if c["Sequence"] in scales else c for c in colors]
             payloads["ManufacturerColors.bin"], paint = fh4_paint.manufacturer_colors(colors, set(available), stripes,
                                                                                       livery=livery)
         wheel = [d for draws in grouped["wheel"].values() for d in draws]
@@ -1943,9 +1983,12 @@ def make_models(root, ir, identity, library):
     payloads.update(fh4_dirt.members(
         dirt_draws, windscreen,
         [(c["origin_m"], c["radius_m"], c["width_m"]) for c in corners.values()], driver_side, wipers=wipers))
-    if source_game == "fh1":
+    # Every Xbox 360 source ships the pristine/damaged atlas pair FH1's mask is estimated from (FM4 246 cars,
+    # FM2/FM3 145: none had an impactMask; .scratch/fm4-transfer-audit). EXPANDED_GARAGE_IMPACT_MASK=fh1: FH1 only.
+    impact_games = ("fh1",) if os.environ.get("EXPANDED_GARAGE_IMPACT_MASK") == "fh1" else IMPACT_MASK_GAMES
+    if source_game in impact_games:
         from .fh1_effects import impact_mask
-        payloads.update(impact_mask(root, ir, aliases))
+        payloads.update(impact_mask(root, ir, aliases, strict=source_game == "fh1"))
     if points:
         authored = {"carLocator_" + point.name for point in points.values()}
         extra, driver_rig["locators"] = fh4_driver_rig.transferred_locators(

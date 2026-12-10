@@ -184,6 +184,12 @@ MIRROR_SURFACES = {"mirrorleft": "specificuse/mirrorleft", "mirrorright": "speci
 # MTPR blocks are keyed car-wide by (label, member): sharing `badge` with the exterior stickers gave one of the
 # two the other's atlas and mask (owner, visual-56: RUF horn-pad logo in two tones).
 CABIN_BADGE = "cabin_badge"
+# FM4 `wood` (cockpit_wood): the car's own wood.xds through UV0, tiled (AST_DB7Zagato_03 UV0 -1.3..2.5), the texel
+# times PaintScale 0.25. FH4's interior_wood shaders sample a tiled library wood through TEXCOORD1; the cabin
+# atlas shader takes the car's texture on UV0 instead. fh4.wood_parameters relabels the draws when a car has
+# the texture; without one `wood` stays on the plain fallback.
+CABIN_WOOD = "cabin_wood"
+CABIN_WOOD_GLOSS = 0.7   # lacquered veneer
 
 
 def exterior_like(component_kind, component):
@@ -259,6 +265,8 @@ def surface_binding(label, component_kind="", component=""):
         if os.environ.get("EXPANDED_GARAGE_CABIN_BADGE") != "outline":
             return bind(EXTERIOR_STICKER, MaterialUse.FIDELITY, True, fidelity="source_cockpit_badge_cutout")
         return bind(COCKPIT_ATLAS_MATERIAL, MaterialUse.FIDELITY, fidelity="source_cockpit_badge_outline")
+    if label.casefold() == CABIN_WOOD:
+        return bind(COCKPIT_ATLAS_MATERIAL, MaterialUse.FIDELITY, fidelity="source_cockpit_wood")
     if cockpit_atlas_surface(label, component_kind, component):
         return bind(COCKPIT_ATLAS_MATERIAL, fidelity="source_cockpit_atlas")
     source = atlas_source(label, component_kind, component)
