@@ -126,3 +126,14 @@ class AutovistaDoorAndWingTests(unittest.TestCase):
         from .fh4_driver_rig import four_door
         self.assertTrue(four_door("vol_s60r_04"))
         self.assertFalse(four_door("AUD_TT_07"))
+
+
+class WingGroupBoneTests(unittest.TestCase):
+    def test_wing_bones_hang_under_root_bone_wing(self):
+        from .fh4_model import Bone
+        from .fh4_runtime_rig import granny_bones
+        bones = granny_bones([Bone("GrannyRootBone", -1), Bone("root", 0), Bone("boneWing_winga", 1, (0., .8, -1.8)),
+                              Bone("boneHeadlightL", 1)])
+        names = [b.name for b in bones]
+        self.assertEqual(names[bones[names.index("boneWing_winga")].parent], "root_boneWing")
+        self.assertEqual(names[bones[names.index("boneHeadlightL")].parent], "root_boneHeadlightL")
