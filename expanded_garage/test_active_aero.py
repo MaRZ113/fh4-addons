@@ -80,3 +80,49 @@ class GrannyDllTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AutovistaDoorAndWingTests(unittest.TestCase):
+    POINTS = None
+
+    def build(self, **kwargs):
+        import json
+        import xml.etree.ElementTree as ET
+        from importlib.resources import files
+        from . import fh4_driver_rig, fh4_vehicle_systems as systems
+        record = json.loads(files("expanded_garage").joinpath(fh4_driver_rig.AUTOVISTA_FILE).read_text("utf-8"))
+        names = ("headlightL", "headlightR", "taillightL", "taillightR")
+        points = {i: systems.Hardpoint(n, tuple(record["fit_points"]["carLocator_" + n]), "test", i)
+                  for i, n in enumerate(names)}
+        root = ET.fromstring(record["avpins"])
+        locators = {n.get("Locator") for n in root.iter() if (n.get("Locator") or "").strip()}
+        data, report = fh4_driver_rig.autovista(points, locators | {"carLocator_seatCamLF", "carLocator_seatCamRF"},
+                                                record["driver_side"], **kwargs)
+        return ET.fromstring(data.decode("utf-8-sig")), report
+
+    def enabled(self, root):
+        return {p.get("Name"): p.find("Visibility").get("Enabled") for p in root.iter("PointOfInterest")
+                if p.find("Visibility") is not None}
+
+    def test_two_door_cars_switch_off_rear_door_pins_only(self):
+        four, _ = self.build()
+        two, report = self.build(rear_doors=False)
+        before, after = self.enabled(four), self.enabled(two)
+        self.assertEqual(after["ExteriorOpenLeftRearDoor"], "0")
+        self.assertEqual(after["GetInRightRearSide"], "0")
+        self.assertEqual(after["ExteriorOpenLeftFrontDoor"], before["ExteriorOpenLeftFrontDoor"])
+        self.assertEqual(after["OpenTrunk"], before["OpenTrunk"])
+        self.assertIn("InteriorTourRear", report["hidden_rear_pins"])
+
+    def test_wing_pins_sit_beside_the_wing_and_start_closed(self):
+        root, report = self.build(rear_doors=False, aero_anchor=(0.0, 0.8, -1.8))
+        self.assertEqual(sorted(report["aero_pins"]), ["CloseActiveAero", "OpenActiveAero"])
+        self.assertTrue(any(n.get("State") == "ActiveAeroClosed" for n in root.find("InitialStates")))
+        pin = next(p for p in root.iter("PointOfInterest") if p.get("Name") == "OpenActiveAero")
+        self.assertAlmostEqual(float(pin.find("Visibility/Pos").get("Z")), -1.8 + 0.00024, places=3)
+        self.assertIsNone(pin.find(".//PartVisibilityAffects"))   # the donor's own wing part id
+
+    def test_door_list(self):
+        from .fh4_driver_rig import four_door
+        self.assertTrue(four_door("vol_s60r_04"))
+        self.assertFalse(four_door("AUD_TT_07"))

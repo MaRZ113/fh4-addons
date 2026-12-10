@@ -2024,8 +2024,14 @@ def make_models(root, ir, identity, library):
         for part, name in ((0, "headlightL"), (1, "headlightR"), (2, "taillightL"), (3, "taillightR")):
             if part not in view_points and "carLocator_" + name in fitted:
                 view_points[part] = systems.Hardpoint(name, tuple(fitted["carLocator_" + name]), "donor-fit", part)
-        avpins, driver_rig["autovista"] = fh4_driver_rig.autovista(view_points, locator_names, driver_side,
-                                                                    popups=bool(popups))
+        anchor = None
+        if motion.get("aero"):
+            # The wing pins sit beside the wing's top at rest: the moving part with the widest span.
+            wing_key = max(aero_rigs, key=lambda k: aero_rigs[k]["span_m"])
+            anchor = aero_rigs[wing_key]["top"]
+        avpins, driver_rig["autovista"] = fh4_driver_rig.autovista(
+            view_points, locator_names, driver_side, popups=bool(popups),
+            rear_doors=fh4_driver_rig.four_door(ir["vehicle"]["media_name"]), aero_anchor=anchor)
         # Bisection (visual-48): the Integra, which gets no .avpins (right-hand drive), shows rain drops; the
         # SX4 and RUF, which do, never did. EXPANDED_GARAGE_AUTOVISTA=off ships none.
         if os.environ.get("EXPANDED_GARAGE_AUTOVISTA") == "off":

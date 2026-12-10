@@ -199,7 +199,8 @@ def rig_wing(root, ir, grouped):
         offsets = [np.asarray(d.positions, np.float64) for d in grouped["exterior"][component] if d.lod == 0]
         if not offsets:
             continue
-        pivot = np.concatenate(offsets).mean(axis=0)
+        vertices = np.concatenate(offsets)
+        pivot = vertices.mean(axis=0)
         rest = frames[0][1]
         half = len(frames) // 2
         clips = {}
@@ -219,7 +220,9 @@ def rig_wing(root, ir, grouped):
             clips[state] = out
         rise = np.linalg.norm(np.array(clips["open"][-1][2]) - pivot)
         rigs[component] = {"key": component, "bone": f"boneWing_{part}", "pivot": tuple(map(float, pivot)),
-                           "clips": clips, "travel_m": float(rise)}
+                           "clips": clips, "travel_m": float(rise),
+                           "span_m": float(np.ptp(vertices[:, 0])),
+                           "top": (float(pivot[0]), float(vertices[:, 1].max()), float(pivot[2]))}
     if not rigs:
         return {}, None, {"reason": "no animated source bone matches an exterior part"}
     engage, disengage, seconds = parsed
