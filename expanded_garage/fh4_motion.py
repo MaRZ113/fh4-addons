@@ -366,13 +366,15 @@ def rim_center(draws, pivot, axis):
     return tuple(map(float, pivot + center[0] * u + center[1] * v))
 
 
-def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None):
+def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, aero=None):
     cockpit, exterior = grouped["cockpit"], grouped["exterior"]
     attachments, report, payloads = {}, {"gauges": [], "unresolved": []}, {}
     # Animated pop-up headlights (fh4_popup.rig_popups) or front wipers (fh4_wiper.rig_wipers) take the
     # MAZ_Miata_94 graph: headlight and wiperFront slots, the gauges (with fuel), motionless slots for the rest;
-    # other cars keep the gauges-only graph.
-    graph = "popup" if popups or wipers else "gauge"
+    # other cars keep the gauges-only graph. An FM4 active rear wing (fh4_aero.rig_wing: (rigs, conditions)) takes
+    # the POR_911TurboS_14 graph (wing, wiperFront, gauges); no source car has both a wing and pop-ups.
+    aero_rigs, aero_conditions = aero if aero and aero[0] and not popups else ({}, None)
+    graph = "aero" if aero_rigs else "popup" if popups or wipers else "gauge"
     steering = cockpit.get("steering_wheel") or exterior.get("steering_wheel")
     if steering:
         try:
@@ -487,21 +489,37 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None):
                                                                      clip_keys(lamp["rotation"], opening))
             report["popups"][side] = {"bone": bone, "pivot_m": lamp["pivot"], "angle_deg": lamp["angle_deg"],
                                       "component": lamp["key"]}
-    if graph == "popup":
+    report["aero"] = {}
+    if aero_rigs:
+        # One bone per moving part at its rest centre; wing_open / wing_close carry every part's track.
+        for key, rig in sorted(aero_rigs.items()):
+            attachments[key] = Attachment(len(bones), rig["pivot"])
+            bones.append(Bone(rig["bone"], 1, rig["pivot"]))
+            report["aero"][key] = {"bone": rig["bone"], "pivot_m": rig["pivot"], "travel_m": rig["travel_m"]}
+        seconds = aero_conditions[2]
+        for state in ("open", "close"):
+            (first, *rest) = [(r["bone"], r["pivot"], r["clips"][state]) for _, r in sorted(aero_rigs.items())]
+            payloads[f"animations/wing_{state}.gr2"] = animation_clip(f"wing_{state}", *first, tracks=rest,
+                                                                      duration=seconds)
+    if graph in ("popup", "aero"):
         # Slots nothing drives (doors; pop-ups or wiper the car lacks) play a motionless clip on an unbound bone
         # at the origin, as the placeholder gauges do (every slot needs its clip).
         stub_bone = "boneExpandedGarageStub"
         bones.append(Bone(stub_bone, 1, (0.0, 0.0, 0.0)))
         for clip in template_slots(graph):
             if (clip in gauge_slots or (popups and clip.casefold().startswith("headlight"))
-                    or (wipers and clip == "wiperFront")):
+                    or (wipers and clip == "wiperFront") or (aero_rigs and clip.startswith("wing_"))):
                 continue
             payloads[f"animations/{clip}.gr2"] = animation_clip(clip, stub_bone, (0.0, 0.0, 0.0), [
                 (step / 16, (0.0, 0.0, math.sin(step / 16 * STATIC_GAUGE_TURN / 2),
                              math.cos(step / 16 * STATIC_GAUGE_TURN / 2))) for step in range(17)])
     driven = {g["clip"] for g in report["gauges"]}
     if driven == set(template_slots(graph)) & gauge_slots:
-        payloads[f"animations/{alias}.gsf"] = gauge_graph(report["gauges"], graph)
+        if graph == "aero":
+            from .fh4_granny_animation import aero_graph
+            payloads[f"animations/{alias}.gsf"] = aero_graph(report["gauges"], *aero_conditions[:2])
+        else:
+            payloads[f"animations/{alias}.gsf"] = gauge_graph(report["gauges"], graph)
     elif report["gauges"]:
         # The native graph template needs every one of its clips; partial clusters stay at rest.
         for gauge in report["gauges"]:

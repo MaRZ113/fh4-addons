@@ -170,10 +170,16 @@ def animation_clip(name, bone, pivot, keys, tracks=(), scalars=(), duration=1.0)
                  ArtToolPointerSize=64, UnitsPerMeter=1.0, Origin=(0., 0., 0.),
                  RightVector=(1.,0.,0.), UpVector=(0.,1.,0.), BackVector=(0.,0.,-1.))
     def transform_track(bone, pivot, keys):
+        # keys: (time, rotation) about the fixed pivot, or (time, rotation, position) for parts that also move
+        # (fh4_aero: the FM4 wing rises on its arms).
+        moving = any(len(k) > 2 for k in keys)
+        position = (curve("DaK32fC32f", 1, 1, Knots=floats([k[0] * duration for k in keys]),
+                          Controls=floats([x for k in keys for x in (k[2] if len(k) > 2 else pivot)]))
+                    if moving else curve("D3Constant32f", 4, Controls=pivot))
         return record("TransformTrack", Name=bone, Flags=0,
-                      OrientationCurve=curve("DaK32fC32f", 1, 1, Knots=floats([t * duration for t, _ in keys]),
-                                             Controls=floats([x for _, q in keys for x in q])),
-                      PositionCurve=curve("D3Constant32f", 4, Controls=pivot),
+                      OrientationCurve=curve("DaK32fC32f", 1, 1, Knots=floats([k[0] * duration for k in keys]),
+                                             Controls=floats([x for k in keys for x in k[1]])),
+                      PositionCurve=position,
                       ScaleShearCurve=curve("DaIdentity", 2, Dimension=9))
 
     transforms = [transform_track(bone, pivot, keys)] + [transform_track(*t) for t in tracks]
@@ -193,7 +199,14 @@ def animation_clip(name, bone, pivot, keys, tracks=(), scalars=(), duration=1.0)
 GAUGE_GRAPH = Path(__file__).with_name("fh4-gauge-graph-v1.json")
 # Native graph templates (research/extract_gauge_graph.py --kind): `gauge` LOT_2Eleven_09 (tach, speed); `popup`
 # MAZ_Miata_94 (tach, speed, fuel, pop-up headlights on GameInputs:headLights, doors and front wiper slots).
-GRAPHS = {"gauge": GAUGE_GRAPH, "popup": Path(__file__).with_name("fh4-popup-graph-v1.json")}
+GRAPHS = {"gauge": GAUGE_GRAPH, "popup": Path(__file__).with_name("fh4-popup-graph-v1.json"),
+          # POR_911TurboS_14 (research/extract_aero_graph.py): doors, hood, trunk, wing, gauges, wiper; ActiveAero on
+          # dynamics speedmphlongitudinal / brakeinput.
+          "aero": Path(__file__).with_name("fh4-aero-graph-v1.json")}
+# FM4 CarAnimationEvents Condition Operator -> Granny scalar compare Operation (donor graphs: RS5 wingDown
+# speed < 55 is 0, wingUp > 60 is 1, its 149 upper bound 2; 911 Turbo S engage >= 60 is 3, disengage <= 40 2).
+COMPARE_OPERATIONS = {"StrictlyLess": 0, "StrictlyGreater": 1, "LessOrEqual": 2, "GreaterOrEqual": 3}
+ALWAYS_BRAKE = (0, 2.0)   # brakeinput < 2: the pedal never reaches it, the compare always holds
 
 
 @lru_cache(maxsize=None)
@@ -222,6 +235,25 @@ def gauge_graph(gauges, kind="gauge"):
         struct.pack_into("<f", out, offsets["max_value"], maximum)
         for offset in offsets["a_value"]:
             struct.pack_into("<f", out, offset, 1.0 / maximum)
+    struct.pack_into("<I", out, 40, zlib.crc32(out[HEADER_SIZE:]))
+    return bytes(out)
+
+
+def aero_graph(gauges, engage, disengage):
+    """The native active-aero graph with the car's gauge ranges and the source wing's speed thresholds.
+
+    `engage` / `disengage`: (operation, mph) of the FM4 RearWing Off->DownforceOne and DownforceOne->Off triggers.
+    The donor's brake condition on engage (brakeinput < 0.5) has no FM4 counterpart and always holds."""
+    data, record = gauge_template("aero")
+    out = bytearray(gauge_graph(gauges, "aero"))
+    for name, (operation, value) in (("engageActiveAero", engage), ("disengageActiveAero", disengage)):
+        if operation not in COMPARE_OPERATIONS.values() or not (math.isfinite(value) and 0 <= value < 999):
+            raise ValueError(f"Invalid {name} condition {operation} {value}")
+        for compares in record["conditions"][name]:
+            for compare in compares:
+                op, reference = (operation, value) if compare["input"] == "speed" else ALWAYS_BRAKE
+                struct.pack_into("<i", out, compare["operation"], op)
+                struct.pack_into("<f", out, compare["reference"], float(reference))
     struct.pack_into("<I", out, 40, zlib.crc32(out[HEADER_SIZE:]))
     return bytes(out)
 
@@ -339,7 +371,18 @@ def verify_clip_tracks(blob, clip_name, cycle=False):
         # The dial calibration is baked into the clip: zero input may already sit off the rest pose.
         if still or any(not math.isclose(sum(a*a for a in q),1.,abs_tol=1e-5) for q in rotations):
             raise ValueError("Granny motion has invalid rotation controls")
-        pivot = reader.fields(*reader.fields(*track["PositionCurve"])["CurveData"])["Controls"]
+        position = reader.fields(*reader.fields(*track["PositionCurve"])["CurveData"])
+        pivot = position["Controls"]
+        if "Knots" in position:
+            # A part that also moves (fh4_aero wing): its bind is the key at rest, where the rotation is identity
+            # (the first key of wing_open, the last of wing_close).
+            values = [reader.fields(*r)["Real32"] for r in pivot]
+            if len(values) != 3 * len(rotations) or not all(map(math.isfinite, values)):
+                raise ValueError("Invalid Granny clip position curve")
+            rest = [i for i in (0, len(rotations) - 1) if math.isclose(abs(rotations[i][3]), 1.0, abs_tol=1e-6)]
+            if not rest:
+                raise ValueError("Moving Granny track has no rest key at either end")
+            pivot = tuple(values[3 * rest[0]:3 * rest[0] + 3])
         if not all(map(math.isfinite,pivot)):
             raise ValueError("Invalid Granny clip bind position")
         out.append((track["Name"], pivot))
@@ -373,6 +416,20 @@ def verify_gauge_graph(blob, assets, rig, bound_names):
                 raise ValueError(f"GSF {name} equation disagrees with its range")
             variable.update(range(offset, offset + 4))
         variable.update(range(offsets["max_value"], offsets["max_value"] + 4))
+    speeds = set()
+    for compares in (c for name in record.get("conditions", {}) for c in record["conditions"][name]):
+        # aero_graph: the source wing's thresholds on speed, the brake compare always true.
+        for compare in compares:
+            operation, = struct.unpack_from("<i", blob, compare["operation"])
+            value, = struct.unpack_from("<f", blob, compare["reference"])
+            if compare["input"] == "speed":
+                if operation not in COMPARE_OPERATIONS.values() or not (math.isfinite(value) and 0 <= value < 999):
+                    raise ValueError("Invalid GSF aero threshold")
+                speeds.add((compare["state"], operation, value))
+            elif (operation, value) != ALWAYS_BRAKE:
+                raise ValueError("GSF aero brake condition is not the neutral one")
+            variable.update(range(compare["operation"], compare["operation"] + 4))
+            variable.update(range(compare["reference"], compare["reference"] + 4))
     if any(x != y for i, (x, y) in enumerate(zip(blob, data)) if i not in variable):
         raise ValueError("GSF differs from the native gauge graph template outside its gauge numbers")
     used = set()

@@ -1619,12 +1619,17 @@ def make_models(root, ir, identity, library):
     for part, entries in paint_area.items():
         component_parameters.setdefault(part, {}).update(entries)
     wiper_report["paint_area"] = sorted("/".join(part) for part in paint_area)
+    # FM4 active rear wings (CarAnimationEvents.xml RearWing) on the native active-aero graph.
+    from . import fh4_aero
+    aero_rigs, aero_conditions, aero_report = fh4_aero.rig_wing(root, ir, grouped)
     attachments, animation_payloads, motion = native_rig.bind_motion(aliases,ir,bones,points,grouped,popups=popups,
-                                                                     wipers=wipers)
+                                                                     wipers=wipers, aero=(aero_rigs, aero_conditions))
+    motion["aero_fit"] = aero_report
     motion["popup_fit"] = popup_report
     motion["wiper_fit"] = wiper_report
     motion["lamp_detail"] = lamp_detail_report   # build report only (fh4_source_atlas.textured_lamps)
-    popup_keys = {lamp["key"] for lamp in popups.values()}
+    popup_keys = {lamp["key"] for lamp in popups.values()} | ({rig["key"] for rig in aero_rigs.values()}
+                                                              if motion.get("aero") else set())
     if not any(bone.name == "boneSteeringWheelSpindle" for bone in bones):
         reasons = [item["reason"] for item in motion.get("unresolved", []) if item.get("role") == "steering"]
         raise ValueError("Driver anchors need the steering spindle bone: "
