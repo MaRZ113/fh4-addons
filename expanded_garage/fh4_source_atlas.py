@@ -1086,7 +1086,8 @@ def textured_lamps(root, ir, alias, grouped, car_parameters, library):
     untouched; glass is never moved (the whole-lens texture on the Integra hid the light).
     Only rear lamp faces (mean z < 0) of functions LAMP_DETAIL_FUNCTIONS whose own texels vary
     (LAMP_DETAIL_SPREAD) move; flat ones keep the fix10 colour.
-    EXPANDED_GARAGE_LAMP_DETAIL=pilot (default: LAMP_DETAIL_PILOTS), =on every car, =off none.
+    EXPANDED_GARAGE_LAMP_DETAIL=on (default since the owner accepted the pilot, 2026-12-09) every car,
+    =pilot LAMP_DETAIL_PILOTS only, =off none.
     Returns ({(kind, component): {(label, member): (version, MTPR)}}, {member: swatchbin}, report)."""
     from . import fh4_model, fh4_mtpr
     from .fh4 import LAMP_DETAIL_MATERIAL, lamp_glow_path, library_mtpr
@@ -1094,7 +1095,7 @@ def textured_lamps(root, ir, alias, grouped, car_parameters, library):
     target = LAMP_DIFFUSE_MATERIAL if diffuse else LAMP_DETAIL_MATERIAL
     from .fh4_material_contract import canonical
     from .fh4_presentation import swatch_bc7
-    mode = os.environ.get("EXPANDED_GARAGE_LAMP_DETAIL", "pilot")
+    mode = os.environ.get("EXPANDED_GARAGE_LAMP_DETAIL", "on")
     report = {"mode": mode, "draws": []}
     if (mode == "off" or mode == "pilot" and alias.casefold().removeprefix("eg_") not in LAMP_DETAIL_PILOTS
             or library is None or os.environ.get("EXPANDED_GARAGE_LAMP_TEXTURE") == "off"):
@@ -1199,7 +1200,7 @@ def textured_lenses(root, ir, alias, grouped, library):
     from . import fh4_mtpr
     from .fh4 import lamp_glow_path, library_mtpr
     from .fh4_presentation import swatch_bc7
-    mode = os.environ.get("EXPANDED_GARAGE_LAMP_DETAIL", "pilot")
+    mode = os.environ.get("EXPANDED_GARAGE_LAMP_DETAIL", "on")
     report = {"mode": mode, "lenses": []}
     if (mode == "off" or mode == "pilot" and alias.casefold().removeprefix("eg_") not in LAMP_DETAIL_PILOTS
             or library is None or os.environ.get("EXPANDED_GARAGE_LAMP_TEXTURE") == "off"
@@ -1290,3 +1291,56 @@ def textured_lenses(root, ir, alias, grouped, library):
 def canonical_role(label):
     """Swatch role fragment of a source label."""
     return re.sub(r"[^a-z0-9]+", "_", label.casefold()).strip("_")
+
+
+# FM3 `matte_colors` (Media/Cars/ShaderSettings/Normal.xml, the only *_colors technique there) draws its PaintColor
+# (0,0,0,1) where the car atlas is the plain white paint area: the POR_CaymanS_06 wiper arms and frames map
+# 916 triangles each onto 255/255/255 nodamage_LOD0 texels and read black in FM3, white in FH4 through the
+# texture branch (owner, wp01; .scratch/fh4-cayman-autoshow-audit).
+SOURCE_PAINT_COLOURS = {"fm3": {"matte_colors": (0.0, 0.0, 0.0, 1.0)}}
+PAINT_AREA_TEXEL = 250    # sRGB, each channel
+# Other texels a component may sample and still take the paint colour: near black (POR_CaymanS_06 a_pillar: the
+# white housings beside 21/21/21 trim), indistinguishable from FM3's PaintColor 0.
+PAINT_AREA_DARK = 40
+
+
+def paint_area_parameters(root, ir, alias, grouped, parameters, views=None):
+    """{(kind, component): {(label, member): (version, MTPR)}}: the atlas plastic of a technique with a source
+    PaintColor, as that colour with the texture branch off, for components whose draws of it sample the atlas's
+    white paint area (and otherwise only near black) at every triangle centre. `parameters`: the car-wide atlas blocks; `views`:
+    {component: the part it is drawn as} (wipers: a_pillar).
+    EXPANDED_GARAGE_PAINT_AREA=atlas keeps the texture."""
+    colours = SOURCE_PAINT_COLOURS.get(ir["vehicle"].get("source_game"), {})
+    if not colours or os.environ.get("EXPANDED_GARAGE_PAINT_AREA") == "atlas":
+        return {}
+    textures = Textures(root, ir, alias)
+    out = {}
+    for kind, components in grouped.items():
+        for component, draws in components.items():
+            for label, member, far in {(d.source_material, d.target_material, d.lod > 0) for d in draws}:
+                name = label.casefold()
+                key = (far_name(label) if far else label, member)
+                source = atlas_source(label, kind, (views or {}).get(component, component))
+                if (name not in colours or key not in parameters or source not in ATLASES
+                        or member != EXTERIOR_ATLAS_PLASTIC + ".materialbin"):
+                    continue
+                suffix = ATLASES[source][1 if far else 0]
+                pixels = textures.pixels(suffix)
+                if pixels is None:
+                    pixels = textures.pixels(ATLASES[source][0 if far else 1])
+                uv = [d.uv0[d.indices].mean(axis=1) for d in draws
+                      if d.source_material == label and (d.lod > 0) == far and len(d.indices)]
+                if pixels is None or not uv:
+                    continue
+                uv = np.concatenate(uv) % 1
+                height, width = pixels.shape[:2]
+                rgb = pixels[np.clip((uv[:, 1] * height).astype(int), 0, height - 1),
+                             np.clip((uv[:, 0] * width).astype(int), 0, width - 1), :3]
+                white = np.all(rgb >= PAINT_AREA_TEXEL, axis=1)
+                if not white.any() or not np.all(white | np.all(rgb <= PAINT_AREA_DARK, axis=1)):
+                    continue
+                version, block = parameters[key]
+                block = fh4_mtpr.patch(block, {"CH1DiffColTextureSwitchBool": 0,
+                                               "DiffuseColorGroupColorParam": colours[name]}, version)
+                out.setdefault((kind, component.casefold()), {})[key] = (version, block)
+    return out

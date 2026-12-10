@@ -891,27 +891,97 @@ BODY_SHELL_DRAW = 34
 BODY_SHELL_SUFFIX = "_bodyshell"
 
 
-def body_shell_split(draws, keys):
-    """(coinciding, rest): the opaque LOD0 triangles of a cockpit part that repeat exterior LOD0 (centroid within
-    one cell, parallel; the `exterior_overlap` test) apart from the others. EXPANDED_GARAGE_BODY_SHELL=off: none."""
+BODY_SHELL_STEP_M = 0.002          # exterior surface sample spacing
+BODY_SHELL_REACH_M = 0.0016        # a cabin triangle point to the nearest exterior sample (in-plane <= 1.41 mm + gap)
+BODY_SHELL_FACING = 0.9            # same-facing only: FM3 frit backsides (matte_colors) are authored second sides
+# Window models: the outward side of the cabin frit (FM3 POR_CaymanS_06 glassFint black_glass: median 0.9 mm, P90
+# 11 mm off glassF's, crossing it) belongs to the exterior's; its backside stays (fh4-cayman-autoshow-audit).
+WINDOW_FRIT_REACH_M = 0.015
+
+
+def surface_samples(draws, low, high, step=BODY_SHELL_STEP_M):
+    """(points, unit normals) about `step` apart over the opaque triangles of `draws` inside the box low..high."""
+    points, normals = [], []
+    for draw in draws:
+        tri = draw.positions[draw.indices].astype(np.float64)
+        inside = np.all((tri.max(1) >= low) & (tri.min(1) <= high), axis=1)
+        tri = tri[inside]
+        if not len(tri):
+            continue
+        normal = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+        area = np.linalg.norm(normal, axis=1)
+        keep = area > 1e-12
+        tri, normal = tri[keep], normal[keep] / area[keep, None]
+        edge = np.max(np.linalg.norm(tri - np.roll(tri, 1, axis=1), axis=2), axis=1)
+        counts = np.maximum(1, np.ceil(edge / step).astype(int))
+        for n in np.unique(counts):
+            group = counts == n
+            u, v = np.meshgrid(np.linspace(0, 1, n + 1), np.linspace(0, 1, n + 1))
+            inside = (u + v) <= 1 + 1e-9
+            u, v = u[inside], v[inside]
+            a, b, c = tri[group, 0], tri[group, 1], tri[group, 2]
+            grid = a[:, None] + u[None, :, None] * (b - a)[:, None] + v[None, :, None] * (c - a)[:, None]
+            points.append(grid.reshape(-1, 3))
+            normals.append(np.repeat(normal[group], len(u), axis=0))
+    if not points:
+        return np.zeros((0, 3)), np.zeros((0, 3))
+    return np.concatenate(points), np.concatenate(normals)
+
+
+def body_shell_split(draws, reference, window=False):
+    """(coinciding, rest): the opaque LOD0 triangles of a cockpit part lying on an exterior surface that faces the
+    same way, apart from the others. A triangle coincides when its centroid and three inner points (halfway to
+    each corner) all lie within BODY_SHELL_REACH_M of the exterior `reference` surface (sampled every
+    BODY_SHELL_STEP_M), facing within BODY_SHELL_FACING.
+
+    The first test matched centroids in 2 mm cells keeping one normal per cell: in the dense FM3 POR_CaymanS_06
+    cowl another face took the cell and 28 white matte_colors triangles stayed on both passes (owner, wp01;
+    .scratch/fh4-cayman-autoshow-audit), and it never matched a frit triangulated otherwise (glassF / glassFint:
+    156 crossing pairs). `window`: a pane model, whose opaque triangles go by their centre alone within
+    WINDOW_FRIT_REACH_M, facing as the exterior. EXPANDED_GARAGE_BODY_SHELL=off: none."""
+    from scipy.spatial import cKDTree
     from .fh4_wiper import _subset
-    if os.environ.get("EXPANDED_GARAGE_BODY_SHELL") == "off":
+    opaque = [d for d in draws if d.lod == 0 and not d.transparent]
+    if os.environ.get("EXPANDED_GARAGE_BODY_SHELL") == "off" or not opaque or not reference:
         return [], list(draws)
+    corners = np.concatenate([d.positions[d.indices].reshape(-1, 3) for d in opaque]).astype(np.float64)
+    margin = WINDOW_FRIT_REACH_M if window else 0.005
+    low, high = corners.min(0) - margin, corners.max(0) + margin
+    trees = {}
+
+    def surface(material):
+        """(tree, normals) of the reference; on pane models only its draws of the same source material."""
+        if material not in trees:
+            chosen = [d for d in reference if not window or d.source_material.casefold() == material]
+            points, normals = surface_samples(chosen, low, high)
+            trees[material] = (cKDTree(points), normals, len(points)) if len(points) else None
+        return trees[material]
     shell, rest = [], []
     for draw in draws:
         if draw.lod != 0 or draw.transparent:
             rest.append(draw)
             continue
-        tri = draw.positions[draw.indices]
+        found_surface = surface(draw.source_material.casefold() if window else None)
+        if found_surface is None:
+            rest.append(draw)
+            continue
+        tree, normals, count = found_surface
+        tri = draw.positions[draw.indices].astype(np.float64)
         normal = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
         area = np.linalg.norm(normal, axis=1)
-        cells = np.rint(tri.mean(axis=1) / OVERLAP_CELL).astype(np.int64)
-        hit = np.zeros(len(tri), bool)
-        for i in np.nonzero(area > 1e-10)[0]:
-            n = normal[i] / area[i]
-            c = cells[i]
-            hit[i] = any((o := keys.get((c[0] + dx, c[1] + dy, c[2] + dz))) is not None and abs(float(o @ n)) > 0.95
-                         for dx, dy, dz in NEIGHBOURS)
+        normal = normal / np.maximum(area, 1e-12)[:, None]
+        centre = tri.mean(1)
+        probes = np.stack([centre] + [(centre + tri[:, k]) / 2 for k in range(3)], axis=1)   # (n, 4, 3)
+        # Any same-facing sample in reach among the nearest: other faces crowd the cowl and the frit band.
+        reach = WINDOW_FRIT_REACH_M if window else BODY_SHELL_REACH_M
+        distance, nearest = tree.query(probes.reshape(-1, 3), k=min(64 if window else 16, count),
+                                       distance_upper_bound=reach)
+        distance, nearest = distance.reshape(len(probes) * 4, -1), nearest.reshape(len(probes) * 4, -1)
+        found = nearest < count
+        facing = np.einsum("ikj,ij->ik", normals[np.where(found, nearest, 0)], np.repeat(normal, 4, axis=0))
+        ok = (found & (facing >= BODY_SHELL_FACING)).any(axis=1).reshape(-1, 4)
+        ok = ok[:, 0] if window else ok.all(axis=1)
+        hit = ok & (area > 1e-12)
         for part, mask in ((shell, hit), (rest, ~hit)):
             sub = _subset(draw, mask)
             if sub is not None:
@@ -1506,6 +1576,12 @@ def make_models(root, ir, identity, library):
     # Front wipers cut out of the cowl onto their arm bones (fh4_wiper); static far LODs stay.
     from . import fh4_wiper
     wipers, wiper_report = fh4_wiper.rig_wipers(grouped, driver_side, identity["media_name"])
+    # FM3 matte_colors on the atlas's white paint area (the wipers, cut out above): the source PaintColor.
+    paint_area = fh4_source_atlas.paint_area_parameters(
+        root, ir, identity["media_name"], grouped, car_parameters, {k: v["view_key"] for k, v in wipers.items()})
+    for part, entries in paint_area.items():
+        component_parameters.setdefault(part, {}).update(entries)
+    wiper_report["paint_area"] = sorted("/".join(part) for part in paint_area)
     attachments, animation_payloads, motion = native_rig.bind_motion(aliases,ir,bones,points,grouped,popups=popups,
                                                                      wipers=wipers)
     motion["popup_fit"] = popup_report
@@ -1530,6 +1606,11 @@ def make_models(root, ir, identity, library):
         exterior_finest = {k.casefold(): min(d.lod for d in v) for k, v in grouped["exterior"].items()}
         cockpit_keys = {k.casefold() for k in grouped["cockpit"]}
         exterior_near = exterior_surface_keys([d for v in grouped["exterior"].values() for d in v if d.lod == 0])
+        # Each exterior part at its finest LOD (the windscreen frit is the source LOD1 raised to near).
+        # Per material: glassF's pane is LOD0 but its frit only LOD1.
+        shell_reference = [d for v in grouped["exterior"].values() for d in v if not d.transparent
+                           and d.lod == min(x.lod for x in v if not x.transparent
+                                            and x.source_material == d.source_material)]
 
         def view_split(kind, key):
             """Native split of near and far geometry between the exterior and cockpit views.
@@ -1644,7 +1725,9 @@ def make_models(root, ir, identity, library):
             if kind == "cockpit" and key in wipers:
                 # Native wipers are one model in every view (POR_CaymanGTS_15 wipers_a: mask 39).
                 near = "both_views"
-            parameters = {**car_parameters, **component_parameters.get((kind, part_key.casefold()), {})}
+            parameters = {**car_parameters, **component_parameters.get((kind, part_key.casefold()), {}),
+                          # A model's own entries over those of the part it shares a view with (wipers: a_pillar).
+                          **(component_parameters.get((kind, key.casefold()), {}) if key != part_key else {})}
             # Native cabins cast shadows (BMW_X5M_11: Shadow meshes on dash, doors, seats, console); ours did
             # not, and with the panes shadowless too (visual-32) the sun lit the road and the cabin through the
             # car (owner, 2026-12-08: X6 M, 8C). Transparent draws still cast none (fh4_model.assemble).
@@ -1693,10 +1776,17 @@ def make_models(root, ir, identity, library):
                         emit(kind, key, draws, attachment=attachments.get(key), mesh_bone=True,
                              view_key=wipers[key]["view_key"])
                         continue
-                    if kind == "cockpit" and view_split(kind, key) is None and not window_part(key):
-                        shell, draws = body_shell_split(draws, exterior_near)
+                    if kind == "cockpit" and view_split(kind, key) is None:
+                        # Window models too: the cabin windscreen's outward frit repeats the exterior's (glassFint
+                        # over glassF, otherwise triangulated; .scratch/fh4-cayman-autoshow-audit).
+                        shell, draws = body_shell_split(draws, shell_reference, window_part(key))
                         if shell:
                             body_shell[key] = sum(len(d.indices) for d in shell)
+                            # What the cabin copy keeps of its own (the POR_CaymanS_06 a_pillar wiper housings).
+                            for part, entries in fh4_source_atlas.paint_area_parameters(
+                                    root, ir, identity["media_name"], {kind: {key: draws}}, car_parameters).items():
+                                component_parameters.setdefault(part, {}).update(entries)
+                                wiper_report.setdefault("paint_area", []).append("/".join(part))
                             emit(kind, key + BODY_SHELL_SUFFIX, shell, attachment=attachments.get(key),
                                  component=key.casefold(), view_key=key, draw_mask=BODY_SHELL_DRAW)
                     draws, livery = livery_draws(draws)

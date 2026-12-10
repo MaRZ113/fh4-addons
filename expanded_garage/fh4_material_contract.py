@@ -358,9 +358,12 @@ def surface_binding(label, component_kind="", component=""):
         # (owner, comparison shots). paint_glossblack is the native opaque black under a clear coat
         # (carpaint_standard). Rejected in visual-29 for "facets" on the pillar that visual-33 traced to the
         # pane shadows, now gone. EXPANDED_GARAGE_BLACK_GLASS=native: the visual-40 native frit.
-        if variant == "gloss" and not part.startswith("glass"):
+        # Pane models too: FM3 black_glass reflects on its own (CubeScale 0.53, Fresnel 0.4..1), and the frit
+        # around the POR_CaymanS_06 windscreen read matte on blackglass (owner, wp01;
+        # .scratch/fh4-cayman-autoshow-audit). EXPANDED_GARAGE_BLACK_GLASS=pane-native: blackglass there, as before.
+        if variant == "gloss" or (variant == "pane-native" and not part.startswith("glass")):
             return bind("wheelmaterials/paint_glossblack",MaterialUse.FIDELITY,fidelity="glossy_black_glass_trim")
-        # On pane models (and with =native): native blackGlass, opaque (bucket 17) on the int_simplediffuse shader: no reflection of its own.
+        # With =native (and pane models under =pane-native): native blackGlass, opaque (bucket 17) on the int_simplediffuse shader: no reflection of its own.
         # Natives get their gloss from the pane modelled ~2 mm over the frit; FM4 cars have no such pane,
         # and a generated one showed its outline (owner, visual-39), so the frit stays plain native.
         # Translucent, it showed the sunlit cabin through and read grey (owner, visual-33..38).

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import importlib
 import json
 import math
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -317,13 +318,24 @@ def decode_carbin(root, parser, name, raw, digest):
             pool = "near" if draw.lod == 0 else "main"
             if not draw.indices:
                 continue
-            if (not all(math.isfinite(v) for v in draw.uv_transform)
+            uv_transform = list(draw.uv_transform)
+            if (not all(math.isfinite(v) for v in uv_transform[:4])
                     or draw.material.casefold() == f"{section.name}_lod{draw.lod}".casefold()):
                 # FH1 placeholder draws: parts cut from a model (BUS_TOUR_12, KEN_T440_12 bumpers and glass) keep
                 # a 17-vertex, 23-index stub named <section>_LOD<n> with empty UV bounds (FLT_MAX, -inf), or an
                 # 8-index stub of the same name with unit UV bounds.
                 issues.append(f"{section.name}/{j}: placeholder draw {draw.material!r} without UV bounds skipped")
                 continue
+            if not all(math.isfinite(v) for v in uv_transform[4:]):
+                # Real draws without a second UV set: UV0 bounds, UV1 NaN (FM4 VOL_S60R_04 near body: the paint
+                # shell, 40,492 indices, with its trim and lamps). Taken for placeholders, the near body lost its
+                # shell and the car read see-through (owner, 2026-12-09); UV1 takes the UV0 bounds.
+                # EXPANDED_GARAGE_UV1_FALLBACK=off skips them as before.
+                if os.environ.get("EXPANDED_GARAGE_UV1_FALLBACK") == "off":
+                    issues.append(f"{section.name}/{j}: placeholder draw {draw.material!r} without UV bounds skipped")
+                    continue
+                uv_transform[4:] = uv_transform[:4]
+                issues.append(f"{section.name}/{j}: {draw.material!r} without UV1 bounds, UV0 bounds used")
             try:
                 indices = np.asarray(draw.triangles(), dtype="<u4").reshape(-1, 3)[:, [0, 2, 1]]
                 if indices.size and (pool not in pools or indices.max() >= pools[pool]["count"]):
@@ -337,7 +349,7 @@ def decode_carbin(root, parser, name, raw, digest):
             arrays[key] = indices
             draws.append({"pool": pool, "triangles": key, "count": len(indices),
                           "material": draw.material, "lod": draw.lod,
-                          "uv_transform": list(draw.uv_transform), "source_topology": draw.index_type,
+                          "uv_transform": uv_transform, "source_topology": draw.index_type,
                           "provenance": provenance(digest, f"section/{i}/draw/{j}", "index, dimensionless",
                                                    "triangulate native topology",
                                                    "reverse winding for reflected Z axis")})

@@ -54,9 +54,17 @@ class BlackGlassTests(unittest.TestCase):
         frit = surface_binding("black_glass", "exterior", "body")
         self.assertEqual(frit.member, "wheelmaterials/paint_glossblack.materialbin")   # FM4 glass-like gloss
         self.assertFalse(frit.transparent)
-        # On a pane model the frit stays the native glass-family blackGlass.
+        # Pane models too (FM3 POR_CaymanS_06 windscreen frit read matte, wp01); =pane-native keeps blackGlass there.
         self.assertEqual(surface_binding("black_glass", "exterior", "glassR").member,
-                         "specificuse/blackglass.materialbin")
+                         "wheelmaterials/paint_glossblack.materialbin")
+        os.environ["EXPANDED_GARAGE_BLACK_GLASS"] = "pane-native"
+        try:
+            self.assertEqual(surface_binding("black_glass", "exterior", "glassR").member,
+                             "specificuse/blackglass.materialbin")
+            self.assertEqual(surface_binding("black_glass", "exterior", "body").member,
+                             "wheelmaterials/paint_glossblack.materialbin")
+        finally:
+            del os.environ["EXPANDED_GARAGE_BLACK_GLASS"]
         os.environ["EXPANDED_GARAGE_BLACK_GLASS"] = "native"
         try:
             native = surface_binding("black_glass", "exterior", "body")

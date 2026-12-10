@@ -247,8 +247,41 @@ def companion_rows(graph, alias, car_id, body_id, car, body):
                       "Most common native row pattern; FM4 has no source rows for this native table", (link,))
 
 
+RIDE_HEIGHT_FIELDS = ("DefRideHeight", "MinRideHeight", "MaxRideHeight", "MaxCompressHeight")
+
+
+def align_ride_heights(src, source_game):
+    """FM2 cars borrow their suspension from an FM4 donor (FM2_M20b_Pilot stage_fm2), with the donor's ride
+    height: TOY_SupraVeilside99_98 springs at 0.1822 m under a body modelled at 0.070 m stood 11 cm tall
+    (owner, 2026-12-09). FM4 springs ride at the modelled height (TOY_TopSecretSupra_98 0.166 / 0.166): each
+    axle's springs scale so the stock default meets Data_CarBody Model<axle>StockRideHeight; upgrade rows keep
+    their drop. Returns {axle: scale}. EXPANDED_GARAGE_FM2_RIDE_HEIGHT=donor keeps the donor's."""
+    if source_game != "fm2" or os.environ.get("EXPANDED_GARAGE_FM2_RIDE_HEIGHT") == "donor":
+        return {}
+    stock = src.stock("List_UpgradeSpringDamper")
+    body = src.entries("Data_CarBody")
+    springs = {e["record"]["SpringDamperPhysicsID"]: e for e in src.entries("List_SpringDamperPhysics")}
+    if stock is None or len(body) != 1 or not springs:
+        return {}
+    scales = {}
+    for axle in ("Front", "Rear"):
+        model = body[0]["record"].get(f"Model{axle}StockRideHeight") or 0
+        default = springs.get(stock["record"][axle + "SpringDamperPhysicsID"], {}).get("record", {}).get("DefRideHeight") or 0
+        if not (model > 0 and default > 0):
+            continue
+        scale = model / default
+        ids = {e["record"][axle + "SpringDamperPhysicsID"] for e in src.entries("List_UpgradeSpringDamper")}
+        for spring in ids & springs.keys():
+            entry = springs[spring]
+            entry["record"] = {**entry["record"], **{f: round(entry["record"][f] * scale, 4)
+                                                     for f in RIDE_HEIGHT_FIELDS if f in entry["record"]}}
+        scales[axle] = round(scale, 4)
+    return scales
+
+
 def compile_vehicle(graph, vehicle, locale, tires, dynamics, buckets, families, car_contract):
     src = Source(vehicle.root, vehicle.ir)
+    align_ride_heights(src, vehicle.ir["vehicle"].get("source_game"))
     car_id = vehicle.identity["car_id"]
     body_id = vehicle.identity["body_id"]
     alias = vehicle.identity["media_name"]

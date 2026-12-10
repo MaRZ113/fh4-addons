@@ -47,12 +47,50 @@ class BodyShellTest(unittest.TestCase):
         body = box("rubber_trim", (0, 0, 0), (0.2, 0.2, 0.2))
         on_body = box("rubber_trim", (0.0003, 0, 0), (0.2003, 0.2, 0.2))   # 0.3 mm off: the FM4 cabin copy
         own = box("plastic", (1, 1, 1), (1.2, 1.2, 1.2))
-        keys = fh4.exterior_surface_keys([body])
-        shell, rest = fh4.body_shell_split([on_body, own], keys)
+        shell, rest = fh4.body_shell_split([on_body, own], [body])
         self.assertEqual(sum(len(d.indices) for d in shell), 12)
         self.assertEqual(sum(len(d.indices) for d in rest), 12)
         self.assertEqual({d.source_material for d in rest}, {"plastic"})
 
+    def test_a_busy_cell_does_not_hide_a_cabin_copy(self):
+        # POR_CaymanS_06 cowl (wp01): another exterior face shared the 2 mm cell and 28 white matte_colors
+        # triangles stayed on both passes (.scratch/fh4-cayman-autoshow-audit).
+        body = box("matte_colors", (0, 0, 0), (0.2, 0.2, 0.2))
+        fin = box("body", (0.05, 0.1999, 0.05), (0.15, 0.3, 0.0502))           # crosses the top face edge-on
+        copy = box("matte_colors", (0.0002, 0.0002, 0), (0.2002, 0.2002, 0.2))
+        shell, rest = fh4.body_shell_split([copy], [fin, body])
+        self.assertEqual(sum(len(d.indices) for d in shell), 12)
+
+    def test_a_frit_triangulated_otherwise_and_its_backside(self):
+        # glassFint repeats glassF's outward frit with other triangles (156 crossing pairs on the Cayman); its
+        # authored backside (FM3 matte_colors) faces the other way and stays in the cabin.
+        def frit(offset, cells, flip=False):
+            u = np.linspace(-0.5, 0.5, cells + 1)
+            p = np.array([[x, 0.8 + offset, z] for z in u for x in u], np.float32)
+            faces = []
+            for r in range(cells):
+                for c in range(cells):
+                    a, b, d, e = r * (cells + 1) + c, r * (cells + 1) + c + 1, (r + 1) * (cells + 1) + c, (r + 1) * (cells + 1) + c + 1
+                    faces += [(a, d, b), (b, d, e)] if (r + c) % 2 else [(a, d, e), (a, e, b)]
+            faces = np.array(faces, np.uint32)
+            if flip:
+                faces = faces[:, [0, 2, 1]]
+            uv = np.zeros((len(p), 2), np.float32)
+            return Draw("black_glass", 0, "black_glass", "x", False, p, np.tile(np.float32([0, 1, 0]), (len(p), 1)),
+                        uv, uv, faces, {})
+        outer = frit(0.0, 3)
+        same, back = frit(0.0003, 4), frit(0.0006, 4, flip=True)
+        shell, rest = fh4.body_shell_split([same, back], [outer])
+        self.assertEqual(sum(len(d.indices) for d in shell), len(same.indices))
+        self.assertEqual(sum(len(d.indices) for d in rest), len(back.indices))
+        # Pane models: the cabin frit's outward side up to WINDOW_FRIT_REACH_M off the exterior frit (FM3 Cayman
+        # glassFint: P90 11 mm), against the exterior's own frit only; other materials nearby do not count.
+        far, far_back = frit(0.008, 4), frit(0.009, 4, flip=True)
+        import dataclasses
+        crowd = dataclasses.replace(frit(0.010, 2, flip=True), source_material="body")
+        shell, rest = fh4.body_shell_split([far, far_back], [outer, crowd], window=True)
+        self.assertEqual(sum(len(d.indices) for d in shell), len(far.indices))
+        self.assertEqual(sum(len(d.indices) for d in rest), len(far_back.indices))
 
 if __name__ == "__main__":
     unittest.main()

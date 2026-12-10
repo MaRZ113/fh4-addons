@@ -1,5 +1,6 @@
 """Shared FM4 upgrade identification and FH4 v5 scene membership."""
 
+import os
 from dataclasses import dataclass
 
 
@@ -50,6 +51,14 @@ class NativeCarSceneContract:
             candidates = {prefix + suffix for prefix in family.prefixes
                           for suffix in (*"abcdefghijklmnopqrstuvwxyz", "race")}
             self.reserved_components.update(candidates)
+            # Named race variants (FM4 Ford Mustangs, Shelby GT500, SAL_S281_00: hoodCIrace cowl induction and
+            # hoodPSrace beside the stock hooda) are no stock part either: unreserved they drew on top of the
+            # stock hood, the S281's huge scoop (owner, 2026-12-09). EXPANDED_GARAGE_NAMED_RACE_VARIANTS=stock.
+            if os.environ.get("EXPANDED_GARAGE_NAMED_RACE_VARIANTS") != "stock":
+                self.reserved_components.update(
+                    name for name in exterior for prefix in family.prefixes
+                    if name.startswith(prefix.casefold()) and name.endswith("race") and len(name) > len(prefix) + 4
+                    and name[len(prefix):-4].isalpha())
             for entry in tables.get(family.table, []):
                 row = entry["record"]
                 field = next((v for k, v in row.items() if k.casefold() == "partsstringid"), None)
