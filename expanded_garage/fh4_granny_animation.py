@@ -367,11 +367,15 @@ def verify_clip_tracks(blob, clip_name, cycle=False):
                 not math.isclose(knots[-1], duration)) or any(a>=b for a,b in zip(knots,knots[1:])):
             raise ValueError("Invalid Granny orientation curve dimensions")
         rotations = [controls[i:i+4] for i in range(0,len(controls),4)]
-        still = (all(q == rotations[0] for q in rotations) if cycle else rotations[-1] == rotations[0])
+        position = reader.fields(*reader.fields(*track["PositionCurve"])["CurveData"])
+        # Keyed positions (fh4_aero) are part of the pose: a spoiler may only rise.
+        poses = rotations if "Knots" not in position else [
+            (*q, *(reader.fields(*r)["Real32"] for r in position["Controls"][3 * i:3 * i + 3]))
+            for i, q in enumerate(rotations)]
+        still = (all(q == poses[0] for q in poses) if cycle else poses[-1] == poses[0])
         # The dial calibration is baked into the clip: zero input may already sit off the rest pose.
         if still or any(not math.isclose(sum(a*a for a in q),1.,abs_tol=1e-5) for q in rotations):
             raise ValueError("Granny motion has invalid rotation controls")
-        position = reader.fields(*reader.fields(*track["PositionCurve"])["CurveData"])
         pivot = position["Controls"]
         if "Knots" in position:
             # A part that also moves (fh4_aero wing): its bind is the key at rest, where the rotation is identity
@@ -379,7 +383,10 @@ def verify_clip_tracks(blob, clip_name, cycle=False):
             values = [reader.fields(*r)["Real32"] for r in pivot]
             if len(values) != 3 * len(rotations) or not all(map(math.isfinite, values)):
                 raise ValueError("Invalid Granny clip position curve")
-            rest = [i for i in (0, len(rotations) - 1) if math.isclose(abs(rotations[i][3]), 1.0, abs_tol=1e-6)]
+            # A spoiler that only rises (POR_997Turbo_07, POR_BoxsterS_10) has identity rotation at both ends: the
+            # close clip ends at rest, every other clip starts there.
+            ends = (len(rotations) - 1, 0) if clip_name.endswith("_close") else (0, len(rotations) - 1)
+            rest = [i for i in ends if math.isclose(abs(rotations[i][3]), 1.0, abs_tol=1e-6)]
             if not rest:
                 raise ValueError("Moving Granny track has no rest key at either end")
             pivot = tuple(values[3 * rest[0]:3 * rest[0] + 3])
@@ -440,6 +447,8 @@ def verify_gauge_graph(blob, assets, rig, bound_names):
             # the origin.
             placeholder = bone not in bound_names and tuple(pivot) == (0.0, 0.0, 0.0)
             if (bone not in bound_names and not placeholder) or bone not in rig or tuple(rig[bone]["local_m"]) != pivot:
-                raise ValueError("GSF clip does not target its CarScene bone and bind")
+                raise ValueError(f"GSF clip {name} does not target its CarScene bone and bind ({bone}: "
+                                 f"bound {bone in bound_names}, rig {rig[bone]['local_m'] if bone in rig else None}, "
+                                 f"clip {tuple(pivot)})")
         used.add(path)
     return used

@@ -65,6 +65,13 @@ class AeroGraphTests(unittest.TestCase):
 
 
 class MovingClipTests(unittest.TestCase):
+    def test_rising_spoiler_binds_at_the_close_clip_end(self):
+        pivot, raised, still = (0.0, 0.55, -1.96), (0.0, 0.61, -2.0), (0.0, 0.0, 0.0, 1.0)
+        turn = (math.sin(0.01), 0.0, 0.0, math.cos(0.01))
+        down = [(0.0, still, raised), (0.5, turn, (0.0, 0.58, -1.98)), (1.0, still, pivot)]
+        (_, bind), = verify_clip_tracks(animation_clip("wing_close", "boneWing_winga", pivot, down), "wing_close")
+        self.assertTrue(all(math.isclose(a, b, abs_tol=1e-6) for a, b in zip(bind, pivot)))
+
     def test_moving_track_binds_at_its_rest_key(self):
         pivot = (0.0, 0.75, -1.75)
         turn = (math.sin(0.25), 0.0, 0.0, math.cos(0.25))
