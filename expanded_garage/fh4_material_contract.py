@@ -174,7 +174,10 @@ SHARED_FRAME = "bumper_frame_textured"
 SHARED_FRAME_GLOSS = 0.3
 # FM4 lens techniques (detail_glass_*, lights_glass) colour the lens from the lamp atlas (LightsSampler):
 # amber indicators, red tail lenses (RUF rear bar, Integra side repeater were clear).
-TINTED_LENSES = {"detail_glass_red", "detail_glass_amber", "lights_glass", "lights_gls_taillightst"}
+# A clear-technique lens whose own lamp-atlas texels are coloured (DOD_91_ViperGTSR_00 lexanLHL/RHL yellow covers,
+# fh4.chromatic_clear_lenses): tinted glass with the atlas colour.
+TINTED_CLEAR_LENS = "detail_glass_tint"
+TINTED_LENSES = {"detail_glass_red", "detail_glass_amber", "lights_glass", "lights_gls_taillightst", TINTED_CLEAR_LENS}
 COCKPIT_BODY_PARTS = ("hood", "mirror", "a_pillar", "cage", "headlight", "taillight")
 MIRROR_SURFACES = {"mirrorleft": "specificuse/mirrorleft", "mirrorright": "specificuse/mirrorright",
                    "mirrormiddle": "specificuse/mirrorcenter", "mirrorcenter": "specificuse/mirrorcenter"}
@@ -353,6 +356,8 @@ def surface_binding(label, component_kind="", component=""):
     if name in {"tail_light","tail_light_lod0","brake_light","detail_glass_red"}:
         # Red lens: native gls_colored with the donor's red tint parameters.
         return bind("exterior_glass/gls_colored",MaterialUse.EFFECT,True,"native_red_lens_tint")
+    if name == TINTED_CLEAR_LENS:
+        return bind("exterior_glass/gls_colored",MaterialUse.EFFECT,True,"source_lens_tint")
     if name in {"head_light","reverse_light","turn_light","head_light_lod0",
                 "reverse_light_lod0","lights_glass","lights_gls_oldhead"} or name.startswith("detail_glass_"):
         return bind("exterior_glass/gls_clear",MaterialUse.EFFECT,True,"missing_optical_channels")

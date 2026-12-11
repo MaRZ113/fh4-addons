@@ -178,10 +178,30 @@ def register_manufacturer(graph, src, locale):
                      "FM4 manufacturer identity and English text", (country,))
 
 
-def catalogue_bucket(car, drive):
+RACE_SLICK_COMPOUND = 8
+# Buckets the vote may give a race car although FH4 files such cars with the track toys.
+ROAD_BUCKETS = {"modern supercars", "retro supercars", "modern sports cars", "retro sports cars", "hot hatch",
+                "retro hot hatch", "super hot hatch", "modern muscle", "retro muscle", "super saloons", "retro saloons",
+                "cult cars", "rare classics", "classic sports cars", "hypercars"}
+
+
+def stock_slicks(tires):
+    """The stock tyre compound is a race slick (List_UpgradeTireCompound IsStock, TireCompoundID 8): BMW_Z4GT3_10,
+    AUD_R8LMS_09, FER_458Challenge_11, DOD_ViperSRT10ACRX_12, RAD_SR8LM_10; road tuners run 5-7."""
+    rows = [r.get("record", r) for r in tires or ()]
+    return any(int(r.get("IsStock") or 0) and int(r.get("TireCompoundID") or 0) == RACE_SLICK_COMPOUND for r in rows)
+
+
+def catalogue_bucket(car, drive, tires=None):
     """FH4 CarBucket name for an FM4 car: the hand rules of the first fleet, then a nearest-neighbour vote over
-    the cars both games ship (fm4-fh4-bucket-map-v1.json, research/extract_bucket_map.py)."""
-    return hand_bucket(car, drive) or learned_bucket(car)
+    the cars both games ship (fm4-fh4-bucket-map-v1.json, research/extract_bucket_map.py). Race cars on stock
+    slicks among road classes go to the track toys: FM files them with the tuner editions (CarTypeID 2), and the
+    vote put BMW_Z4GT3_10 in Modern Supercars (owner, 2026-12-10). EXPANDED_GARAGE_SLICK_BUCKET=off: the vote."""
+    bucket = hand_bucket(car, drive) or learned_bucket(car)
+    if (stock_slicks(tires) and os.environ.get("EXPANDED_GARAGE_SLICK_BUCKET") != "off"
+            and (bucket or "").casefold() in ROAD_BUCKETS | {""}):
+        return "Classic Racers" if int(car.get("Year") or 0) < 1990 else "Extreme Track Toys"
+    return bucket
 
 
 def learned_bucket(car, k=5):
@@ -325,7 +345,7 @@ def compile_vehicle(graph, vehicle, locale, tires, dynamics, buckets, families, 
     if engine is None and motor is None:
         raise ValueError("Source has neither an engine nor an electric motor")
     drive = src.record("Data_Drivetrain")
-    bucket_name = catalogue_bucket(original,drive)
+    bucket_name = catalogue_bucket(original,drive,src.entries("List_UpgradeTireCompound"))
     bucket = buckets.get(bucket_name.casefold()) if bucket_name else None
     load_fields, load_provenance = car_contract.road_fields(src,bucket,families)
     mechanical = dynamics.analyze(src)

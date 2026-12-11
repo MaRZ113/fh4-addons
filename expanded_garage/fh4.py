@@ -1397,27 +1397,16 @@ def make_models(root, ir, identity, library):
         # the near mirror shells (FM3 ACU_ForzaNSX_05 cockpit/mirrorL/R, seen from outside too): they kept the base
         # paint beside the livery while the far exterior mirrors had it (fh4-mirror-livery-research: 107 cars).
         cabin_parts = ("hood",) if os.environ.get("EXPANDED_GARAGE_MIRROR_LIVERY") == "off" else ("hood", "mirror")
+        min_share = (0.0 if os.environ.get("EXPANDED_GARAGE_STRIPE_SHARE") != "part"
+                     and car_stripe_share(root, ir, grouped) >= STRIPE_MIN_SHARE else None)
         for kind in ("exterior", "cockpit"):
             for key, draws in grouped[kind].items():
                 if kind == "exterior" or key.casefold().startswith(cabin_parts):
-                    draws.extend(atlas_stripe_overlays(root, ir, draws))
+                    draws.extend(atlas_stripe_overlays(root, ir, draws, min_share=min_share))
         race_livery_badges(ir, grouped)
-    if (source_game == "fm2" and "Combo_Colors" in rows and not race_livery(ir, root)
-            and os.environ.get("EXPANDED_GARAGE_FM2_DECALS") != "stripe"):
-        # FM2 keeps its decals in the one body atlas, cut by its alpha (ACU_IntegraVIS_00 "VIS Racing Sports"
-        # side art in red, white and black). On `stripe_badge` they take slot 2, which no colour of 77 of the
-        # 80 FM2 cars carries: the decals never drew (owner, 2026-12-10). Without a stripe colour they are the
-        # atlas art. EXPANDED_GARAGE_FM2_DECALS=stripe: as before.
-        from .fh1_effects import factory_stripes
-        if not factory_stripes(root, ir, identity["media_name"].lower(), grouped["exterior"],
-                               livery_colors(root, ir, rows_for(rows, "Combo_Colors")), strict=False):
-            art = surface_binding(STRIPE_ART, "exterior", "body")
-            for group in ("exterior", "cockpit"):
-                for draws in grouped[group].values():
-                    draws[:] = [replace(d, source_material=STRIPE_ART, target_material=art.member,
-                                        transparent=art.transparent)
-                                if d.source_material == "stripe_badge" else d for d in draws]
 
+    chromatic_clear_lenses(root, ir, grouped)
+    lift_coplanar_frit(grouped)
     lit_lamp_covers(grouped)
     shared_bumper_frames(root, ir, grouped)
     for draws in grouped["wheel"].values():
@@ -1943,12 +1932,14 @@ def make_models(root, ir, identity, library):
                 entries.append({"corner": corner, "bone": bones[binding["spindle"]].name,
                                 "origin_m": [float(v) for v in point]})
             wheel_model["carbin_entries"] = entries
+        spoke_clearance = brake_spoke_clearance(wheel, grouped["brake"]) if wheel_model else {}
         for key, draws in sorted(grouped["brake"].items()):
             corner = key[-2:].upper()
             if corner in corners:
                 bone = corners[corner]["hub" if key.lower().startswith("caliper") else "spindle"]
                 origin = corners[corner]["origin_m"]
                 shift = rear_brake_shift(rows, wheel_model) if corner.endswith(("LR", "RR")) else 0.0
+                shift = max(shift, spoke_clearance.get(corner, 0.0))
                 if shift:
                     # One wheel model (the LF one) on every corner: the source scales the wheel by its axle's tyre
                     # width, so a wider rear wheel's face stands that much further out from its hub. Keep the rear
@@ -2364,7 +2355,8 @@ def plate_omitted(rows):
     from .fh4_db_compiler import catalogue_bucket, learned_bucket
     car, = rows_for(rows, "Data_Car")
     drive, = rows_for(rows, "Data_Drivetrain")
-    buckets = {(catalogue_bucket(car, drive) or "").casefold(), (learned_bucket(car) or "").casefold()}
+    buckets = {(catalogue_bucket(car, drive, rows_for(rows, "List_UpgradeTireCompound")) or "").casefold(),
+               (learned_bucket(car) or "").casefold()}
     if car["CarTypeID"] == 3:
         return True
     if not buckets & PLATELESS_BUCKETS:
@@ -2377,6 +2369,7 @@ def plate_omitted(rows):
 
 STRIPE_OFFSET_M = 0.001
 LIVERY_BADGE_LIFT_M = 0.0015   # race decal shells over the livery shell
+STRIPE_SHARE_MIN_TRIANGLES = 200
 STRIPE_MIN_SHARE = 0.02    # FM4 road bodies: 0-1 % of body triangles over atlas alpha (SX4 0, BMW 0, Apollo 1)
 RACE_LIVERY = "race_livery"
 RACE_LIVERY_BADGE = "race_livery_badge"
@@ -2605,6 +2598,94 @@ def bonnet_surface(draw):
     return tri[keep].reshape(-1, 3).astype(draw.positions.dtype)
 
 
+FRIT_PLANE_M = 0.0005     # a black-glass vertex this close to a pane's plane lies on the pane
+FRIT_LIFT_M = 0.001
+
+
+def lift_coplanar_frit(grouped):
+    """Black-glass frit lying on a window pane moves 1 mm out along its normal. FH1 draws the side-window frit in
+    the pane's plane (DOD_ChallengerSRT8392_12 glassLR/RR: 0.01 mm; 98% of its points within 0.3 mm), and the
+    opaque frit and the translucent pane fought in FH4: the frit edge showed in triangles (owner, 2026-12-10).
+    Only the vertices on a pane move. EXPANDED_GARAGE_FRIT_LIFT=off: none."""
+    if os.environ.get("EXPANDED_GARAGE_FRIT_LIFT") == "off":
+        return
+    from scipy.spatial import cKDTree
+    panes = [d for draws in grouped["exterior"].values() for d in draws
+             if d.transparent and d.source_material.casefold() in ("window", "glass", "glass_breakable",
+                                                                    "window_breakable") and len(d.indices)]
+    if not panes:
+        return
+    for lod in sorted({d.lod for d in panes}):
+        tris = np.concatenate([d.positions[d.indices] for d in panes if d.lod == lod]).astype(np.float64)
+        centres = tris.mean(axis=1)
+        normals = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+        normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+        reach = np.linalg.norm(tris - centres[:, None], axis=2).max(axis=1)
+        tree = cKDTree(centres)
+        k = min(8, len(centres))
+        for draws in grouped["exterior"].values():
+            for i, d in enumerate(draws):
+                if d.lod != lod or not d.source_material.casefold().startswith("black_glass") or not len(d.positions):
+                    continue
+                points = d.positions.astype(np.float64)
+                dist, near = tree.query(points, k=k)
+                near = near.reshape(len(points), -1)
+                dist = dist.reshape(len(points), -1)
+                plane = np.abs(np.einsum("nkc,nkc->nk", points[:, None] - centres[near], normals[near]))
+                on = ((plane < FRIT_PLANE_M) & (dist <= reach[near] * 1.5)).any(axis=1)
+                if not on.any():
+                    continue
+                unit = d.normals / np.maximum(np.linalg.norm(d.normals, axis=1, keepdims=True), 1e-9)
+                lifted = d.positions + np.where(on[:, None], unit * FRIT_LIFT_M, 0.0)
+                draws[i] = replace(d, positions=np.asarray(lifted, dtype=np.float32))
+
+
+CLEAR_LENS_SATURATION = 0.6   # (max - min) / max of the lens's linear atlas colour
+
+
+def chromatic_clear_lenses(root, ir, grouped):
+    """Exterior `detail_glass_clear` lenses whose lamp-atlas texels are strongly coloured take the tinted lens role
+    (gls_colored, fh4_source_atlas.lens_tints): DOD_91_ViperGTSR_00 lexanLHL/RHL sample yellow (~220/210/2) and
+    showed as clear glass (owner, 2026-12-10). FM lens techniques all colour the lens from the lamp atlas; plain
+    white or grey clear lenses stay clear. EXPANDED_GARAGE_CLEAR_LENS_TINT=off: none."""
+    if os.environ.get("EXPANDED_GARAGE_CLEAR_LENS_TINT") == "off":
+        return
+    from .fh4_material_contract import TINTED_CLEAR_LENS
+    from .fh4_source_atlas import ATLASES, Textures
+    textures = Textures(root, ir, ir["vehicle"]["media_name"])
+    for component, draws in grouped["exterior"].items():
+        lenses = [d for d in draws if d.transparent and d.source_material.casefold() == "detail_glass_clear"]
+        if not lenses:
+            continue
+        finest = min(d.lod for d in lenses)
+        pixels = textures.pixels(ATLASES["lights"][0 if finest == 0 else 1])
+        if pixels is None:
+            pixels = textures.pixels(ATLASES["lights"][1 if finest == 0 else 0])
+        if pixels is None:
+            continue
+        height, width = pixels.shape[:2]
+        total, weight = np.zeros(3), 0.0
+        for d in lenses:
+            if d.lod != finest:
+                continue
+            centres = d.uv0[d.indices].mean(axis=1) % 1
+            p = d.positions[d.indices]
+            area = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1) / 2
+            texels = pixels[np.clip((centres[:, 1] * height).astype(int), 0, height - 1),
+                            np.clip((centres[:, 0] * width).astype(int), 0, width - 1), :3]
+            total += (((texels.astype(float) / 255) ** 2.2) * area[:, None]).sum(axis=0)
+            weight += area.sum()
+        if weight <= 0:
+            continue
+        colour = total / weight
+        if colour.max() < 0.05 or (colour.max() - colour.min()) / colour.max() < CLEAR_LENS_SATURATION:
+            continue
+        binding = surface_binding(TINTED_CLEAR_LENS, "exterior", component)
+        chosen = {id(d) for d in lenses}
+        draws[:] = [replace(d, source_material=TINTED_CLEAR_LENS, target_material=binding.member,
+                            transparent=binding.transparent) if id(d) in chosen else d for d in draws]
+
+
 def shared_bumper_frames(root, ir, grouped):
     """FM `bumper_frame` draws on the shared bumper_frame.xds picture when the IR carries it
     (fh4_material_contract.SHARED_FRAME)."""
@@ -2696,38 +2777,95 @@ def lit_lamp_covers(grouped):
     return moved
 
 
-def atlas_stripe_overlays(root, ir, draws, cache={}):
+# Barycentric points at which a triangle's UV footprint is tested against the atlas alpha: corners, centre and an
+# interior grid. Corners and centre alone missed thin stripes crossing large triangles (FOR_GTX1_06 side stripes
+# broke off: 24 triangles; CHE_CorvetteGS_10 17; owner, 2026-12-10).
+STRIPE_SAMPLES = np.array([(1 - u - v, u, v) for u in np.linspace(0, 1, 7) for v in np.linspace(0, 1, 7)
+                           if u + v <= 1 + 1e-9], np.float32)
+
+
+def stripe_alpha(root, ir, suffix, race, cache={}):
+    """The body atlas coverage the stripe/livery layers use (`suffix` nodamage[_lod0].xds), cached per car."""
+    key = id(ir), suffix, race
+    if key not in cache:
+        from .fh4_presentation import xds_codec
+        data = raw_member(root, ir, suffix)
+        codec = xds_codec(None)
+        if data is None or codec is None:
+            cache[key] = None
+        else:
+            width, height, rgba = codec[0](data)
+            pixels = np.frombuffer(bytes(rgba), np.uint8).reshape(height, width, 4)
+            cache[key] = livery_alpha(pixels) if race else pixels[..., 3]
+            if not race and cache[key] is not None:
+                # FH1 paints its stripes into each colour's own atlas alpha (DOD_ChallengerSRT8392_12
+                # nodamageBlack/Red/Silver/Grey: 22.7% opaque, nodamage 15.9%; the body shader lerps PaintColor to
+                # StripeColor by it). The overlay covers every colour's stripe; slot 2 shows it per colour.
+                for stem in fh1_effects.stripe_atlases(root, ir):
+                    other = raw_member(root, ir, suffix.replace("/nodamage", "/" + stem, 1))
+                    if other is None:
+                        continue
+                    w2, h2, rgba2 = codec[0](other)
+                    if (h2, w2) == cache[key].shape:
+                        cache[key] = np.maximum(cache[key],
+                                                np.frombuffer(bytes(rgba2), np.uint8).reshape(h2, w2, 4)[..., 3])
+    return cache[key]
+
+
+def draw_stripe_alpha(root, ir, d, race):
+    alpha = stripe_alpha(root, ir, "/nodamage_lod0.xds" if d.lod == 0 else "/nodamage.xds", race)
+    if alpha is None:
+        # FM2 ships nodamage.xds only, LOD0 included (SEA_5_CupraGT_05: no livery shells, the stock pink
+        # placeholder colour showed; owner).
+        alpha = stripe_alpha(root, ir, "/nodamage.xds" if d.lod == 0 else "/nodamage_lod0.xds", race)
+    return alpha
+
+
+def footprint_texels(d, shape):
+    """(rows, cols) of the STRIPE_SAMPLES points of every triangle of `d` on an atlas of `shape`: (n, k)."""
+    height, width = shape
+    uv = np.einsum("kb,nbc->nkc", STRIPE_SAMPLES, d.uv0[d.indices].astype(np.float32)) % 1
+    if os.environ.get("EXPANDED_GARAGE_STRIPE_SAMPLES") == "sparse":
+        uv = np.concatenate([d.uv0[d.indices] % 1, (d.uv0[d.indices] % 1).mean(axis=1, keepdims=True)], axis=1)
+    return (np.clip((uv[..., 1] * height).astype(int), 0, height - 1),
+            np.clip((uv[..., 0] * width).astype(int), 0, width - 1))
+
+
+def stripe_hits(root, ir, d, race=False):
+    """Triangles of a body draw over opaque atlas texels (None: no atlas)."""
+    alpha = draw_stripe_alpha(root, ir, d, race)
+    if alpha is None:
+        return None
+    rows, cols = footprint_texels(d, alpha.shape)
+    return (alpha[rows, cols] > 16).any(axis=1)
+
+
+def car_stripe_share(root, ir, grouped):
+    """Largest share of stripe triangles over the car's exterior body draws: the STRIPE_MIN_SHARE test for the whole
+    car. Per part, a panel with a small piece of a stripe lost it (DEV_GTX_10 arch flares on the front bumper:
+    40 of 6,966 triangles, 0.6%; owner, 2026-12-10)."""
+    best = 0.0
+    for draws in grouped["exterior"].values():
+        hits = [h for h in (stripe_hits(root, ir, d) for d in draws
+                            if d.lod == 0 and d.source_material.casefold() in ("body", "body_2")) if h is not None]
+        total = sum(len(h) for h in hits)
+        # Panels only: a small piece lying wholly on art (exhaust tip rings, mirror caps) is no stripe.
+        share = sum(int(h.sum()) for h in hits) / total if total else 0.0
+        # A panel wholly on art goes to atlas plastic (CHE_CorvetteZ06_06 `interior` body pieces), not a stripe.
+        if total >= STRIPE_SHARE_MIN_TRIANGLES and share < 0.98:
+            best = max(best, share)
+    return best
+
+
+def atlas_stripe_overlays(root, ir, draws, cache={}, min_share=None):
     """Copies of the body triangles lying on opaque texels of the car atlas, 1 mm out, as `stripe_badge`
-    (race cars: on livery texels, as `race_livery`; their liveryBadge decal shells join the livery)."""
+    (race cars: on livery texels, as `race_livery`; their liveryBadge decal shells join the livery).
+    `min_share`: the part-level STRIPE_MIN_SHARE test (None: per part as before; 0 once the car passed it)."""
     from .fh4_material_contract import surface_binding as bind_surface
     race = race_livery(ir, root)
     label = RACE_LIVERY if race else "stripe_badge"
-
-    def atlas_alpha(suffix):
-        key = id(ir), suffix, race
-        if key not in cache:
-            from .fh4_presentation import xds_codec
-            data = raw_member(root, ir, suffix)
-            codec = xds_codec(None)
-            if data is None or codec is None:
-                cache[key] = None
-            else:
-                width, height, rgba = codec[0](data)
-                pixels = np.frombuffer(bytes(rgba), np.uint8).reshape(height, width, 4)
-                cache[key] = livery_alpha(pixels) if race else pixels[..., 3]
-                if not race and cache[key] is not None:
-                    # FH1 paints its stripes into each colour's own atlas alpha (DOD_ChallengerSRT8392_12
-                    # nodamageBlack/Red/Silver/Grey: 22.7% opaque, nodamage 15.9%; the body shader lerps PaintColor to
-                    # StripeColor by it). The overlay covers every colour's stripe; slot 2 shows it per colour.
-                    for stem in fh1_effects.stripe_atlases(root, ir):
-                        other = raw_member(root, ir, suffix.replace("/nodamage", "/" + stem, 1))
-                        if other is None:
-                            continue
-                        w2, h2, rgba2 = codec[0](other)
-                        if (h2, w2) == cache[key].shape:
-                            cache[key] = np.maximum(cache[key],
-                                                    np.frombuffer(bytes(rgba2), np.uint8).reshape(h2, w2, 4)[..., 3])
-        return cache[key]
+    threshold = STRIPE_MIN_SHARE if min_share is None else min_share
+    game = ir.get("vehicle", {}).get("source_game")
 
     out = []
     for index, d in enumerate(list(draws)):
@@ -2738,11 +2876,7 @@ def atlas_stripe_overlays(root, ir, draws, cache={}):
         lod0_only = os.environ.get("EXPANDED_GARAGE_ATLAS_STRIPES") == "lod0"
         if d.lod != 0 and lod0_only:
             continue
-        alpha = atlas_alpha("/nodamage_lod0.xds" if d.lod == 0 else "/nodamage.xds")
-        if alpha is None:
-            # FM2 ships nodamage.xds only, LOD0 included (SEA_5_CupraGT_05: no livery shells, the stock pink
-            # placeholder colour showed; owner).
-            alpha = atlas_alpha("/nodamage.xds" if d.lod == 0 else "/nodamage_lod0.xds")
+        alpha = draw_stripe_alpha(root, ir, d, race)
         if alpha is None:
             continue
         if race:
@@ -2750,37 +2884,40 @@ def atlas_stripe_overlays(root, ir, draws, cache={}):
             # livery, and the whole painted body is the atlas, white included. The shell covers every body
             # triangle with the opaque atlas; a repaint hides it and leaves the plain paint (owner).
             hit = np.ones(len(d.indices), bool)
+            full = hit
         else:
-            height, width = alpha.shape
-            uv = d.uv0[d.indices] % 1                                     # (n, 3, 2)
-            samples = np.concatenate([uv, uv.mean(axis=1, keepdims=True)], axis=1)
-            a = alpha[np.clip((samples[..., 1] * height).astype(int), 0, height - 1),
-                      np.clip((samples[..., 0] * width).astype(int), 0, width - 1)]
-            hit = (a > 16).any(axis=1)
-        if not hit.any() or (not race and hit.mean() < STRIPE_MIN_SHARE):
+            rows, cols = footprint_texels(d, alpha.shape)
+            hit = (alpha[rows, cols] > 16).any(axis=1)
+            full = (alpha[rows, cols] > 16).all(axis=1)
+        if not hit.any() or (not race and hit.mean() < threshold):
             continue
-        if (not race and d.source_material.casefold() == "body_2" and hit.all()
+        suffix_atlas = "/nodamage_lod0.xds" if d.lod == 0 else "/nodamage.xds"
+        vary = None if race else stripe_textures(root, ir).varying(suffix_atlas)
+        # One atlas (FM4/FM3/FM2): nothing varies with the paint and no colour gets a stripe slot, so a
+        # paint-coloured layer never drew: the BUG_Veyron_09 second tone, the CHE_CorvetteGrandSport_96 and
+        # CHE_CamaroZ28_69 white stripes, the CHE_CorvetteZ06_06 grey tip rings (owner, 2026-12-10); FM2 decals
+        # (fix13). They are the atlas art. FH1 keeps its authored stripe colours. EXPANDED_GARAGE_SINGLE_ATLAS_ART=stripe:
+        # the paint-coloured layer as before.
+        single_art = (not race and game != "fh1" and (vary is None or vary.shape != alpha.shape)
+                      and os.environ.get("EXPANDED_GARAGE_SINGLE_ATLAS_ART") != "stripe")
+        if (not race and full.all() and (d.source_material.casefold() == "body_2" or single_art)
                 and os.environ.get("EXPANDED_GARAGE_OPAQUE_BODY2") != "paint"):
-            # FM3 body_2 draws the atlas over the paint; a part lying wholly on opaque texels shows only the art
-            # (CHE_Aveo5_09 antenna mast: one black texel). Draw it with the textured atlas plastic, not paint.
+            # A part lying wholly on opaque texels shows only the art: FM3 body_2 (CHE_Aveo5_09 antenna mast: one
+            # black texel), a single-atlas `body` piece (CHE_CorvetteZ06_06 exhaust tip rings). Drawn with the
+            # textured atlas plastic, not paint or a sticker over it.
             binding = bind_surface("plastic2", "exterior", "body")
             draws[index] = replace(d, source_material="plastic2", target_material=binding.member,
                                    transparent=binding.transparent)
             continue
-        parts = [(label, hit, "_stripe")]
-        if not race:
+        parts = [(STRIPE_ART if single_art else label, hit, "_art" if single_art else "_stripe")]
+        if not race and not single_art:
             # FM4 draws the atlas colour on its opaque texels whatever the paint. Texels that change with the
             # manufacturer colour (its BaseTexture atlas) are the paint-dependent stripe (`stripe_badge`, colour in
             # slot 2); the rest is fixed art drawn from the atlas (`stripe_art`). POR_997GT3RS_07: the sill stripe
             # (black/orange) is stripe, the black wing and trim art fixed; averaged together the orange stripe came
-            # out half black (owner, fix-09). Single-atlas cars: no split (Textures.varying None).
-            vary = stripe_textures(root, ir).varying("/nodamage_lod0.xds" if d.lod == 0 else "/nodamage.xds")
+            # out half black (owner, fix-09).
             if vary is not None and vary.shape == alpha.shape:
-                height, width = alpha.shape
-                uv = d.uv0[d.indices] % 1
-                samples = np.concatenate([uv, uv.mean(axis=1, keepdims=True)], axis=1)
-                rows = np.clip((samples[..., 1] * height).astype(int), 0, height - 1)
-                cols = np.clip((samples[..., 0] * width).astype(int), 0, width - 1)
+                rows, cols = footprint_texels(d, alpha.shape)
                 opaque = alpha[rows, cols] > 16
                 changing = vary[rows, cols]
                 parts = [(label, hit & (opaque & changing).any(axis=1), "_stripe"),
@@ -2811,7 +2948,10 @@ def stripe_textures(root, ir, cache={}):
     return cache[key]
 
 
-RIM_LAYER_OFFSET_M = 0.0005
+# Gap of the rim layer in game. 0.5 mm in source metres before the wheel was normalised came out at 0.3 mm on the
+# stretched LOD0 rim (DET_Pantera_71: LOD0 at the tyre radius 0.308 against the true lip 0.207) and the layer
+# fought the rim (owner, 2026-12-10). The offset now scales with each LOD's stretch, as the stripe layers' 1 mm.
+RIM_LAYER_OFFSET_M = float(os.environ.get("EXPANDED_GARAGE_RIM_LAYER_OFFSET", "0.001"))
 
 
 def rim_layer_overlays(root, ir, draws):
@@ -2821,6 +2961,12 @@ def rim_layer_overlays(root, ir, draws):
     from .fh4_material_contract import RIM_LAYERS, surface_binding as bind_surface
     if not RIM_LAYERS or (raw_member(root, ir, "/wheel_lod0.xds") or raw_member(root, ir, "/wheel.xds")) is None:
         return []
+    from .fh4_wheel_model import rim_radii
+    try:
+        lips = rim_radii(draws)
+    except ValueError:
+        lips = {}
+    true_lip = min(lips.values()) if lips else None
     out = []
     for d in list(draws):
         label = d.source_material.casefold() + "_layer"
@@ -2828,9 +2974,11 @@ def rim_layer_overlays(root, ir, draws):
             continue
         binding = bind_surface(label, "wheel", "")
         normals = d.normals / np.maximum(np.linalg.norm(d.normals, axis=1, keepdims=True), 1e-9)
+        stretch = lips[d.lod] / true_lip if true_lip and d.lod in lips else 1.0
         out.append(replace(d, name=d.name + "_layer", source_material=label, target_material=binding.member,
                            transparent=binding.transparent,
-                           positions=np.asarray(d.positions + normals * RIM_LAYER_OFFSET_M, dtype=np.float32)))
+                           positions=np.asarray(d.positions + normals * RIM_LAYER_OFFSET_M * stretch,
+                                                dtype=np.float32)))
     return out
 
 
@@ -2906,6 +3054,49 @@ def livery_draws(draws):
         return draws, []
     livery = [d for d in draws if d.source_material.casefold() in (RACE_LIVERY, RACE_LIVERY_BADGE)]
     return [d for d in draws if d.source_material.casefold() not in (RACE_LIVERY, RACE_LIVERY_BADGE)], livery
+
+
+BRAKE_SPOKE_MARGIN_M = 0.004
+MAX_BRAKE_SPOKE_SHIFT_M = 0.12
+
+
+def brake_spoke_clearance(wheel, brakes):
+    """{corner: metres to move that corner's brakes inboard} so its calipers stay behind the spokes of the wheel.
+
+    FM4 centres the wheel and the brakes each on the hub and keeps no offset between them. A rim authored for a
+    wider tyre has its spokes at the hub centre: DOD_RampageChallenger_11 (405 mm rear tyre model on the 275 mm
+    front) has its spoke face at x -0.05..+0.007 and the LF caliper reaches x -0.038 at radius 0.215, through the
+    spokes (owner, 2026-12-10). Per 1 cm radius band, the caliper must stay behind the rearmost spoke point
+    (radii under 85% of the lip; the barrel is not a spoke). EXPANDED_GARAGE_BRAKE_SPOKE_CLEARANCE=off: none."""
+    if not wheel or os.environ.get("EXPANDED_GARAGE_BRAKE_SPOKE_CLEARANCE") == "off":
+        return {}
+    from .fh4_wheel_model import is_tyre, radii
+    lods = sorted({d.lod for d in wheel if d.lod > 0 and not is_tyre(d)}) or [0]
+    rim = [d for d in wheel if d.lod == lods[0] and not is_tyre(d) and "blur" not in d.source_material.casefold()]
+    if not rim:
+        return {}
+    points = np.concatenate([d.positions for d in rim]).astype(np.float64)
+    r = radii(points)
+    lip = float(r.max())
+    spokes = r < 0.85 * lip
+    if not spokes.any():
+        return {}
+    bands = np.full(int(lip / 0.01) + 2, -np.inf)
+    np.maximum.at(bands, (r[spokes] / 0.01).astype(int), points[spokes, 0])
+    out = {}
+    for key, draws in brakes.items():
+        if not key.casefold().startswith("caliper"):
+            continue
+        corner = key[-2:].upper()
+        finest = min(d.lod for d in draws)
+        caliper = np.concatenate([d.positions for d in draws if d.lod == finest]).astype(np.float64)
+        x = caliper[:, 0] * (1 if corner.startswith("L") else -1)   # the LF frame: outward -X
+        band = np.minimum((radii(caliper) / 0.01).astype(int), len(bands) - 2)
+        behind = np.max([bands[np.maximum(band - 1, 0)], bands[band], bands[band + 1]], axis=0)
+        need = float(np.max(behind + BRAKE_SPOKE_MARGIN_M - x, initial=0.0))
+        if need > 0.002:
+            out[corner] = min(need, MAX_BRAKE_SPOKE_SHIFT_M)
+    return out
 
 
 def rear_brake_shift(rows, wheel_model):

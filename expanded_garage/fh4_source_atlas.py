@@ -211,6 +211,19 @@ class Textures:
                 self.decoded[suffix] = np.frombuffer(bytes(rgba), np.uint8).reshape(height, width, 4)
         return self.decoded[suffix]
 
+    def vary_weight(self, suffix):
+        """Soft form of `varying` (paint_vary_weight), None with one atlas."""
+        key = ("vary_weight", suffix)
+        if key not in self.decoded:
+            base = self.pixels(suffix)
+            self.decoded[key] = None
+            if base is not None and self.varying(suffix) is not None:
+                lod0 = "_lod0" in suffix.casefold()
+                others = [p for p in (self.pixels(f"/{stem}_lod0.xds" if lod0 else f"/{stem}.xds")
+                                      for stem in combination_stems(self.ir)) if p is not None and p.shape == base.shape]
+                self.decoded[key] = paint_vary_weight(base, others) if len(others) >= 2 else None
+        return self.decoded[key]
+
     def varying(self, suffix):
         """Opaque texels of the body atlas `suffix` whose colour changes with the paint combination, or None when
         the car has one atlas. FM4 manufacturer colours name their own body atlas (Combo_Colors.BaseTexture:
@@ -236,9 +249,11 @@ class Textures:
         if role == "opac":
             image[..., :3] = pixels[..., 3:4]
         elif role in ("opac_vary", "opac_fixed"):
-            vary = self.varying(suffix)
-            keep = vary if role == "opac_vary" else ~vary
-            image[..., :3] = np.where(keep, pixels[..., 3], 0)[..., None]
+            weight = self.vary_weight(suffix)
+            if weight is None:   # SINGLE_ATLAS_ART=on: every opaque texel fixed
+                weight = self.varying(suffix).astype(np.float32)
+            share = weight if role == "opac_vary" else 1.0 - weight
+            image[..., :3] = np.round(pixels[..., 3].astype(np.float32) * share).astype(np.uint8)[..., None]
         elif role == "outline":
             image[..., :3] = badge_outline(pixels)
         elif role == "rim":
@@ -312,9 +327,31 @@ def paint_varying(textures, suffix):
         if os.environ.get("EXPANDED_GARAGE_SINGLE_ATLAS_ART") == "on":
             return np.zeros(base.shape[:2], bool)
         return None
+    return paint_vary_weight(base, others) >= 0.5
+
+
+def box_blur(image, passes=2):
+    """3x3 mean, `passes` times (edge-padded)."""
+    out = image.astype(np.float32)
+    for _ in range(passes):
+        padded = np.pad(out, 1, mode="edge")
+        out = sum(padded[1 + dy:padded.shape[0] - 1 + dy, 1 + dx:padded.shape[1] - 1 + dx]
+                  for dy in (-1, 0, 1) for dx in (-1, 0, 1)) / 9
+    return out
+
+
+def paint_vary_weight(base, others):
+    """0..1 share of each opaque texel's colour that changes with the paint: the spread between the combination
+    atlases on a soft ramp around PAINT_VARY_LEVELS, smoothed over 5x5 texels. A hard per-texel cut left the
+    CHE_CorvetteGS_10 hash marks ragged, the fixed grey outline showing through in steps (owner, 2026-12-10)."""
     rgb = np.stack([p[..., :3].astype(np.int16) for p in others])
-    spread = (rgb.max(axis=0) - rgb.min(axis=0)).max(axis=-1)
-    return (spread > PAINT_VARY_LEVELS) & (base[..., 3] >= 128)
+    spread = (rgb.max(axis=0) - rgb.min(axis=0)).max(axis=-1).astype(np.float32)
+    ramp = np.clip((spread - PAINT_VARY_LEVELS / 2) / PAINT_VARY_LEVELS, 0, 1)
+    if os.environ.get("EXPANDED_GARAGE_STRIPE_SPLIT") == "hard":
+        ramp = (spread > PAINT_VARY_LEVELS).astype(np.float32)
+    else:
+        ramp = box_blur(ramp)
+    return np.where(base[..., 3] >= 128, ramp, 0.0).astype(np.float32)
 
 
 def grey_dilate(rgb, steps):
@@ -783,6 +820,8 @@ def parameters(root, ir, alias, library, grouped):
                 suffix = ATLASES[source][0 if far else 1]   # the other LOD's atlas (FM2: wheel.xds only)
         else:
             suffix = GRILLE_SOURCES[source]
+            if textures.pixels(suffix) is None and suffix.endswith("_alpha.xds"):
+                suffix = suffix.replace("_alpha.xds", ".xds")   # FM2 shared/grille1.xds
         scale = wheel_scales.get(name, 1.0) if source == "wheel" else 1.0
         key = (far_name(label) if far else label, member)
         if name in RIM_LAYERS:

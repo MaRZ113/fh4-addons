@@ -521,8 +521,10 @@ def limits(status, data, *issues):
 
 # Textures of FM4 cars/Shared.zip that car techniques sample by sampler name (carbin-format.md: grille1/grille2
 # and their _alpha variants read Grille1Sampler/Grille2Sampler = grille1_alpha.xds/grille2_alpha.xds).
+# FM2 names its grille tiles grille1.xds/grille2.xds (no _alpha): without them every FM2 grille kept the shader's
+# "CH" placeholder (CHE_CorvetteGuldstrand_03, FER_FXX_DLC, FER_F50GT1_DLC; owner, 2026-12-10).
 SHARED_TEXTURES = ("grille1_alpha.xds", "grille2_alpha.xds", "carbonfiber.xds", "carbonfibernormal.xds",
-                   "bumper_frame.xds")
+                   "bumper_frame.xds", "grille1.xds", "grille2.xds")
 SHARED_PREFIX = "media/cars/shared/"
 
 

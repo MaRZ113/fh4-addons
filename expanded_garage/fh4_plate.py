@@ -37,12 +37,17 @@ PLANE_TOLERANCES_M = (0.003, 0.002, 0.0015, 0.001)
 # niche of the native sDrive35is; at 0.28 the plate went on the boot lid at the badge (owner, 2026-12-08).
 PLATE_WIDTH, PLATE_HEIGHT = (0.27, 0.70), (0.09, 0.24)
 HOLDS_PLATE = (0.33, 0.13)
-EU_MIN_WIDTH = 0.48    # a recess this wide takes the 520 mm EU plate, narrower ones the 305 mm US plate
+# A recess as wide as the 520 mm EU plate (1 cm play) takes it, narrower ones the 305 mm US plate. At 0.48 the
+# FER_512TR_HZN_91 0.50 m niche took the EU plate and it overhung (owner, 2026-12-10).
+EU_MIN_WIDTH = 0.505
+MAX_RECESS_M = 0.08    # deeper "recesses" are the rear deck seen past the bumper (BEN_Continental_04: 0.40 m)
+EDGE_CELLS = 2         # the step at a recess is measured this many cells (1 cm) outside its own outline
 MAX_SLOPE = 0.6        # dz/dy of an accepted recess (about 31 degrees from vertical)
 MAX_PLATE_LAMP_GAP = 0.12  # from the top edge of the recess to the lens
 MIN_PLATE_Y = 0.18     # plate centre height (m); lower is the diffuser or the exhaust bay
 FRAMED = 0.9           # a framed pad stays under this share of the size limits; a panel reaching it was cut by them
-PROUD_M = 0.002        # a framed pad may stand at most this far proud of the body around it
+# A framed pad may stand at most this far proud of the body around it (FER_360_99 pad: 3.3 mm at its outline).
+PROUD_M = 0.004
 STANDOFF_M = 0.004     # plate centre in front of the recess plane
 # dz/dy of the donor plate faces (plane fit of the LODS0 base mesh: Fiesta normal 0, 0.319, -0.948; ACU 0, 0.091, -0.996)
 DONOR_SLOPE = {"EU": 0.336, "US": 0.091}
@@ -73,6 +78,16 @@ def depth_map(triangles):
         cell = depth[j0:j1, i0:i1]
         cell[inside] = np.minimum(cell[inside], z[inside])
     return xs, ys, depth
+
+
+def grow_once(mask):
+    """`mask` grown by one cell (4-connected)."""
+    out = mask.copy()
+    out[1:] |= mask[:-1]
+    out[:-1] |= mask[1:]
+    out[:, 1:] |= mask[:, :-1]
+    out[:, :-1] |= mask[:, 1:]
+    return out
 
 
 def grow(mask, seed):
@@ -106,7 +121,7 @@ def rear_plate_lamps(draws, rear_z):
     return lamps
 
 
-def find_recess(draws):
+def search_recess(draws, curved):
     """{'kind', 'centre' (x, y, z), 'slope' dz/dy, 'rms', 'size_m', 'recess_depth_m'} of the plate recess, or None.
 
     A probe smaller than any plate slides up the car's axis; each flat probe position is grown into the
@@ -144,12 +159,26 @@ def find_recess(draws):
         patch = depth[j:j + rows, centre_column - half:centre_column + half]
         if not np.isfinite(patch).all():
             continue
-        basis = np.c_[gx[j:j + rows, centre_column - half:centre_column + half].ravel(),
-                      gy[j:j + rows, centre_column - half:centre_column + half].ravel(), np.ones(patch.size)]
+        # The surface of the probe: a plane, bent across the car (x^2). A plane split a curved bumper niche:
+        # FIA_Coupe_00 measured 0.29 m and took the US plate, FER_612_05's niche lost to the boot (owner,
+        # 2026-12-10). find_recess runs it only where the flat search finds no recess.
+        bx = (gx - centre_column) * STEP
+        by = gy * STEP
+        bent = curved
+        window = (slice(j, j + rows), slice(centre_column - half, centre_column + half))
+        columns = [bx[window].ravel(), by[window].ravel(), np.ones(patch.size)]
+        if bent:
+            columns.insert(1, bx[window].ravel() ** 2)
+        basis = np.column_stack(columns)
         coef, *_ = np.linalg.lstsq(basis, patch.ravel(), rcond=None)
         if np.sqrt(np.mean((patch.ravel() - basis @ coef) ** 2)) > PLANE_TOLERANCE_M / 2:
             continue
-        plane = coef[0] * gx + coef[1] * gy + coef[2]
+        if bent:
+            plane = coef[0] * bx + coef[1] * bx ** 2 + coef[2] * by + coef[3]
+            slope_m = float(coef[2])
+        else:
+            plane = coef[0] * bx + coef[1] * by + coef[2]
+            slope_m = float(coef[1])
         seed = np.zeros_like(finite)
         seed[j:j + rows, centre_column - half:centre_column + half] = True
         # Tighten the tolerance until the region is plate-sized: a shallow recess pressed into a flat panel
@@ -170,9 +199,17 @@ def find_recess(draws):
         ring[box[0]:box[1], box[2]:box[3]] = False
         ring &= finite
         sunk = float(np.median(depth[region]) - np.median(depth[ring])) if ring.any() else 0.0
+        if curved:
+            # The step at the recess's own outline against its surface: on a curved bumper the ring's median lies
+            # forward of a real niche (FER_612_05: -4.9 mm) and the boot panel won.
+            edge = region.copy()
+            for _ in range(EDGE_CELLS):
+                edge = grow_once(edge)
+            edge &= ~region & finite
+            sunk = float(np.median(plane[edge] - depth[edge])) if edge.any() else 0.0
         residual = depth[region] - plane[region]
         rms = float(np.sqrt(np.mean(residual ** 2)))
-        slope = float(coef[1] / STEP)
+        slope = slope_m
         plate_sized = PLATE_WIDTH[0] <= width <= PLATE_WIDTH[1] and PLATE_HEIGHT[0] <= height <= PLATE_HEIGHT[1]
         if abs(slope) > MAX_SLOPE:
             continue
@@ -183,7 +220,7 @@ def find_recess(draws):
             continue
         centre_row, centre_col = (box[0] + box[1]) / 2, (box[2] + box[3]) / 2
         y = float(GRID_Y[0] + centre_row * STEP)
-        z = float(coef[0] * centre_col + coef[1] * centre_row + coef[2])
+        z = float(plane[int(round(centre_row - 0.5)), int(round(centre_col - 0.5))])
         kind = "EU" if width >= EU_MIN_WIDTH else "US"
         candidate = {"kind": kind, "centre": (0.0, y, z), "slope": slope, "rms": rms,
                      "size_m": (width, height), "recess_depth_m": sunk}
@@ -194,15 +231,21 @@ def find_recess(draws):
                         and -0.10 <= lz - z <= 0.015 for lx, ly, lz in lamps)):
             rank = (0, rms)
             candidate["source_plate_lamp"] = True
-        elif plate_sized and sunk > MIN_RECESS_M:
+        elif (plate_sized and MIN_RECESS_M < sunk <= MAX_RECESS_M
+              and height / np.hypot(1.0, DONOR_SLOPE[kind]) >= 0.8 * SIZES[kind][1]):
+            # A recess holds the plate it gets: the BEN_Continental_04 deck strip under the rear window (0.09 m
+            # tall, 7 mm step) took a US plate into the body (owner, 2026-12-10).
             rank = (1, rms)
         elif holds:
             # No recess (SX4: the plate panel between the tail lamps is one flat pressing): the largest flat
             # panel on the axis that holds a plate.
             rank = (3, -width * height)
             if (plate_sized and width < FRAMED * PLATE_WIDTH[1] and height < FRAMED * PLATE_HEIGHT[1]
-                    and sunk > -PROUD_M and (framed is None or rms < framed[0][1])):
-                framed = ((2, rms), candidate)
+                    and sunk > -(PROUD_M if curved else 0.002)
+                    and (framed is None or ((round(y, 2), rms) if curved else (rms,)) < framed[0][1:])):
+                # The lowest pad first (in 1 cm rows), then the flattest: the bumper pad, not a boot-lid panel
+                # (FER_360_99 0.32 m against 0.54 m, BEN_Continental_04, BMW_M135i_13; owner, 2026-12-10).
+                framed = ((2, round(y, 2), rms) if curved else (2, rms), candidate)
         else:
             if debug is not None:
                 debug.append(((9, rms), box, candidate))
@@ -221,7 +264,22 @@ def find_recess(draws):
         # flattest plate-sized flat that ends on its own on every side and is not proud of the body wins, the
         # bumper plate pad (0.33 x 0.15 m; owner, 2026-12-08).
         best = framed
-    return best[1] if best else None
+    return best
+
+
+def find_recess(draws):
+    """{'kind', 'centre', 'slope', 'rms', 'size_m', 'recess_depth_m'} of the plate recess, or None (search_recess).
+
+    The flat-plane search with the ring step first (fleet placements since fix04). Only where it finds no
+    measured recess, a second search fits a surface bent across the car and measures the step at the recess's
+    own outline: BUG_Veyron_09 (0.35 x 0.18 m, 50 mm deep) and FER_360_99 had no plate (owner, 2026-12-10).
+    Run for every car, that search moved 232 of 473 plates (fix14 census). EXPANDED_GARAGE_PLATE_FALLBACK=off."""
+    first = search_recess(draws, False)
+    if os.environ.get("EXPANDED_GARAGE_PLATE_FALLBACK") != "off" and (first is None or first[0][0] >= 2):
+        second = search_recess(draws, True)
+        if second and (first is None or second[0][0] < first[0][0]):
+            first = second
+    return first[1] if first else None
 
 
 def _blobs(data):

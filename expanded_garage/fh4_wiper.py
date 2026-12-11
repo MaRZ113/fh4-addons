@@ -329,7 +329,12 @@ def rig_wipers(grouped, driver_side, media_name=""):
         grouped["exterior"][key] = new
     report["exterior_duplicates_removed"] = removed
     report["far_lod_triangles"] = far_copies(grouped, out)
+    from .fh4_material_contract import surface_binding
     for key, rig in out.items():
+        # The wiper part binds its own materials: an arm cut out of an interior draw (`plastic` on the cabin
+        # atlas, fleet-ao pilot, fix13) kept the interior target and failed the scene emission check.
+        rig["draws"] = [replace(d, target_material=b.member, transparent=b.transparent)
+                        for d in rig["draws"] for b in (surface_binding(d.source_material, "cockpit", rig["view_key"]),)]
         grouped["cockpit"][key] = rig["draws"]
     return out, report
 
