@@ -105,7 +105,7 @@ ATLAS_PLASTIC_GLOSS = {"plastic": 0.4, "plastic2": 0.4, "frame": 0.45, "matte": 
 # Brake models: caliper/rotor/hub (FM4 `brake` on RUF, `misc` on Integra) draw the disc and caliper pictures
 # of the same atlas (SX4 hub UVs centre on the disc drawn at 0.12, 0.68 of nodamage_LOD0).
 # matte_colors on brakes (POR_997GT3RS_07 calipers, rotors) went to carpaint and took the body colour (owner).
-BRAKE_ATLAS_GLOSS = {"caliper": 0.55, "rotor": 0.7, "drum": 0.7, "hub": 0.45, "brake": 0.7, "misc": 0.6, "metal": 0.7,
+BRAKE_ATLAS_GLOSS = {"shared_brake": 0.65, "caliper": 0.55, "rotor": 0.7, "drum": 0.7, "hub": 0.45, "brake": 0.7, "misc": 0.6, "metal": 0.7,
                     "front": 0.55, "matte_colors": 0.5}
 # FM4 `emblem` blends the atlas art over the paint by the atlas alpha (Integra "Type R": letters on alpha 255,
 # white background on alpha 0 shows the yellow body). Native alpha-tested sticker: diffuse + opacity mask.
@@ -209,6 +209,12 @@ def atlas_source(label, component_kind="", component=""):
     if os.environ.get("EXPANDED_GARAGE_SOURCE_ATLAS") == "off":
         return None
     name = canonical(label, component_kind, component)
+    if (component_kind == "brake" and name == SHARED_BRAKE.casefold()
+            and os.environ.get("EXPANDED_GARAGE_FM2_ROTOR0") != "off"):
+        # FM2 library brakes (fh4.shared_brake_model) are UV-mapped to Media/Cars/Shared/rotor0.xds (drilled,
+        # slotted and plain discs, calipers); as plain brakes/metal the HON_DoLuckNSX_94 and Wings West Civic
+        # brakes drew untextured (owner, 2026-12-13). EXPANDED_GARAGE_FM2_ROTOR0=off: brakes/metal.
+        return "rotor0"
     if component_kind == "brake" and name in ("badge", "emblem", "liverybadge"):   # liveryBadge: FM4 MAS_GranTurismoMC_10
         return "body"
     if component_kind == "brake" and name in BRAKE_ATLAS_GLOSS:
@@ -295,6 +301,8 @@ def surface_binding(label, component_kind="", component=""):
         return bind(EXTERIOR_ATLAS_PLASTIC, MaterialUse.FIDELITY, fidelity="source_exterior_atlas")
     if source == "bumper_frame":
         return bind(EXTERIOR_ATLAS_PLASTIC, MaterialUse.FIDELITY, fidelity="source_shared_bumper_frame")
+    if source == "rotor0":
+        return bind(EXTERIOR_ATLAS_PLASTIC, MaterialUse.RUNTIME, fidelity="source_shared_rotor0")
     if source in ("grille1", "grille2") and name in ("grille1", "grille2") and os.environ.get(
             "EXPANDED_GARAGE_GRILLE") != "alpha":
         # FM4 `grille1`/`grille2` draw the Shared tile's colour: grey wire, holes baked black (rgb 0 under alpha

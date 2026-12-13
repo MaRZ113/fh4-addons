@@ -36,7 +36,7 @@ LENS_TINT_PEAK = 0.305
 STICKER_GLOSS = 0.9
 RIM_LAYER_GLOSS = 0.5   # the layer's own sheen over the painted rim
 GRILLE_SOURCES = {"grille1": "/shared/grille1_alpha.xds", "grille2": "/shared/grille2_alpha.xds",
-                  "bumper_frame": "/shared/bumper_frame.xds"}
+                  "bumper_frame": "/shared/bumper_frame.xds", "rotor0": "/shared/rotor0.xds"}
 ATLASES = {"body": ("/nodamage_lod0.xds", "/nodamage.xds"), "lights": ("/lights_lod0.xds", "/lights.xds"),
            "wheel": ("/wheel_lod0.xds", "/wheel.xds"), "cabin_badge": ("/interior_lod0.xds", "/interior.xds")}
 # Inner rim of a cabin badge's alpha that stays opaque, in texels of the 512 cockpit atlas (~1 mm each on the
@@ -221,7 +221,9 @@ class Textures:
                 lod0 = "_lod0" in suffix.casefold()
                 others = [p for p in (self.pixels(f"/{stem}_lod0.xds" if lod0 else f"/{stem}.xds")
                                       for stem in combination_stems(self.ir)) if p is not None and p.shape == base.shape]
-                self.decoded[key] = paint_vary_weight(base, others) if len(others) >= 2 else None
+                self.decoded[key] = (paint_vary_weight(base, others) if len(others) >= 2 else
+                                     tone_weight(base, TONES[tone_key(self.ir)]) if tone_key(self.ir) in TONES
+                                     else None)
         return self.decoded[key]
 
     def varying(self, suffix):
@@ -306,6 +308,26 @@ def combination_stems(ir):
     return stems
 
 
+TONES = {}
+TONE_RANGE = 40      # sRGB max-channel distance from the tone that still counts as the tone
+
+
+def tone_key(ir):
+    return (ir.get("vehicle", {}).get("media_name"), ir.get("vehicle", {}).get("source_game"))
+
+
+def register_tone(ir, rgb):
+    """The second tone of a one-atlas car (fh4.single_atlas_tone): its texels vary with the paint."""
+    TONES[tone_key(ir)] = tuple(rgb)
+
+
+def tone_weight(base, tone):
+    """0..1 closeness of each opaque texel to `tone` (soft over the last third of TONE_RANGE)."""
+    distance = np.abs(base[..., :3].astype(np.float32) - np.asarray(tone, np.float32)).max(axis=-1)
+    weight = np.clip((TONE_RANGE - distance) / (TONE_RANGE / 3), 0, 1)
+    return np.where(base[..., 3] >= 128, weight, 0.0).astype(np.float32)
+
+
 def paint_varying(textures, suffix):
     """See Textures.varying. EXPANDED_GARAGE_STRIPE_SPLIT=off: None (one stripe colour for all opaque art)."""
     if os.environ.get("EXPANDED_GARAGE_STRIPE_SPLIT") == "off" or textures.ir["vehicle"].get("source_game") == "fh1":
@@ -319,6 +341,8 @@ def paint_varying(textures, suffix):
         pixels = textures.pixels(f"/{stem}_lod0.xds" if lod0 else f"/{stem}.xds")
         if pixels is not None and pixels.shape == base.shape:
             others.append(pixels)
+    if len(others) < 2 and tone_key(textures.ir) in TONES:
+        return tone_weight(base, TONES[tone_key(textures.ir)]) >= 0.5
     if len(others) < 2:
         # One atlas: nothing tells stripe from fixed art. Drawn all as fixed art in the atlas colour (fix09), the
         # VW_GolfGTi_06 brake-duct panels behind the front bumper (24 body triangles on opaque dark texels) showed
@@ -818,6 +842,11 @@ def parameters(root, ir, alias, library, grouped):
             suffix = ATLASES[source][1 if far else 0]
             if textures.pixels(suffix) is None:
                 suffix = ATLASES[source][0 if far else 1]   # the other LOD's atlas (FM2: wheel.xds only)
+            if textures.pixels(suffix) is None and source == "cabin_badge":
+                # FM2 has no interior atlas: its cabin art is on nodamage.xds. Without it the FOR_FocusSportSVT_03
+                # windscreen banner (a cabin badge) drew the sticker's missing-texture purple (owner, 2026-12-13).
+                suffix = next((s for s in ATLASES["body"][::(-1 if far else 1)] if textures.pixels(s) is not None),
+                              suffix)
         else:
             suffix = GRILLE_SOURCES[source]
             if textures.pixels(suffix) is None and suffix.endswith("_alpha.xds"):
@@ -1298,6 +1327,13 @@ def textured_lenses(root, ir, alias, grouped, library):
         if role not in swatches:
             rgba = pixels.copy()
             linear = (rgba[..., :3].astype(np.float32) / 255) ** 2.2
+            clear = draws[indices[0]].target_material.lower().endswith("gls_clear.materialbin")
+            if not clear and os.environ.get("EXPANDED_GARAGE_LENS_DETAIL_HUE") != "texel":
+                # A tinted lens keeps its colour: the pattern only scales the lens's mean colour by the texel's
+                # brightness. As the texel colour, the bright ribs of the Integra red and amber tail
+                # lenses passed white light (owner, 2026-12-13). EXPANDED_GARAGE_LENS_DETAIL_HUE=texel: as before.
+                mean = np.asarray(means[canonical_role(label), far], np.float32)
+                linear = mean * (linear.max(axis=-1, keepdims=True) / max(float(mean.max()), 1e-3))
             if scale > 1:
                 # A dark lens is lifted by its mean x (scale - 1), not multiplied: x5.6 on the Golf GTI '06
                 # spoiler stop lens (photo texture with LED dots and block noise) magnified the noise (owner, optics03).

@@ -23,6 +23,13 @@ import numpy as np
 STEP = 0.005
 GRID_X, GRID_Y = (-0.6, 0.6), (0.0, 1.5)
 SIZES = {"EU": (0.52, 0.11), "US": (0.305, 0.152)}
+# Share of its plate's height a rank-1 recess must have. EU plates are thin (0.11 m): at 0.8 a bumper strip of EU
+# width passed, and the HON_CivicSi_99 strip (0.095 m, 4 mm step) beat the boot niche above it (0.19 m, 30 mm) on
+# rms (owner, 2026-12-13). US niches stay at 0.8: most hold their 0.152 m plate in 0.13-0.14 m (LAM_Gallardo_05,
+# FER_F430_04). EXPANDED_GARAGE_PLATE_RECESS_HEIGHT=0.8: 0.8 for both.
+# A pocket this deep holds its plate at 0.8 of the height (AST_V12Vantage_10 bumper: 0.10 m, 29 mm deep).
+DEEP_RECESS_M = 0.02
+RECESS_HEIGHT_SHARE = {"EU": float(os.environ.get("EXPANDED_GARAGE_PLATE_RECESS_HEIGHT", "0.9")), "US": 0.8}
 DONORS = {"EU": ("FOR_FiestaST_14", "PlateEU_a", "PlateLightEU_a"),
           "US": ("ACU_IntegraR_01", "PlateUS_a", "PlatelightUS_a")}
 FOLDER = "scene/Exterior/Plate/"
@@ -232,7 +239,7 @@ def search_recess(draws, curved):
             rank = (0, rms)
             candidate["source_plate_lamp"] = True
         elif (plate_sized and MIN_RECESS_M < sunk <= MAX_RECESS_M
-              and height / np.hypot(1.0, DONOR_SLOPE[kind]) >= 0.8 * SIZES[kind][1]):
+              and height / np.hypot(1.0, DONOR_SLOPE[kind]) >= (RECESS_HEIGHT_SHARE[kind] if sunk < DEEP_RECESS_M else 0.8) * SIZES[kind][1]):
             # A recess holds the plate it gets: the BEN_Continental_04 deck strip under the rear window (0.09 m
             # tall, 7 mm step) took a US plate into the body (owner, 2026-12-10).
             rank = (1, rms)

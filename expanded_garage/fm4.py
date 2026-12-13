@@ -524,7 +524,7 @@ def limits(status, data, *issues):
 # FM2 names its grille tiles grille1.xds/grille2.xds (no _alpha): without them every FM2 grille kept the shader's
 # "CH" placeholder (CHE_CorvetteGuldstrand_03, FER_FXX_DLC, FER_F50GT1_DLC; owner, 2026-12-10).
 SHARED_TEXTURES = ("grille1_alpha.xds", "grille2_alpha.xds", "carbonfiber.xds", "carbonfibernormal.xds",
-                   "bumper_frame.xds", "grille1.xds", "grille2.xds")
+                   "bumper_frame.xds", "grille1.xds", "grille2.xds", "rotor0.xds")   # rotor0: FM2 shared brakes
 SHARED_PREFIX = "media/cars/shared/"
 
 

@@ -196,8 +196,10 @@ class VertexDirtTests(unittest.TestCase):
         normals = np.array([[1.0, 0, 0], [1.0, 0, 0], [0, 1.0, 0]])
         colours = fh4_dirt.vertex_colors(positions, normals, [((0.8, 0.3, 1.3), 0.3, 0.2)], 0.0)
         sill, door, roof = colours
-        self.assertGreater(sill[1], 140)          # splatter next to the wheel
-        self.assertLess(door[1], 40)
+        self.assertGreater(sill[1], 35)           # splatter next to the wheel, within the native range (<= 64)
+        self.assertLessEqual(sill[1], 64)
+        self.assertLess(door[1], 15)
+        self.assertTrue((colours[:, 2] == 0).all())   # B 0 as on native carPaint
         self.assertEqual(roof[1], 0)
         self.assertLess(sill[0], 40)              # R ~0 at the sills: the (1 - 2R) dust layer is densest there
         self.assertGreater(door[0], sill[0])      # thinning out up the door

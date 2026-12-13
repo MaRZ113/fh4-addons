@@ -186,7 +186,29 @@ def relative_finish(row):
     return brightness, highlight
 
 
-def local_material(member, brightness, highlight):
+HUE_TINT_DEGREES = 20     # hue distance of the library paint from the source colour that gets tinted
+HUE_TINT_CHROMA = 15      # sRGB max - min of the (calibrated) source colour: greys keep the library paint
+
+
+def hue_tint(rgb, material_rgb):
+    """Per-channel linear factors taking the library paint's colour to the calibrated source colour, when its hue
+    is HUE_TINT_DEGREES off a coloured source; else None. FH4 draws the material's own PaintColor, not the slot
+    RGB: FM4 FOR_Thunderbird_57 pink 0xdbbabf drew as champagnebeigeford (owner, 2026-12-13), FER_360_99 light
+    blue as biancoavus white; 92 of 2629 fleet04 colours. EXPANDED_GARAGE_PAINT_TINT=off: none."""
+    import colorsys
+    if os.environ.get("EXPANDED_GARAGE_PAINT_TINT") == "off":
+        return None
+    target = calibrated(rgb)
+    if max(target) - min(target) < HUE_TINT_CHROMA:
+        return None
+    h1 = colorsys.rgb_to_hls(*(c / 255 for c in target))[0] * 360
+    h2 = colorsys.rgb_to_hls(*(c / 255 for c in material_rgb))[0] * 360
+    if min(abs(h1 - h2), 360 - abs(h1 - h2)) < HUE_TINT_DEGREES:
+        return None
+    return tuple(((max(t, 1.0) / 255) ** 2.2) / ((max(m, 1.0) / 255) ** 2.2) for t, m in zip(target, material_rgb))
+
+
+def local_material(member, brightness, highlight, tint=None):
     """The library paint `member` with its PaintColor (linear) times `brightness`, capped so no channel passes 1,
     and FlakeAmount times `highlight` (0..1): (bytes, receipt) or None without a PaintColor. The MTPR keeps its
     records, types and GUIDs (fh4_mtpr.patch); the MATL parent shader and every other blob stay byte for byte."""
@@ -200,9 +222,12 @@ def local_material(member, brightness, highlight):
     colour = values.get(PAINT_COLOR)
     if colour is None:
         return None
+    if tint is not None:
+        colour = (*(min(1.0, c * f) for c, f in zip(colour[:3], tint)), colour[3])
     applied = min(brightness, 1.0 / max(max(colour[:3]), 1e-6)) if brightness > 1 else brightness
     changes = {PAINT_COLOR: (*(c * applied for c in colour[:3]), colour[3])}
-    receipt = {"template": member, "brightness": round(brightness, 4), "brightness_applied": round(applied, 4)}
+    receipt = {"template": member, "brightness": round(brightness, 4), "brightness_applied": round(applied, 4),
+               **({"tint": [round(f, 4) for f in tint]} if tint is not None else {})}
     if highlight != 1.0 and FLAKE_AMOUNT in values:
         changes[FLAKE_AMOUNT] = min(1.0, max(0.0, values[FLAKE_AMOUNT] * highlight))
         receipt.update(highlight=round(highlight, 4), flake=[round(values[FLAKE_AMOUNT], 4),
@@ -279,13 +304,16 @@ def manufacturer_colors(colors, available, stripes=None, livery=False, owner=Non
         rgb = swatch = unpack_rgb(int(row["RGB"]))
         brightness, highlight = relative_finish(row)
         local = None
-        if (owner and payloads is not None and LIBRARY is not None
-                and os.environ.get("EXPANDED_GARAGE_PAINT_FINISH") != "library"
-                and (abs(brightness - 1) > 1e-3 or abs(highlight - 1) > 1e-3)):
+        template = tint = None
+        if owner and payloads is not None and LIBRARY is not None:
+            template = nearest_material(swatch, bool(row["Metallic"]), available, matte=bool(row.get("Matte")))
+            tint = hue_tint(swatch, palette()[template]["rgb"])
+        if (template is not None and os.environ.get("EXPANDED_GARAGE_PAINT_FINISH") != "library"
+                and (abs(brightness - 1) > 1e-3 or abs(highlight - 1) > 1e-3 or tint is not None)):
             # Own material per colour (fh4-factory-paint-audit): the swatch's native paint with the source's
             # brightness and highlight, in the car's archive, as native CAP_T1_13 and ALF_8C_HE_08 carry theirs.
-            template = nearest_material(swatch, bool(row["Metallic"]), available, matte=bool(row.get("Matte")))
-            made = local_material(template, brightness, highlight)
+            # A paint of another hue is tinted to the source colour (hue_tint).
+            made = local_material(template, brightness, highlight, tint)
             if made is not None:
                 entry_name = f"{LOCAL_FOLDER}/factory_{row['Sequence']:03d}.materialbin"
                 payloads[entry_name] = made[0]

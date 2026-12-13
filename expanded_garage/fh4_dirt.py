@@ -150,6 +150,11 @@ DIRT_LEVELS = (0.25, 0.15, 0.05, 0.0)
 EXPOSURE_HEIGHTS = (0.0, 0.3, 0.6, 0.9, 1.15, 1.35, 1.6)
 EXPOSURE_LEVELS = (0.02, 0.08, 0.18, 0.3, 0.42, 0.52, 0.6)
 ARCH_SPLATTER = 0.9
+# Native carPaint COLOR0 G stays low: FOR_FocusRS_17, FOR_FiestaST_14, HOL_530_MalooFD_16 0, ACU_RSX p95 15,
+# NIS_GTR_17 33-58; B is 0. Ours reached 0.9 (230) at the arches and drew worn, scuffed paint on a clean car
+# around the HOL_33_CommodoreVE_09 headlights, the G'ZOX NSX and DEV_GTX_10 arches (owner, 2026-12-13). G is
+# scaled to the native range and B dropped. EXPANDED_GARAGE_DIRT_SPLATTER=source: 0.9 and B = 0.85 G as before.
+NATIVE_SPLATTER = 0.25
 
 
 def vertex_colors(positions, normals, wheels, ground):
@@ -165,8 +170,12 @@ def vertex_colors(positions, normals, wheels, ground):
     exposure = np.clip(np.interp(height, EXPOSURE_HEIGHTS, EXPOSURE_LEVELS), 0, 1)
     out = np.empty((len(positions), 4), np.uint8)
     out[:, 0] = np.rint(exposure * 255)
-    out[:, 1] = np.rint(dirt * 255)
-    out[:, 2] = np.rint(dirt * 0.85 * 255)
+    if os.environ.get("EXPANDED_GARAGE_DIRT_SPLATTER") == "source":
+        out[:, 1] = np.rint(dirt * 255)
+        out[:, 2] = np.rint(dirt * 0.85 * 255)
+    else:
+        out[:, 1] = np.rint(dirt * NATIVE_SPLATTER * 255)
+        out[:, 2] = 0
     out[:, 3] = 255
     return out
 

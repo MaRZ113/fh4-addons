@@ -1399,6 +1399,7 @@ def make_models(root, ir, identity, library):
         cabin_parts = ("hood",) if os.environ.get("EXPANDED_GARAGE_MIRROR_LIVERY") == "off" else ("hood", "mirror")
         min_share = (0.0 if os.environ.get("EXPANDED_GARAGE_STRIPE_SHARE") != "part"
                      and car_stripe_share(root, ir, grouped) >= STRIPE_MIN_SHARE else None)
+        single_atlas_tone(root, ir, grouped)
         for kind in ("exterior", "cockpit"):
             for key, draws in grouped[kind].items():
                 if kind == "exterior" or key.casefold().startswith(cabin_parts):
@@ -1410,6 +1411,7 @@ def make_models(root, ir, identity, library):
     lit_lamp_covers(grouped)
     shared_bumper_frames(root, ir, grouped)
     for draws in grouped["wheel"].values():
+        drop_covered_wheel_faces(draws)
         draws.extend(rim_layer_overlays(root, ir, draws))
     # Live digital dash (fh4_live_dash): the FM4 scene as the car's native UI page, shown through
     # specificuse/digitalgauge, which reads the page via TEXCOORD2 (here the display's frame UV).
@@ -2352,12 +2354,14 @@ def plate_omitted(rows):
     """FM4 has no plates, the converter finds a rear recess. On race cars and hypercars it found grilles and
     vents: the GUM_ApolloS_10 plate sank into the rear mesh (owner, visual-59). Those classes get none
     (EXPANDED_GARAGE_PLATE=on: place it anyway)."""
-    from .fh4_db_compiler import catalogue_bucket, learned_bucket
+    from .fh4_db_compiler import catalogue_bucket, learned_bucket, stock_slicks
     car, = rows_for(rows, "Data_Car")
     drive, = rows_for(rows, "Data_Drivetrain")
-    buckets = {(catalogue_bucket(car, drive, rows_for(rows, "List_UpgradeTireCompound")) or "").casefold(),
-               (learned_bucket(car) or "").casefold()}
-    if car["CarTypeID"] == 3:
+    tires = rows_for(rows, "List_UpgradeTireCompound")
+    buckets = {(catalogue_bucket(car, drive, tires) or "").casefold(), (learned_bucket(car) or "").casefold()}
+    # Stock race slicks mark a race car as CarTypeID 3 does: BMW_Z4GT3_10 kept its plate after it moved to the
+    # track toys (owner, 2026-12-13). EXPANDED_GARAGE_SLICK_BUCKET=off: as before.
+    if car["CarTypeID"] == 3 or (stock_slicks(tires) and os.environ.get("EXPANDED_GARAGE_SLICK_BUCKET") != "off"):
         return True
     if not buckets & PLATELESS_BUCKETS:
         return False
@@ -2640,6 +2644,64 @@ def lift_coplanar_frit(grouped):
                 draws[i] = replace(d, positions=np.asarray(lifted, dtype=np.float32))
 
 
+WHEEL_COVER_PLANE_M = 0.0005
+
+
+def covered_by(covers, draw, tol=WHEEL_COVER_PLANE_M):
+    """Bool per triangle of `draw`: lies within `tol` of the plane of, faces the same way as, and with its centre and
+    corners (pulled 1% to the centre) inside one triangle of the `covers` draws."""
+    from scipy.spatial import cKDTree
+    cover = np.concatenate([d.positions[d.indices] for d in covers]).astype(np.float64)
+    centres = cover.mean(axis=1)
+    e1, e2 = cover[:, 1] - cover[:, 0], cover[:, 2] - cover[:, 0]
+    normals = np.cross(e1, e2)
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+    reach = np.linalg.norm(cover - centres[:, None], axis=2).max(axis=1)
+    tris = draw.positions[draw.indices].astype(np.float64)
+    own = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+    own /= np.maximum(np.linalg.norm(own, axis=1, keepdims=True), 1e-12)
+    mid = tris.mean(axis=1)
+    points = np.concatenate([mid[:, None], mid[:, None] + 0.99 * (tris - mid[:, None])], axis=1)   # (n, 4, 3)
+    k = min(16, len(centres))
+    _, near = cKDTree(centres).query(mid, k=k)
+    near = near.reshape(len(mid), -1)
+    out = np.zeros(len(tris), bool)
+    for j in range(near.shape[1]):
+        c = near[:, j]
+        rel = points - cover[c, 0][:, None]
+        plane = np.abs(np.einsum("npc,nc->np", rel, normals[c])).max(axis=1)
+        facing = np.einsum("nc,nc->n", own, normals[c])
+        # barycentric inside test in the cover triangle's plane
+        d00 = np.einsum("nc,nc->n", e1[c], e1[c]); d01 = np.einsum("nc,nc->n", e1[c], e2[c])
+        d11 = np.einsum("nc,nc->n", e2[c], e2[c])
+        d20 = np.einsum("npc,nc->np", rel, e1[c]); d21 = np.einsum("npc,nc->np", rel, e2[c])
+        den = np.maximum(d00 * d11 - d01 * d01, 1e-18)[:, None]
+        v = (d11[:, None] * d20 - d01[:, None] * d21) / den
+        w = (d00[:, None] * d21 - d01[:, None] * d20) / den
+        inside = ((v >= -1e-6) & (w >= -1e-6) & (v + w <= 1 + 1e-6)).all(axis=1)
+        out |= (plane < tol) & (facing > 0.9) & inside & (np.linalg.norm(mid - centres[c], axis=1) <= reach[c])
+    return out
+
+
+def drop_covered_wheel_faces(draws):
+    """Opaque wheel triangles lying inside a `rim` triangle in its plane, facing the same way, are dropped: FM4
+    draws `rim` after them and it wins the depth tie; FH4 z-fought them. DET_Pantera_71 inner_rim: 960 of 1690
+    LOD0 triangles on the rim face (owner, 2026-12-13); no other FM4 wheel has any.
+    EXPANDED_GARAGE_WHEEL_COVERED=keep: all kept."""
+    if os.environ.get("EXPANDED_GARAGE_WHEEL_COVERED") == "keep":
+        return
+    for lod in sorted({d.lod for d in draws}):
+        rims = [d for d in draws if d.lod == lod and d.source_material.casefold() == "rim" and len(d.indices)]
+        if not rims:
+            continue
+        for i, d in enumerate(draws):
+            if d.lod != lod or d.transparent or any(d is r for r in rims) or not len(d.indices):
+                continue
+            hit = covered_by(rims, d)
+            if hit.any():
+                draws[i] = replace(d, indices=d.indices[~hit])
+
+
 CLEAR_LENS_SATURATION = 0.6   # (max - min) / max of the lens's linear atlas colour
 
 
@@ -2838,6 +2900,53 @@ def stripe_hits(root, ir, d, race=False):
         return None
     rows, cols = footprint_texels(d, alpha.shape)
     return (alpha[rows, cols] > 16).any(axis=1)
+
+
+TONE_MIN_SAMPLES = 2000    # opaque atlas samples under the body: a few dark duct triangles are no tone
+TONE_MIN_SHARE = 0.3       # of the opaque atlas samples under the car's body triangles
+TONE_STEP = 32
+
+
+def single_atlas_tone(root, ir, grouped):
+    """The second paint tone of a one-atlas FM car: the largest uniform colour among the opaque atlas
+    texels under its body triangles (BUG_Veyron_09 red side panels 128/0/0, CHE_CamaroZ28_69 black and
+    CHE_CorvetteGrandSport_96 white stripes). Registered with fh4_source_atlas.register_tone, which makes those
+    texels the paint-dependent part (Textures.varying): drawn as the stripe in colour slot 2, which FH4's
+    secondary colour repaints, with the atlas colour as each manufacturer colour's default (factory_stripes).
+    fix14 drew them as fixed art and the Veyron side could not be painted (owner, 2026-12-13).
+    EXPANDED_GARAGE_SINGLE_ATLAS_TONE=off: fixed art as in fix14."""
+    from . import fh4_source_atlas
+    game = ir.get("vehicle", {}).get("source_game")
+    if (game == "fh1" or race_livery(ir, root) or os.environ.get("EXPANDED_GARAGE_SINGLE_ATLAS_TONE") == "off"
+            or len(fh4_source_atlas.combination_stems(ir)) >= 3):
+        return None
+    textures = stripe_textures(root, ir)
+    suffix = next((s for s in ("/nodamage_lod0.xds", "/nodamage.xds") if textures.pixels(s) is not None), None)
+    if suffix is None or textures.varying(suffix) is not None:
+        return None
+    pixels = textures.pixels(suffix)
+    samples = []
+    for draws in grouped["exterior"].values():
+        for d in draws:
+            if d.lod == 0 and d.source_material.casefold() in ("body", "body_2") and len(d.indices):
+                rows, cols = footprint_texels(d, pixels.shape[:2])
+                texels = pixels[rows.ravel(), cols.ravel()]
+                samples.append(texels[texels[:, 3] > 16, :3])
+    if not samples:
+        return None
+    rgb = np.concatenate(samples).astype(np.int32)
+    if len(rgb) < TONE_MIN_SAMPLES:
+        return None
+    keys, counts = np.unique(rgb // TONE_STEP, axis=0, return_counts=True)
+    best = keys[counts.argmax()]
+    near = np.abs(rgb - (best + 0.5) * TONE_STEP).max(axis=1) <= TONE_STEP
+    if near.mean() < TONE_MIN_SHARE:
+        return None
+    tone = tuple(int(v) for v in np.rint(rgb[near].mean(axis=0)))
+    fh4_source_atlas.register_tone(ir, tone)
+    for key in [k for k in textures.decoded if isinstance(k, tuple) and k[0] in ("varying", "vary_weight")]:
+        del textures.decoded[key]
+    return tone
 
 
 def car_stripe_share(root, ir, grouped):

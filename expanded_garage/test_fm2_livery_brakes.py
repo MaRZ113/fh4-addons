@@ -22,9 +22,9 @@ class SharedBrakeTests(unittest.TestCase):
             {"role": "caliper", "member": "media/cars/aud_tt_07/aud_tt_07_caliperlf_lod0.carbin"}))
         self.assertFalse(fh4.shared_brake_model({"role": "exterior", "member": "x.rmb.carbin"}))
 
-    def test_shared_brake_never_samples_the_body_atlas(self):
-        self.assertIsNone(atlas_source(SHARED_BRAKE, "brake", "rotorLF"))
-        self.assertEqual(surface_binding(SHARED_BRAKE, "brake", "rotorLF").member, "brakes/metal.materialbin")
+    def test_shared_brake_samples_shared_rotor0_not_the_body_atlas(self):
+        self.assertEqual(atlas_source(SHARED_BRAKE, "brake", "rotorLF"), "rotor0")
+        self.assertEqual(surface_binding(SHARED_BRAKE, "brake", "rotorLF").fidelity, "source_shared_rotor0")
         self.assertEqual(atlas_source("rotor", "brake", "rotorLF"), "body")   # FM4 own brakes unchanged
 
 
