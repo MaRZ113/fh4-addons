@@ -466,13 +466,18 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, 
             # The blade and its end locators, as MAZ_Miata_94: boneWiperBladeL under the arm, locator_WiperL_inner
             # and _outer under the blade (the same locator names on HON_NSXR_92 and POR_CaymanGTS_15).
             side = rig["side"]
-            centre = np.asarray(rig["blade_centre"])
+            # A blade that pitches on its own (fh4_wiper: it keeps its edge on the curved glass) hangs at the joint
+            # and carries its own model; otherwise the bone marks the blade's centre.
+            centre = np.asarray(rig["joint"] if rig.get("blade_model") else rig["blade_centre"])
             blade = len(bones)
-            bones.append(Bone(f"boneWiperBlade{side}", arm, tuple(map(float, centre - np.asarray(rig["pivot"])))))
+            bones.append(Bone(rig["blade_bone"], arm, tuple(map(float, centre - np.asarray(rig["pivot"])))))
+            if rig.get("blade_model"):
+                attachments[rig["blade_model"]] = Attachment(blade, tuple(map(float, centre)))
             for end, point in zip(("inner", "outer"), rig["blade_ends"]):
                 bones.append(Bone(f"locator_Wiper{side}_{end}", blade, tuple(map(float, np.asarray(point) - centre))))
             report["wipers"][key] = {"bone": rig["bone"], "pivot_m": rig["pivot"],
-                                     "sweep_deg": math.degrees(rig["sweep"])}
+                                     "sweep_deg": math.degrees(rig["sweep"]),
+                                     "blade_bone": rig["blade_bone"] if rig.get("blade_model") else None}
         tracks, scalars = wiper_clip(wipers)
         (bone, pivot, keys), *rest = tracks
         payloads["animations/wiperFront.gr2"] = animation_clip("wiperFront", bone, pivot, keys, tracks=rest,

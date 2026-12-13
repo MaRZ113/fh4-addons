@@ -1643,12 +1643,20 @@ def make_models(root, ir, identity, library):
         if systems.mirrored(a.meters, b.meters):
             points.update(filled)
     driver_side = driver_side_from(grouped, points)
-    # Front wipers cut out of the cowl onto their arm bones (fh4_wiper); static far LODs stay.
+    # Front wipers (Xbox 360 sources only): planned, fitted and validated before anything is cut out of the cowl
+    # onto their arm (and blade) bones, every LOD at once (fh4_wiper); a refused plan leaves them parked.
     from . import fh4_wiper
-    wipers, wiper_report = fh4_wiper.rig_wipers(grouped, driver_side, identity["media_name"])
+    wipers, wiper_report = fh4_wiper.rig_wipers(grouped, driver_side, identity["media_name"], source_game=source_game)
+    # Every wiper model ({model key: rig}): the arm, and the blade when it pitches on its own bone.
+    wiper_models = {model: rig for rig in wipers.values() for model in rig["models"]}
+    if not wipers:
+        # What cleans the windscreen while the wipers stay parked (fh4_dirt.members): unverified in game.
+        wiper_report["static_cleaning"] = ("none" if os.environ.get("EXPANDED_GARAGE_WIPER_STATIC_RAMPS") == "none"
+                                           else "generic ramps, no wiperFront clip")
     # FM3 matte_colors on the atlas's white paint area (the wipers, cut out above): the source PaintColor.
     paint_area = fh4_source_atlas.paint_area_parameters(
-        root, ir, identity["media_name"], grouped, car_parameters, {k: v["view_key"] for k, v in wipers.items()})
+        root, ir, identity["media_name"], grouped, car_parameters,
+        {k: v["view_key"] for k, v in wiper_models.items() if v["source_kind"] == "cockpit"})
     for part, entries in paint_area.items():
         component_parameters.setdefault(part, {}).update(entries)
     wiper_report["paint_area"] = sorted("/".join(part) for part in paint_area)
@@ -1724,9 +1732,12 @@ def make_models(root, ir, identity, library):
             return 39 if near == "both_views" else 0
 
         def emit(kind, key, draws, bone=0, translation=(0.0, 0.0, 0.0), attachment=None, component=None,
-                 path=None, rig=None, mesh_bone=False, rotation=(0.,0.,0.,1.), view_key=None, draw_mask=None):
-            # view_key: the part a split model (race livery) shares camera masks, AO and parameters with.
+                 path=None, rig=None, mesh_bone=False, rotation=(0.,0.,0.,1.), view_key=None, draw_mask=None,
+                 source_kind=None):
+            # view_key: the part a split model (race livery) shares camera masks, AO and parameters with;
+            # source_kind: the view that part belongs to (FM2 wipers: exterior/body, emitted as a cockpit model).
             part_key = view_key or key
+            bind_kind = source_kind or kind
             role = "wheel" if kind=="wheel" else key.casefold()[:-2]
             # Brakes without source AO read a white corner texel (Gumpert discs far too bright, owner; no car of
             # fleet-ao-01 had rotor or caliper AO): the geometric profile is on for them by default.
@@ -1746,7 +1757,7 @@ def make_models(root, ir, identity, library):
             for draw in draws:
                 # Sheltered `_cabin` splits of exterior parts carry the cockpit binding of the same section.
                 sheltered = kind == "exterior" and draw.name.endswith("_cabin")
-                mat = surface_binding(draw.source_material,"cockpit" if sheltered else kind,part_key)
+                mat = surface_binding(draw.source_material,"cockpit" if sheltered else bind_kind,part_key)
                 # The per-car upgrades of a binding: patterned rear lamp faces on a material that reads the lamp
                 # atlas as their surface (fh4_source_atlas.textured_lamps), patterned lenses on lit glass that
                 # takes it as their transmission colour (textured_lenses).
@@ -1797,10 +1808,10 @@ def make_models(root, ir, identity, library):
                 component_rig, rigid_bone = bones, attachment.index
                 bone, translation, rotation = 0, (0.0, 0.0, 0.0), (0., 0., 0., 1.)
             near = view_split(kind, part_key)
-            if kind == "cockpit" and key in wipers:
+            if kind == "cockpit" and key in wiper_models:
                 # Native wipers are one model in every view (POR_CaymanGTS_15 wipers_a: mask 39).
                 near = "both_views"
-            parameters = {**car_parameters, **component_parameters.get((kind, part_key.casefold()), {}),
+            parameters = {**car_parameters, **component_parameters.get((bind_kind, part_key.casefold()), {}),
                           # A model's own entries over those of the part it shares a view with (wipers: a_pillar).
                           **(component_parameters.get((kind, key.casefold()), {}) if key != part_key else {})}
             # Native cabins cast shadows (BMW_X5M_11: Shadow meshes on dash, doors, seats, console); ours did
@@ -1821,7 +1832,7 @@ def make_models(root, ir, identity, library):
                                                       if kind == "exterior" else None)
             models.append(Model(path, kind, mask, bone, translation, component or key.casefold(), rotation,
                                 draw=draw_mask or view_mask(kind, part_key, near),
-                                ao=ao_paths.get((kind, part_key), "")))
+                                ao=ao_paths.get((bind_kind, part_key), "")))
 
         for kind in ("exterior", "cockpit"):
             for key, draws in sorted(grouped[kind].items()):
@@ -1847,9 +1858,9 @@ def make_models(root, ir, identity, library):
                         # Dial faces also live in the cabin body (FM4 `interior`: gauge_emissive, digital_gauge).
                         faces = [d for d in draws if d.source_material.casefold() in GAUGE_FACES]
                         draws = draws + gauge_backing(faces, kind, key)
-                    if kind == "cockpit" and key in wipers:
+                    if kind == "cockpit" and key in wiper_models:
                         emit(kind, key, draws, attachment=attachments.get(key), mesh_bone=True,
-                             view_key=wipers[key]["view_key"])
+                             view_key=wiper_models[key]["view_key"], source_kind=wiper_models[key]["source_kind"])
                         continue
                     if kind == "cockpit" and view_split(kind, key) is None:
                         # Window models too: the cabin windscreen's outward frit repeats the exterior's (glassFint

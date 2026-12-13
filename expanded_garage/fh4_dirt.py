@@ -271,11 +271,20 @@ def members(exterior, windscreen, wheels, driver_side, wipers=None):
     out[SPLATTER] = fh4_cache.cached_bytes(
         "dirt-splatter", modules, (key, wheel_rows),
         lambda: _encode(splatter_rgba(exterior, wheel_rows), "BC1_UNORM", BC1_FORMAT, 8))
-    if windscreen:
+    # With the wipers left parked (fh4_wiper refused the plan or the car has none) the generic two-blade ramps
+    # still ship: no clip drives wiperNormalizedPosition then (the gauge graph has no wiperFront slot), and what
+    # the game's rain shader clears at position 0 is not verified in game. EXPANDED_GARAGE_WIPER_STATIC_RAMPS=none
+    # ships no gradient for such cars (bisection switch).
+    static_none = not wipers and os.environ.get("EXPANDED_GARAGE_WIPER_STATIC_RAMPS") == "none"
+    if windscreen and not static_none:
         key = [(d.positions, d.uv1, d.indices) for d in windscreen]
         rigs = {k: {"pivot": r["pivot"], "axis": r["axis"], "sweep": r["sweep"], "reach": r["reach"],
-                    "channel": r["channel"], "draws": r["draws"]} for k, r in (wipers or {}).items()}
-        rig_key = [(k, r["pivot"], r["axis"], r["sweep"], r["reach"], r["channel"]) for k, r in sorted(rigs.items())]
+                    "channel": r["channel"], "edge": r["edge"]} for k, r in (wipers or {}).items()}
+        # The ramps follow each blade's fitted edge through its sweep (fh4_wiper.sweep_ramps): the edge and the
+        # keys (sweep, tilt, pitch) are part of the key.
+        rig_key = [(k, r["pivot"], r["axis"], r["sweep"], r["reach"], r["channel"], r["edge"],
+                    [q for _, q in r["keys"]], [q for _, q in (r.get("blade_keys") or ())])
+                   for k, r in sorted((wipers or {}).items())]
         modules = (__name__, "expanded_garage.fh4_wiper")
         out[WIPER] = fh4_cache.cached_bytes(
             "dirt-wiper", modules, (key, driver_side, rig_key),
