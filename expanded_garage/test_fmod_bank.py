@@ -34,7 +34,7 @@ def bank(ids, extra=()):
     tree = [(b"FMT ", struct.pack("<II", 0x64, 0x64)),
             (b"LIST", b"PROJ", [(b"BNKI", bnki), (b"LIST", b"EVTS", [(b"LCNT", b"\1\0\0\0"), event]),
                                 (b"LIST", b"PRMS", [(b"LCNT", b"\1\0\0\0"), (b"LIST", b"PARM", [(b"PRMB", ids["shared"] + b"p")])]),
-                                (b"STDT", b""), (b"HASH", fb.put_varint(5) + struct.pack("<H", 20) + b"".join(hash_rows))]),
+                                (b"SNDH", b""), (b"STDT", b""), (b"HASH", fb.put_varint(5) + struct.pack("<H", 20) + b"".join(hash_rows))]),
             (b"SND ", b"FSB5" + ids["event"])]
     return fb.write_bank(tree)
 
@@ -67,6 +67,38 @@ def test_clone_refuses_a_bank_without_the_car_event():
         fb.clone_car_bank(bank(ids), "DON_X_10", "EG_NEW_99", set(), {"bank:/PG_DON_X_10": ids["bank"]})
 
 
+def test_fsb5_pcm16_and_sample_bank_layout():
+    import numpy as np
+    pcm = [(np.arange(100, dtype=np.int16).reshape(-1, 1), b""), (np.zeros((7, 2), np.int16), b"")]
+    fsb = fb.write_fsb5_pcm16(pcm, "t")
+    info = fb.fsb5_samples(fsb)
+    assert [(n, c, r) for n, c, r, _ in info] == [(100, 1, 9), (7, 2, 9)]
+    ids = {"bank": guid(30), "event": guid(31), "shared": guid(32)}
+    _, tree = fb.read_bank(bank(ids))
+    out = fb.set_sample_bank([i for i in tree if i[0] != b"SND "], fsb)
+    sndh = next(p for t, _, p in fb.leaf_chunks(fb.chunks(out)) if t == b"SNDH")
+    offset, size = struct.unpack_from("<II", sndh, 4)
+    assert offset % 32 == 0 and out[offset:offset + size] == fsb
+
+
+def test_copy_objects_renames_closure_and_retargets_references():
+    ev, tl, sub, prm, own = guid(40), guid(41), guid(42), guid(43), guid(44)
+    def coll(kind, items):
+        return (b"LIST", kind, [(b"LCNT", struct.pack("<I", len(items)))] + items)
+    source = [(b"LIST", b"PROJ", [coll(b"EVTS", [(b"LIST", b"EVNT", [(b"EVTB", ev + tl + prm + sub)]),
+                                                  (b"LIST", b"EVNT", [(b"EVTB", sub + b"x")])]),
+                                   coll(b"TLNS", [(b"LIST", b"TMLN", [(b"TLNB", tl + ev)])]),
+                                   coll(b"PRMS", [(b"LIST", b"PARM", [(b"PRMB", prm)])])])]
+    dest = [(b"LIST", b"PROJ", [coll(b"EVTS", [(b"LIST", b"EVNT", [(b"EVTB", own + ev)])]),
+                                 (b"LIST", b"TLNS", []), (b"LIST", b"PRMS", [])])]
+    out, renames, copied = fb.copy_objects(source, dest, [ev], "N", keep={sub})
+    assert set(renames) == {ev, tl}
+    top, _ = fb.top_objects(out)
+    assert renames[ev] in top and renames[tl] in top and prm in top and sub not in top
+    assert top[own][0][1][2][0][1] == own + renames[ev]               # the dest's reference follows the copy
+    assert top[renames[ev]][0][1][2][0][1] == renames[ev] + renames[tl] + prm + sub   # kept event stays global
+
+
 class FmodBank(unittest.TestCase):
     def test_strings_round_trip_with_prefix_paths_and_case(self):
         test_strings_round_trip_with_prefix_paths_and_case()
@@ -82,6 +114,13 @@ class FmodBank(unittest.TestCase):
 
     def test_clone_refuses_a_bank_without_the_car_event(self):
         test_clone_refuses_a_bank_without_the_car_event()
+
+
+    def test_fsb5_pcm16_and_sample_bank_layout(self):
+        test_fsb5_pcm16_and_sample_bank_layout()
+
+    def test_copy_objects_renames_closure_and_retargets_references(self):
+        test_copy_objects_renames_closure_and_retargets_references()
 
 
 if __name__ == "__main__":

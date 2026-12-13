@@ -340,3 +340,191 @@ def clone_car_bank(donor, donor_name, name, shared_ids, paths):
     if f"event:/Master/Cars/{name}" not in new_paths:
         raise ValueError(f"The donor bank does not define event:/Master/Cars/{donor_name}")
     return write_bank(rename_ids(tree, renames)), new_paths, renames
+
+
+# --- object copy between banks -------------------------------------------------------------------------------------
+
+def _leaf_bytes(item):
+    if item[0] != b"LIST":
+        return item[1]
+    return b"".join(_leaf_bytes(child) for child in item[2])
+
+
+def _item_ids(item):
+    """IDs an editable collection item defines (its head and nested objects such as a timeline's TRAN)."""
+    if item[0] != b"LIST":
+        return [item[1][:16]] if item[0] != b"PROP" and len(item[1]) >= 16 else []
+    leaves = [c for c in item[2] if c[0] != b"LIST"]
+    ids = []
+    if leaves and leaves[0][0] == b"LCNT":
+        for child in item[2][1:]:
+            ids += _item_ids(child)
+        return ids
+    if leaves and len(leaves[0][1]) >= 16:
+        ids.append(leaves[0][1][:16])
+    for child in item[2]:
+        if child[0] == b"LIST":
+            ids += _item_ids(child)
+    return ids
+
+
+def _proj(tree):
+    return next(item for item in tree if item[0] == b"LIST" and item[1] == b"PROJ")
+
+
+def top_objects(tree):
+    """({head ID: [(collection kind, item)]} of an editable bank's PROJ collections, {defined ID: head ID}).
+    A controller and its curve share one ID (CTRS/CTRL and CRVS/CURV), hence lists."""
+    top, owner = {}, {}
+    for coll in _proj(tree)[2]:
+        if coll[0] != b"LIST" or not coll[2] or coll[2][0][0] != b"LCNT":
+            continue
+        for item in coll[2][1:]:
+            ids = _item_ids(item)
+            if not ids:
+                continue
+            top.setdefault(ids[0], []).append((coll[1], item))
+            for i in ids:
+                owner.setdefault(i, ids[0])
+    return top, owner
+
+
+def closure(top, owner, roots, keep=frozenset()):
+    """Head IDs of the objects reachable from roots by ID reference, not entering `keep` (events left global)."""
+    seen, stack = set(), list(roots)
+    while stack:
+        head = owner.get(stack.pop())
+        if head is None or head in seen or head in keep:
+            continue
+        seen.add(head)
+        data = b"".join(_leaf_bytes(item) for _, item in top[head])
+        for at in range(len(data) - 15):
+            other = owner.get(data[at:at + 16])
+            if other is not None and other not in seen and other not in keep:
+                stack.append(other)
+    return seen
+
+
+def _rename_item(item, renames):
+    if item[0] == b"LIST":
+        return (b"LIST", item[1], [_rename_item(c, renames) for c in item[2]])
+    payload = item[1]
+    for old, new in renames.items():
+        payload = payload.replace(old, new)
+    return (item[0], payload)
+
+
+def insert_objects(tree, items):
+    """The editable bank tree with [(collection kind, item)] appended to their PROJ collections (counts updated)."""
+    proj = _proj(tree)
+    by_kind = {}
+    for kind, item in items:
+        by_kind.setdefault(kind, []).append(item)
+    children = []
+    for coll in proj[2]:
+        if coll[0] == b"LIST" and coll[1] in by_kind:
+            old = coll[2][1:] if coll[2] and coll[2][0][0] == b"LCNT" else list(coll[2])
+            new = old + by_kind.pop(coll[1])
+            coll = (b"LIST", coll[1], [(b"LCNT", struct.pack("<I", len(new)))] + new)
+        children.append(coll)
+    if by_kind:
+        raise ValueError(f"Bank has no collections {sorted(by_kind)}")
+    return [(b"LIST", b"PROJ", children) if item is proj else item for item in tree]
+
+
+def copy_objects(source, dest, roots, name, keep=frozenset(), shared_kinds=(b"PRMS",)):
+    """(dest tree, renames, copied {new head: (kind, item)}) with the closure of roots copied from the editable
+    source bank. Copies get IDs new_guid(name:old) and every reference to them in dest (an EVIB naming the global
+    event) follows. Objects dest already defines are not copied (shared MAPs, parameters: one ID, one object);
+    those of shared_kinds (parameters) keep their IDs when copied."""
+    top, owner = top_objects(source)
+    heads = closure(top, owner, roots, keep)
+    have, _ = top_objects(dest)
+    renames, shared, own = {}, [], []
+    for head in sorted(heads):
+        if head in have:
+            continue                    # dest already defines it (a shared MAP, parameter): same ID, same object
+        for kind, item in top[head]:
+            if kind in shared_kinds:
+                shared.append((kind, item))
+                continue
+            own.append((kind, item))
+            for i in _item_ids(item):
+                renames[i] = new_guid(f"{name}:{i.hex()}")
+    items = shared + [(kind, _rename_item(item, renames)) for kind, item in own]
+    out = insert_objects(rename_ids(dest, renames), items)
+    copied = {}
+    for kind, item in items:
+        copied.setdefault(_item_ids(item)[0], []).append((kind, item))
+    return out, renames, copied
+
+
+# --- FSB5 (PCM16) --------------------------------------------------------------------------------------------------
+
+FSB5_RATES = {8000: 1, 11000: 2, 11025: 3, 16000: 4, 22050: 5, 24000: 6, 32000: 7, 44100: 8, 48000: 9}
+
+
+def fsb5_samples(fsb):
+    """[(frames, channels, rate index, extra chunk bytes)] of an FSB5's sample headers."""
+    version, count, header_size = struct.unpack_from("<III", fsb, 4)
+    if fsb[:4] != b"FSB5" or version != 1:
+        raise ValueError("Not an FSB5 v1")
+    at, out = 60, []
+    for _ in range(count):
+        mode = struct.unpack_from("<Q", fsb, at)[0]
+        at += 8
+        start, more = at, mode & 1
+        while more:
+            word = struct.unpack_from("<I", fsb, at)[0]
+            more = word & 1
+            at += 4 + ((word >> 1) & 0xffffff)
+        out.append((mode >> 34, (1, 2, 6, 8)[(mode >> 5) & 3], (mode >> 1) & 0xf, fsb[start:at]))
+    return out
+
+
+def write_fsb5_pcm16(samples, seed):
+    """FSB5 v1 bytes of [(int16 array frames x channels at 48 kHz, extra chunk bytes)] with codec PCM16 (2)."""
+    headers, data = [], bytearray()
+    for pcm, extra in samples:
+        frames, channels = pcm.shape
+        if channels not in (1, 2):
+            raise ValueError("PCM16 FSB samples are mono or stereo")
+        if len(data) % 32:
+            data += bytes(32 - len(data) % 32)
+        mode = (1 if extra else 0) | (9 << 1) | ((channels - 1) << 5) | ((len(data) >> 5) << 7) | (frames << 34)
+        headers.append(struct.pack("<Q", mode) + extra)
+        data += pcm.astype("<i2").tobytes()
+    if len(data) % 32:
+        data += bytes(32 - len(data) % 32)
+    head = b"".join(headers)
+    digest = uuid.uuid5(uuid.NAMESPACE_URL, "expanded-garage-fsb:" + seed).bytes
+    return (b"FSB5" + struct.pack("<6I", 1, len(samples), len(head), 0, len(data), 2) + bytes(16) + digest
+            + head + bytes(data))
+
+
+def set_sample_bank(tree, fsb):
+    """Bank bytes of the editable tree with its `SND ` holding fsb at a 32-byte aligned file offset and SNDH
+    pointing at it (the layout FH4's PG banks use)."""
+    def place(sndh, snd):
+        def walk(items):
+            out = []
+            for item in items:
+                if item[0] == b"LIST":
+                    out.append((b"LIST", item[1], walk(item[2])))
+                elif item[0] == b"SNDH":
+                    out.append((b"SNDH", sndh))
+                else:
+                    out.append(item)
+            return out
+        body = [item for item in walk(tree) if item[0] != b"SND "]
+        return write_bank(body + [(b"SND ", snd)])
+
+    if not any(t == b"SNDH" for t, _, _ in leaf_chunks(chunks(write_bank(tree)))):
+        raise ValueError("Bank has no SNDH chunk")
+    probe = place(put_varint(3) + struct.pack("<HII", 8, 0, 0), fsb)
+    offset = len(probe) - len(fsb) - (len(fsb) & 1)       # SND payload start
+    pad = -offset % 32
+    final = place(put_varint(3) + struct.pack("<HII", 8, offset + pad, len(fsb)), bytes(pad) + fsb)
+    if final[offset + pad:offset + pad + 4] != b"FSB5":
+        raise ValueError("FSB placement moved")
+    return final
