@@ -571,8 +571,13 @@ def mesh(draw, mat_id, bone, index_start, position_offset, vb_id, transforms, lo
     # `weather` is (byte 18, byte 19) for exterior meshes, None for 00 00. Native 01 01 skewed whole panels on impact
     # (fleet-ao-11), and so did 00 01 (fleet-ao-14); the BMW M3 GTR lamp disc did not change with either.
     b18, b19 = weather if weather and not role and mask != 64 else (role, 0)
+    # The byte after the LOD index is the last LOD the mesh is drawn at: native LOD0 meshes (mask 3) 255, every
+    # LODn mesh n itself (FOR_FiestaST_14, NIS_GTR_17, HOL_530_MalooFD_16: all of them). With 255 on our LOD1-5
+    # the Forzavista/showroom view drew them together with LOD0: the HON_HPDRallyFit_10 rear-window sponsor
+    # sticker showed twice, its LOD1 copy from the far atlas (owner, 2026-12-13). EXPANDED_GARAGE_LOD_RANGE=open.
+    top = (low_lod if 1 <= low_lod <= 5 and os.environ.get("EXPANDED_GARAGE_LOD_RANGE") != "open" else 255)
     fields = struct.pack("<5hHBBH5BH", -1, material_id, -1, -1, bone, mask,
-                         low_lod, 255, bucket, 0, 0, b18, b19, 1, 4)
+                         low_lod, top, bucket, 0, 0, b18, b19, 1, 4)
     fields += struct.pack("<6ifIii", 0, 0, index_start, 0, num_indices, num_indices // 3,
                           len(draw.positions) / (num_indices // 3), len(draw.positions), layout,
                           1 if shadow else 2)

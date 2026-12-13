@@ -1464,7 +1464,8 @@ def make_models(root, ir, identity, library):
                 housing_reach = float(os.environ.get("EXPANDED_GARAGE_COVER_HOUSING_REACH", COVER_HOUSING_REACH_M))
                 draws[:] = [d for d in (uncovered_lamp_glass(d, group, reach=housing_reach if under else 0.012,
                                                              under=under,
-                                                             islands=True if lamp == "tl" else HEAD_COVER_ISLAND_SHARE)
+                                                             islands=True if lamp == "tl" else HEAD_COVER_ISLAND_SHARE,
+                                                             plain=bool(under) and uniform_lens(root, ir, d))
                                         for d in draws) if d is not None]
                 if under and os.environ.get("EXPANDED_GARAGE_COINCIDENT_LENS") != "keep":
                     # A cover's own lenses lying on the housing's lens (AST_DB7Zagato_03 glassLTL detail_glass_red
@@ -2288,7 +2289,29 @@ def cover_islands(draw, covered, share=None):
     return out
 
 
-def uncovered_lamp_glass(draw, draws, reach=0.012, under=(), islands=False, near=0.0015, lens_cover=False):
+UNIFORM_LENS_STD = 3.0   # sRGB brightness std of a lens's lamp-atlas texels below which it is a plain sheet
+
+
+def uniform_lens(root, ir, draw):
+    """An FM lens-technique draw (detail_glass_*) whose lamp-atlas texels do not vary: a plain cover sheet, not a
+    ribbed or patterned lens. FM4 HON_PreludeSiR_00 glassLTL detail_glass_clear (std 0) lies 2-12 mm over the
+    housing's ribbed taillightL detail_glass_clear (std 28); kept as a lens, the two layers swapped with the
+    camera and the ribs came and went as on the Cayman (owner, 2026-12-13). EXPANDED_GARAGE_UNIFORM_LENS_COVER=keep."""
+    if (os.environ.get("EXPANDED_GARAGE_UNIFORM_LENS_COVER") == "keep" or not draw.transparent
+            or not draw.source_material.casefold().startswith("detail_glass") or not len(draw.indices)):
+        return False
+    textures = stripe_textures(root, ir)
+    pixels = next((textures.pixels(s) for s in (("/lights.xds", "/lights_lod0.xds") if draw.lod else
+                                                 ("/lights_lod0.xds", "/lights.xds")) if textures.pixels(s) is not None), None)
+    if pixels is None:
+        return False
+    rows, cols = footprint_texels(draw, pixels.shape[:2])
+    brightness = pixels[rows.ravel(), cols.ravel(), :3].max(axis=1).astype(np.float32)
+    return float(brightness.std()) < UNIFORM_LENS_STD
+
+
+def uncovered_lamp_glass(draw, draws, reach=0.012, under=(), islands=False, near=0.0015, lens_cover=False,
+                         plain=False):
     """`draw` without the clear-glass triangles lying `near` (1.5 mm) to `reach` over a tinted lens of the same lamp
     and LOD, or over any of `under` (a cover glass over its housing's translucent layers). `lens_cover`: `draw` is a
     tinted lens of the cover model lying on the housing's layers (`under` only, any translucent material)."""
@@ -2301,7 +2324,7 @@ def uncovered_lamp_glass(draw, draws, reach=0.012, under=(), islands=False, near
     # Only plain cover glass goes. FM lens techniques (detail_glass_clear: the FM3 Cayman's ribbed reversing and
     # indicator lens, a few mm over its red lens in the same housing) are lenses to be seen: with the islands of
     # fix03 the whole ribbed lens went (owner, fix10). EXPANDED_GARAGE_LAMP_LENS_COVER=on drops them as before.
-    if (not lens_cover and draw.source_material.casefold().startswith("detail_glass")
+    if (not lens_cover and not plain and draw.source_material.casefold().startswith("detail_glass")
             and os.environ.get("EXPANDED_GARAGE_LAMP_LENS_COVER") != "on"):
         return draw
     lenses = [d for d in draws if d.lod == draw.lod and d.target_material.endswith("gls_colored.materialbin")]
