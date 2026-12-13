@@ -479,6 +479,8 @@ def view_mechanisms(islands, glass):
         label[rb] = la if la is not None else lb
     if crossing and min(crossing) < TOUCH_M:
         raise Refusal("mechanisms-touch", f"{min(crossing) * 1000:.1f} mm between two wipers")
+    if not seeds:
+        return []
     mechanisms = [Mechanism(islands[seed], [island for i, island in enumerate(islands) if label.get(find(i)) == seed])
                   for seed in seeds]
     assigned = {id(i) for m in mechanisms for i in m.islands}
@@ -1010,6 +1012,11 @@ def plan_wipers(grouped, driver_side, source_game=None):
         return _plan(grouped, glass, driver_side)
     except Refusal as refusal:
         return None, _refused(refusal.code, refusal.detail)
+    except Exception as error:          # the plan only reads: the wipers stay parked, the build goes on
+        if os.environ.get("EXPANDED_GARAGE_TRACEBACK"):
+            import traceback
+            traceback.print_exc()
+        return None, _refused("plan-error", repr(error))
 
 
 def _plan(grouped, glass, driver_side):
@@ -1036,7 +1043,7 @@ def _plan(grouped, glass, driver_side):
                 raise Refusal("copy-mismatch", f"{m.blade.key}: {len(missing)} islands drawn in one view only "
                                                f"({', '.join(f'{i.kind}/{i.key} {len(i.triangles)}' for i in missing[:3])})")
             m.copies = list(twin.islands)
-            pool.remove(twin)
+            pool = [o for o in pool if o is not twin]
     for m in mechanisms:
         keys = {(i.kind, i.key) for i in m.islands}
         if len(keys) > 1:
