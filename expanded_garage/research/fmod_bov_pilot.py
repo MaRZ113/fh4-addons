@@ -1,4 +1,10 @@
-"""FMOD BOV pilot: PG_EG_SAA_99Turbo_78 with a local copy of its turbo module whose blow-off plays FM4 samples.
+"""FMOD BOV pilot: PG_EG_SAA_99Turbo_78 with a local copy of its turbo module whose blow-off plays FM4 samples
+per turbo upgrade level.
+
+FM4 <car>_ET.xml names a blow-off set per upgrade slot n (blowoffL<n>Level = FM4 group L1-L3, blowoffL<n>Choice =
+variant; 246 FM4 cars). FH4's turbo module places its blow-off instrument on the TurboUpgradeLevel condition
+sheet (0.8-3.0); it becomes one instrument per run of slots with the same set: slot 1 0.8-1.5, 2 1.5-2.5, 3 2.5-3.0,
+each playing its own copy of the blow-off event.
 
 Clone of PG_MER_A45AMG_13 (as fmod_car_bank_pilot.py) + the closure of the A45's turbo module
 (`TURBO_ProductionStreet`) and of its blow-off event (`BOV_4T3_LancerEvo8_A`) from GLB_CarSource, renamed. The
@@ -110,18 +116,87 @@ def main():
         return out
     low, high = (waves_of(m) for _, m in muits)
 
-    # FM4 choice
+    # FM4 sets per upgrade slot
     ir = json.load(open(ET, encoding="utf-8"))
     et = next(r for r in ir["sections"]["audio"]["data"]["records"] if r["name"].endswith("_et.xml"))
-    choice = int(next(c for c in et["xml"]["children"] if c["tag"] == "EngineSettings")["attributes"]["blowoffL1Choice"])
+    settings = next(c for c in et["xml"]["children"] if c["tag"] == "EngineSettings")["attributes"]
+    slots = [(int(settings[f"blowoffL{n}Level"]), int(settings[f"blowoffL{n}Choice"])) for n in (1, 2, 3)]
     sys.path.insert(0, "C:/Forza_Research/tools/driversf-forza-master/src")
     from dsfforza.formats.forza_audio import parse_fsb
     fm4_fsb = FM4 / "Turbos/turbos.fsb"
     subs = {s.name: s.index for s in parse_fsb(fm4_fsb.read_bytes()).subsongs}
-    lo = [i for n, i in sorted(subs.items()) if n.startswith(f"BlowOff_L1_{choice}_MED")]
-    hi = [i for n, i in sorted(subs.items()) if n.startswith(f"BlowOff_L1_{choice}_HI")]
-    if not lo or not hi:
-        raise SystemExit(f"FM4 has no L1 blow-off {choice}")
+    names = {i: n for n, i in subs.items()}
+
+    def fm4_set(level, choice):
+        lo = [i for n, i in sorted(subs.items()) if n.startswith(f"BlowOff_L{level}_{choice}_MED")]
+        hi = [i for n, i in sorted(subs.items()) if n.startswith(f"BlowOff_L{level}_{choice}_HI")]
+        if not lo or not hi:
+            raise SystemExit(f"FM4 has no blow-off L{level}_{choice}")
+        return lo, hi
+
+    runs = []                                            # [(set, first slot, last slot)]
+    for n, slot in enumerate(slots):
+        if runs and runs[-1][0] == slot:
+            runs[-1][2] = n
+        else:
+            runs.append([slot, n, n])
+    LEVEL_RANGE = [(0.8, 1.5), (1.5, 2.5), (2.5, 3.0)]   # FH4 TurboUpgradeLevel per FM4 slot (native start 0.8)
+
+    # one blow-off event copy per run: the first is the turbo module's own copy
+    copies = [(copy_renames[bov], copy_renames)]
+    for k, (slot, _, _) in enumerate(runs[1:], 1):
+        tree, r, c = fb.copy_objects(glb, tree, [bov], f"{NAME}:bov{k}:L{slot[0]}_{slot[1]}", keep=events - {bov})
+        copies.append((r[bov], r))
+        copied.update(c)
+
+    # instruments: clone the module's blow-off EVIT for each further run
+    dtop, _ = fb.top_objects(tree)
+    evit0 = next(h for h, v in dtop.items() if v[0][0] == b"EVIS" and v[0][1][2][0][1][16:32] == copies[0][0])
+    evits = [evit0]
+    new_items = []
+    for k in range(1, len(runs)):
+        item = dtop[evit0][0][1]
+        ren = {i: fb.new_guid(f"{NAME}:evit{k}:{i.hex()}") for i in fb._item_ids(item)}
+        item = fb._rename_item(item, ren)
+        evib = item[2][0][1]
+        item = (b"LIST", item[1], [(b"EVIB", evib[:16] + copies[k][0] + evib[32:])] + item[2][1:])
+        new_items.append((b"EVIS", item))
+        evits.append(evib[:16])
+    tree = fb.insert_objects(tree, new_items)
+
+    # condition sheets of the module copy
+    module = copy_renames[turbo]
+    level_parm = next(h for h, v in top.items() if v[0][0] == b"PRMS" and b"TurboUpgradeLevel" in fb._leaf_bytes(v[0][1]))
+
+    def sheets(items):
+        out = []
+        for item in items:
+            if item[0] == b"LIST" and item[1] == b"PMLO" and item[2][0][0] == b"PMLB" and item[2][0][1][32:48] == module:
+                p = item[2][0][1]
+                count, at = fb.varint(p, 48)
+                if count < 3:                            # empty sheet: no width word
+                    out.append(item)
+                    continue
+                width = struct.unpack_from("<H", p, at)[0]
+                at += 2
+                rows = [p[at + width * i:at + width * (i + 1)] for i in range(count >> 1)]
+                tail = p[at + width * (count >> 1):]
+                mine = [r for r in rows if r[:16] == evit0]
+                if mine:
+                    rows = [r for r in rows if r[:16] != evit0]
+                    if p[16:32] == level_parm:
+                        for k, (_, first, last) in enumerate(runs):
+                            lo, hi = LEVEL_RANGE[first][0], LEVEL_RANGE[last][1]
+                            rows.append(evits[k] + struct.pack("<ff", lo, hi - lo) + mine[0][24:])
+                    else:
+                        rows += [e + mine[0][16:] for e in evits]
+                    p = p[:48] + fb.put_varint(2 * len(rows) + 1) + struct.pack("<H", width) + b"".join(rows) + tail
+                item = (b"LIST", b"PMLO", [(b"PMLB", p)] + item[2][1:])
+            elif item[0] == b"LIST":
+                item = (b"LIST", item[1], sheets(item[2]))
+            out.append(item)
+        return out
+    tree = sheets(tree)
 
     # Samples: the clone's own first (same indices), then every copied WAV.
     sndh = next(p for t, _, p in fb.leaf_chunks(fb.chunks(clone)) if t == b"SNDH")
@@ -136,28 +211,36 @@ def main():
             raise SystemExit(f"Donor sample {i} decoded as {pcm.shape} at {rate}")
         samples.append((pcm, extra))
     glb_bank = X / "GLB_CarSource.bank"
-    plan = {}
-    report = []
-    for old_wav in sorted(i for i in copy_renames if kind(i) == b"WAVS"):
+    plan, report, made = {}, [], {}
+    jobs = [(old, copy_renames[old], None) for old in sorted(i for i in copy_renames if kind(i) == b"WAVS")
+            if old not in low and old not in high]
+    for k, (slot, _, _) in enumerate(runs):
+        jobs += [(old, copies[k][1][old], slot) for old in low + high]
+    for old_wav, new_wav, slot in jobs:
         payload = top[old_wav][0][1][1]
         fsb_index, sub = struct.unpack_from("<HI", payload, 20)
         original, rate = decode(glb_bank, sub)
         peak = max(1, int(np.abs(original).max()))
-        source = None
-        if old_wav in low or old_wav in high:
-            group = lo if old_wav in low else hi
-            k = (low if old_wav in low else high).index(old_wav) % len(group)
-            fm4, fm4_rate = decode(fm4_fsb, group[k])
-            pcm = to48k(fm4[:, :1], fm4_rate).astype(np.float64)
-            pcm = np.clip(np.round(pcm * peak / max(1.0, np.abs(pcm).max())), -32768, 32767).astype(np.int16)
-            source = f"FM4 {next(n for n, i in subs.items() if i == group[k])}"
+        if slot is not None:
+            lo, hi = fm4_set(*slot)
+            group, own = (lo, low) if old_wav in low else (hi, high)
+            index = group[own.index(old_wav) % len(group)]
+            key = (index, peak)
+            if key not in made:
+                fm4, fm4_rate = decode(fm4_fsb, index)
+                pcm = to48k(fm4[:, :1], fm4_rate).astype(np.float64)
+                pcm = np.clip(np.round(pcm * peak / max(1.0, np.abs(pcm).max())), -32768, 32767).astype(np.int16)
+                made[key] = len(samples)
+                samples.append((pcm, b""))
+            source = f"FM4 {names[index]}"
         else:
-            pcm = to48k(original, rate)
+            key = ("glb", sub)
+            if key not in made:
+                made[key] = len(samples)
+                samples.append((to48k(original, rate), b""))
             source = f"GLB_CarSource #{sub}"
-        plan[copy_renames[old_wav]] = len(samples)
-        samples.append((pcm, b""))
-        report.append((old_wav.hex(), "low" if old_wav in low else "high" if old_wav in high else "-", source,
-                       pcm.shape[0]))
+        plan[new_wav] = made[key]
+        report.append((slot, "low" if old_wav in low else "high" if old_wav in high else "-", source, made[key]))
 
     def patch(items):
         out = []
@@ -176,12 +259,12 @@ def main():
 
     # checks
     ids = fb.object_ids(fb.chunks(bank))
-    old_left = [i for i in copy_renames if i in bank[:bank.index(b"SND ")]]
-    new_ids = set(copy_renames.values()) | set(renames.values())
+    old_left = [i for _, r in copies for i in r if i in bank[:bank.index(b"SND ")]]
+    new_ids = set(copy_renames.values()) | set(renames.values()) | {v for _, r in copies[1:] for v in r.values()}
     collide = [i for i in new_ids if i in owners]
     from collections import Counter
     expected = Counter(fb.object_ids(fb.chunks(clone)))
-    wrapped = fb.write_chunks([(b"LIST", k, [(b"LCNT", struct.pack("<I", 1)), item]) for v in copied.values() for k, item in v])
+    wrapped = fb.write_chunks([(b"LIST", k, [(b"LCNT", struct.pack("<I", 1)), item]) for k, item in [x for v in copied.values() for x in v] + new_items])
     expected.update(fb.object_ids(fb.chunks(wrapped, 0)))
     got = Counter(ids)
     if old_left or collide or got != expected:
@@ -191,6 +274,7 @@ def main():
             print(i, "in copied as head:", [k for v in copied.values() for k, it in v if fb._item_ids(it)[:1] == [raw]],
                   "in clone:", raw in clone, "in glb top:", raw in top, "renamed-from:", [o.hex() for o, n in copy_renames.items() if n == raw])
         raise SystemExit(f"check failed: left {len(old_left)} collide {len(collide)} ids {diff[:6]}")
+    print("slots", slots, "runs", runs)
     print("samples", len(samples), "fsb", len(fsb), "bank", len(bank), "copied", len(copied), "kept events", len(keep))
     for r in report:
         print("  ", r)
