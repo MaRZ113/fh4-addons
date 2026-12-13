@@ -16,6 +16,7 @@ each scaled to the peak of the FH4 sample it replaces. Samples are PCM16 48 kHz 
 Reads the pristine strings bank from the earlier pilot's overlay preimage when the live one already has the paths.
 """
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -121,6 +122,9 @@ def main():
     et = next(r for r in ir["sections"]["audio"]["data"]["records"] if r["name"].endswith("_et.xml"))
     settings = next(c for c in et["xml"]["children"] if c["tag"] == "EngineSettings")["attributes"]
     slots = [(int(settings[f"blowoffL{n}Level"]), int(settings[f"blowoffL{n}Choice"])) for n in (1, 2, 3)]
+    if os.environ.get("BOV_SLOTS"):                     # diagnostic override, e.g. 1_2,1_1,3_5
+        slots = [tuple(int(v) for v in s.split("_")) for s in os.environ["BOV_SLOTS"].split(",")]
+    print("blow-off slots", slots)
     sys.path.insert(0, "C:/Forza_Research/tools/driversf-forza-master/src")
     from dsfforza.formats.forza_audio import parse_fsb
     fm4_fsb = FM4 / "Turbos/turbos.fsb"
