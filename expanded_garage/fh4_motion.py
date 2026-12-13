@@ -54,25 +54,51 @@ def fit_rotation(first, after):
     return matrix, offset, float(worst)
 
 
-def shape_rotation(first, after):
-    """(matrix, offset, error) turning the point set `first` onto `after` about the normal of its plane, without
-    vertex correspondence: the needle's direction (centre to tip) in each pose sets the angle, the error is the
-    largest nearest-point distance after the move."""
-    centres = first.mean(0), after.mean(0)
-    _, _, vt = np.linalg.svd(first - centres[0], full_matrices=False)
-    normal = vt[2]
+def shape_rotation(first, after, normal=None):
+    """(matrix, offset, error) turning the point set `first` onto `after` about the normal of the dial plane, without
+    vertex correspondence; the error is the largest nearest-point distance after the move.
 
-    def direction(points, centre):
-        tip = points[np.argmax(np.linalg.norm(points - centre, axis=1))] - centre
-        tip -= normal * (tip @ normal)
-        return tip / (np.linalg.norm(tip) + 1e-12)
-    u, v = direction(first, centres[0]), direction(after, centres[1])
-    angle = math.atan2(normal @ np.cross(u, v), u @ v)
+    The plane (`normal`, else from both poses together: a straight needle spans it only with its turned copies)
+    is shared by every pose of the needle; pair planes of a thin needle differed by 5 degrees (MIN_CooperS_03) and
+    broke the common-axis check. The angle comes from a search over the nearest-point distance: aiming by the point
+    farthest from the centre (as before) picked another corner or the tail of symmetric needles (MIN_CooperS_03,
+    CIT_DS4_11, FOR_FocusST_06: 1-35 mm misses, static needles). EXPANDED_GARAGE_NEEDLE_ANGLE=tip: the previous aim."""
+    centres = first.mean(0), after.mean(0)
+    a, b = first - centres[0], after - centres[1]
+    if os.environ.get("EXPANDED_GARAGE_NEEDLE_ANGLE") == "tip":
+        _, _, vt = np.linalg.svd(a, full_matrices=False)
+        normal = vt[2]
+
+        def direction(points):
+            tip = points[np.argmax(np.linalg.norm(points, axis=1))]
+            tip = tip - normal * (tip @ normal)
+            return tip / (np.linalg.norm(tip) + 1e-12)
+        u, v = direction(a), direction(b)
+        angle = math.atan2(normal @ np.cross(u, v), u @ v)
+    else:
+        if normal is None:
+            _, _, vt = np.linalg.svd(np.vstack([a, b]), full_matrices=False)
+            normal = vt[2]
+        normal = np.asarray(normal, dtype=np.float64)
+        angle = None
     k = np.array([[0, -normal[2], normal[1]], [normal[2], 0, -normal[0]], [-normal[1], normal[0], 0]])
-    matrix = np.eye(3) + math.sin(angle) * k + (1 - math.cos(angle)) * (k @ k)
+
+    def turn(theta):
+        return np.eye(3) + math.sin(theta) * k + (1 - math.cos(theta)) * (k @ k)
+
+    def miss(theta):
+        moved = a @ turn(theta).T
+        return float(np.sqrt(((moved[:, None] - b[None]) ** 2).sum(-1)).min(axis=1).max())
+
+    if angle is None:
+        grid = np.radians(np.arange(-180.0, 180.0, 1.0))
+        angle = float(grid[int(np.argmin([miss(t) for t in grid]))])
+        for step in (np.radians(0.1), np.radians(0.01)):
+            local = angle + step * np.arange(-10, 11)
+            angle = float(local[int(np.argmin([miss(t) for t in local]))])
+    matrix = turn(angle)
     offset = centres[1] - matrix @ centres[0]
-    moved = first @ matrix.T + offset
-    worst = float(np.sqrt(((moved[:, None] - after[None]) ** 2).sum(-1)).min(axis=1).max())
+    worst = miss(angle)
     if worst > max(2e-4, RIGID_SHARE * float(np.ptp(first, axis=0).max())):
         raise ValueError(f"Needle shapes do not match by rotation ({worst:.6f} m)")
     return matrix, offset, worst
@@ -126,11 +152,20 @@ def needle_pose(cockpit, label):
         a, b, c = (np.concatenate([d.positions for d in ds], axis=0).astype(np.float64) for ds in poses)
     elif os.environ.get("EXPANDED_GARAGE_NEEDLE_SHAPE_FIT") != "off":
         # The same needle saved with another vertex count and triangle order (ALF_ZagatoTZ3Stradale_12 tach_min 98
-        # vertices, mid/max 96): no vertex correspondence; fitted by shape (owner: tach needle static).
+        # vertices, mid/max 96): no vertex correspondence; fitted by shape (owner: tach needle static). Each pose
+        # repeats its points a different number of times (CHE_CobaltSS_10: the same 16 points as 49/47/50 vertices),
+        # which moved the centroid the fit aims from by up to 4 mm and left every needle static (owner, 2026-12-13):
+        # the fit uses each distinct point once. EXPANDED_GARAGE_NEEDLE_DEDUP=off: every vertex as before.
         a, b, c = (np.concatenate([d.positions for d in ds], axis=0).astype(np.float64) for ds in poses)
+        if os.environ.get("EXPANDED_GARAGE_NEEDLE_DEDUP") != "off":
+            a, b, c = (np.unique(np.round(x, 5), axis=0) for x in (a, b, c))
     else:
         raise ValueError("Needle poses have incompatible topology")
-    fs = [fit_rotation(a,b),fit_rotation(a,c)] if same else [shape_rotation(a, b), shape_rotation(a, c)]
+    if same:
+        fs = [fit_rotation(a, b), fit_rotation(a, c)]
+    else:
+        plane = np.linalg.svd(np.vstack([x - x.mean(0) for x in (a, b, c)]), full_matrices=False)[2][2]
+        fs = [shape_rotation(a, b, plane), shape_rotation(a, c, plane)]
     matrix = np.vstack([np.eye(3)-r for r, _, _ in fs])
     shifts = np.concatenate([t for _,t,_ in fs])
     _, singular, vt = np.linalg.svd(matrix,full_matrices=False)

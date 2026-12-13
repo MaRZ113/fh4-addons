@@ -101,6 +101,25 @@ class Gauges(unittest.TestCase):
         angle = 2 * math.atan2(keys[0][1][2], keys[0][1][3])
         self.assertAlmostEqual(angle, math.radians(100) - fh4_motion.STATIC_GAUGE_TURN, places=6)
 
+    def test_shape_fit_ignores_repeated_points_and_finds_the_turn(self):
+        rng = np.random.default_rng(3)
+        needle = np.c_[np.linspace(-0.01, 0.05, 16), rng.uniform(-0.002, 0.002, 16), np.zeros(16)]
+        needle[-1, 1] = 0.004                                  # a tip corner farther out than the tail
+        pivot = np.array([0.3, 0.7, 0.5])
+
+        def pose(degrees, repeats):
+            t = math.radians(degrees)
+            r = np.array([[math.cos(t), -math.sin(t), 0], [math.sin(t), math.cos(t), 0], [0, 0, 1]])
+            points = needle @ r.T + pivot
+            return np.repeat(points, repeats, axis=0)
+
+        a = np.unique(np.round(pose(0, np.r_[np.full(8, 1), np.full(8, 5)]), 5), axis=0)
+        b = np.unique(np.round(pose(110, np.r_[np.full(8, 4), np.full(8, 1)]), 5), axis=0)
+        matrix, offset, error = fh4_motion.shape_rotation(a, b, np.array([0.0, 0.0, 1.0]))
+        self.assertLess(error, 1e-4)
+        self.assertAlmostEqual(math.degrees(math.atan2(matrix[1, 0], matrix[0, 0])), 110.0, places=1)
+        np.testing.assert_allclose(matrix @ pivot + offset, pivot, atol=1e-4)
+
     def test_needles_and_dials_stay_out_of_the_cabin_ao(self):
         needle = panel("gauge_needle", 0.0, target="interior_misc/gauge_needle.materialbin")
         leather = panel("leather", 0.0, target="interior_misc/leather.materialbin")
