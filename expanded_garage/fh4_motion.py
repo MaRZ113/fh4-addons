@@ -15,11 +15,14 @@ GAUGES = (
     ("fuel", "Fuel", "fuel", "boneFuel", "fuel"),
     ("speed", "Speed", "speedometer", "boneSpeed", "speed"),
     ("tach", "Tach", "tachometer", "boneTach", "tach"),
+    # FH4 feeds boost in psi, vacuum below zero (native FOR_ShelbyGT350R_16 -15..15); FM2-FM4/FH1 Boost ticks are
+    # psi too (CHE_CobaltSS_10 -14.7..20). Native bone name boneBoost (FOR_FocusRS_17 boost.gr2).
+    ("boost", "Boost", "boost", "boneBoost", "boost"),
 )
 
 
 # Input range of a motionless placeholder gauge (mph, thousands of rpm): any positive maximum works.
-STATIC_GAUGE_MAX = {"speed": 200.0, "tach": 10.0, "fuel": 1.0}
+STATIC_GAUGE_MAX = {"speed": 200.0, "tach": 10.0, "fuel": 1.0, "boost": 15.0}
 STATIC_GAUGE_TURN = math.radians(0.05)
 
 
@@ -290,6 +293,24 @@ def parameter_remap(ticks, label):
     return max_input, values
 
 
+def parameter_range(ticks, label):
+    """(min_input, max_input, packed ticks) in FH4 input units. Boost dials start in vacuum (CHE_CobaltSS_10
+    -14.7 psi at sweep 0): the range runs from min(0, first tick) to the last tick and the packed input fraction is
+    (value - min) / (max - min); every other gauge starts at 0 (parameter_remap)."""
+    if label != "boost":
+        return (0.0, *parameter_remap(ticks, label))
+    ticks = merged_ticks(ticks)
+    if len(ticks) < 2 or ticks[-1][0] <= 0 or not all(math.isfinite(v) and 0 <= p <= 1 for v, p in ticks):
+        raise ValueError("A source gauge needs ordered, finite calibration ticks")
+    if any(v1 <= v0 or p1 < p0 for (v0, p0), (v1, p1) in zip(ticks, ticks[1:])):
+        raise ValueError("Source gauge ticks are not monotonic")
+    low, high = min(0.0, ticks[0][0]), ticks[-1][0]
+    values = [(round((v - low) / (high - low) * 65535), round(p * 65535)) for v, p in ticks]
+    if values[0][0] > 0:
+        values.insert(0, (0, values[0][1]))
+    return low, high, values
+
+
 def calibrated(keys, ticks, samples=64):
     """Clip keys over the input fraction: the FM4 needle sweep `keys` (clip time -> rotation about one
     axis) sampled through the dial's tick calibration `ticks` ((input, sweep) pairs packed to 0..65535).
@@ -305,6 +326,24 @@ def calibrated(keys, ticks, samples=64):
     for x in xs:
         half = .5*float(np.interp(np.interp(x,tx,ty),times,angles))
         out.append((float(x),(*map(float,axis*math.sin(half)),math.cos(half))))
+    return out
+
+
+def full_tank(keys):
+    """Fuel clip keys holding the needle at the full-tank end of its calibrated sweep `keys` (calibrated()):
+    FH4 has no fuel use and feeds the native `fuel` input nothing, so every fuel needle read empty (owner,
+    2026-12-13). The needle turns STATIC_GAUGE_TURN over the clip so verify_clip still sees motion."""
+    (_, start), (_, end) = keys[0], keys[-1]
+    axis = np.asarray(end[:3], dtype=np.float64)
+    if np.linalg.norm(axis) < 1e-9:
+        axis = np.asarray(start[:3], dtype=np.float64)
+    axis = axis / max(np.linalg.norm(axis), 1e-12)
+    full = 2 * math.atan2(float(np.dot(end[:3], axis)), end[3])
+    step = math.copysign(STATIC_GAUGE_TURN, full if full else 1.0)
+    out = []
+    for i in range(17):
+        half = .5 * (full - step * (1 - i / 16))
+        out.append((i / 16, (*map(float, axis * math.sin(half)), math.cos(half))))
     return out
 
 
@@ -374,7 +413,29 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, 
     # other cars keep the gauges-only graph. An FM4 active rear wing (fh4_aero.rig_wing: (rigs, conditions)) takes
     # the POR_911TurboS_14 graph (wing, wiperFront, gauges); no source car has both a wing and pop-ups.
     aero_rigs, aero_conditions = aero if aero and aero[0] and not popups else ({}, None)
-    graph = "aero" if aero_rigs else "popup" if popups or wipers else "gauge"
+    # A source fuel needle needs a graph with a fuel slot (the gauges-only graph has none): the needle sat at its
+    # empty rest pose. EXPANDED_GARAGE_FUEL_GAUGE=input keeps the old graph choice and the input-driven clip.
+    fuel_needle = False
+    if os.environ.get("EXPANDED_GARAGE_FUEL_GAUGE") != "input":
+        try:
+            needle_pose(cockpit, "fuel")
+            fuel_needle = True
+        except (ValueError, KeyError):
+            pass
+    # A calibrated source boost needle takes the FOR_ShelbyGT350R_16 graph (tach, speed, fuel, boost, front wiper)
+    # unless pop-ups or an active wing need theirs. EXPANDED_GARAGE_BOOST_GAUGE=off: boost needles stay at rest.
+    boost_needle = False
+    if os.environ.get("EXPANDED_GARAGE_BOOST_GAUGE") != "off":
+        reference_ticks = ir["sections"]["structure"]["data"].get("gauge_reference", {}).get("gauges", {})
+        try:
+            needle_pose(cockpit, "boost")
+            parameter_range(gauge_ranges(ir).get("Boost") or reference_ticks.get("Boost", {}).get("ticks", []),
+                            "boost")
+            boost_needle = True
+        except (ValueError, KeyError):
+            pass
+    graph = ("aero" if aero_rigs else "popup" if popups else "boost" if boost_needle
+             else "popup" if wipers or fuel_needle else "gauge")
     steering = cockpit.get("steering_wheel") or exterior.get("steering_wheel")
     if steering:
         try:
@@ -417,7 +478,7 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, 
             pivot, keys, fit = needle_pose(cockpit,key)
             inherited = reference.get("gauges", {}).get(label) if not ranges.get(label) else None
             source = inherited["ticks"] if inherited else ranges.get(label) or estimated.get(label, [])
-            max_input, ticks = parameter_remap(source, parameter)
+            min_input, max_input, ticks = parameter_range(source, parameter)
         except ValueError as error:
             report["unresolved"].append({"role":clip,"reason":str(error)})
             continue
@@ -428,9 +489,15 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, 
             report["unresolved"].append({"role":clip,"reason":"Native gauge graph template has no slot"})
             continue
         member = f"animations/{clip}.gr2"
-        payloads[member] = animation_clip(clip,bone,pivot,calibrated(keys,ticks))
+        sweep = calibrated(keys, ticks)
+        held = clip == "fuel" and os.environ.get("EXPANDED_GARAGE_FUEL_GAUGE") != "input"
+        payloads[member] = animation_clip(clip, bone, pivot, full_tank(sweep) if held else sweep)
         report["gauges"].append({"clip":clip,"bone":bone,"input":parameter,"input_max":max_input,
                                  "packed_remap":ticks, "pivot_m":pivot, "member":member, **fit})
+        if min_input:
+            report["gauges"][-1]["input_min"] = min_input
+        if held:
+            report["gauges"][-1]["held"] = "full"
         if not inherited and not ranges.get(label):
             report["gauges"][-1]["calibration"] = "estimated"
         if inherited:
@@ -501,7 +568,7 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, 
             (first, *rest) = [(r["bone"], r["pivot"], r["clips"][state]) for _, r in sorted(aero_rigs.items())]
             payloads[f"animations/wing_{state}.gr2"] = animation_clip(f"wing_{state}", *first, tracks=rest,
                                                                       duration=seconds)
-    if graph in ("popup", "aero"):
+    if graph in ("popup", "aero", "boost"):
         # Slots nothing drives (doors; pop-ups or wiper the car lacks) play a motionless clip on an unbound bone
         # at the origin, as the placeholder gauges do (every slot needs its clip).
         stub_bone = "boneExpandedGarageStub"

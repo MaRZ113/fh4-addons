@@ -190,7 +190,10 @@ LAMP_FUNCTIONS = {"head_light": (71, WARM_WHITE), "head_light_lod0": (71, WARM_W
                   "linred": (69, RED), "rinred": (69, RED), "brinl": (69, RED), "brinr": (69, RED),
                   "brkreverse": (69, RED), "white_brake": (69, RED),
                   "lindtailside": (70, AMBER), "rindtailside": (70, AMBER),
-                  "lindtailsideunique": (70, AMBER), "rindtailsideunique": (70, AMBER)}
+                  "lindtailsideunique": (70, AMBER), "rindtailsideunique": (70, AMBER),
+                  # Turn lamps split by side (fh4.split_turn_lamps): FH4 left 21, right 20, as native and FM7 lamps.
+                  "turn_light_left": (21, AMBER), "turn_light_right": (20, AMBER)}
+TURN_SIDES = {"left": "turn_light_left", "right": "turn_light_right"}
 FH1_LAMP_FUNCTIONS = {"indicator_left": (21, AMBER), "indicator_right": (20, AMBER),
                       "lindtailside": (21, AMBER), "rindtailside": (20, AMBER),
                       "lindtailsideunique": (21, AMBER), "rindtailsideunique": (20, AMBER),

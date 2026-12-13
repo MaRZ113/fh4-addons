@@ -40,6 +40,11 @@ SKIP = ("glass", "plate", "gauge")
 SKIP_MATERIALS = ("glass", "window", "light", "lens", "emissive", "gauge", "mirror", "defrost", "shadow", "blur") + (
     ("reflector",) if os.environ.get("EXPANDED_GARAGE_REFLECTOR_AO") == "off" else ())
 KEEP_MATERIALS = ("black_glass",)
+# Dial faces and needles keep full AO, as the AO-map path (fh4.AO_UNSHADED): static needles in the cabin `interior`
+# model (oil, water; 111 FM4 cars) read the cowl's 0.1-0.3 and did not glow next to the moving ones, whose own
+# models take no AO (owner, 2026-12-13). EXPANDED_GARAGE_GAUGE_AO=shade: shaded as before.
+GAUGE_UNSHADED = () if os.environ.get("EXPANDED_GARAGE_GAUGE_AO") == "shade" else (
+    "gauge_emissive", "digital_gauge", "digital_gauge_unlit", "gauge_backing", "gauge_needle")
 
 
 def group(kind, key, needles=()):
@@ -72,7 +77,7 @@ def keeps_uv2(draw):
 
 
 def eligible(kind, draw):
-    if keeps_uv2(draw):
+    if keeps_uv2(draw) or draw.source_material.casefold() in GAUGE_UNSHADED:
         return False
     if kind == "body":
         m = draw.source_material.casefold()

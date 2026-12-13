@@ -202,7 +202,10 @@ GAUGE_GRAPH = Path(__file__).with_name("fh4-gauge-graph-v1.json")
 GRAPHS = {"gauge": GAUGE_GRAPH, "popup": Path(__file__).with_name("fh4-popup-graph-v1.json"),
           # POR_911TurboS_14 (research/extract_aero_graph.py): doors, hood, trunk, wing, gauges, wiper; ActiveAero on
           # dynamics speedmphlongitudinal / brakeinput.
-          "aero": Path(__file__).with_name("fh4-aero-graph-v1.json")}
+          "aero": Path(__file__).with_name("fh4-aero-graph-v1.json"),
+          # FOR_ShelbyGT350R_16 (extract_gauge_graph --kind boost): tach, speed, fuel and boost (psi, vacuum below
+          # zero), doors, hood, trunk, front wiper.
+          "boost": Path(__file__).with_name("fh4-boost-graph-v1.json")}
 # FM4 CarAnimationEvents Condition Operator -> Granny scalar compare Operation (donor graphs: RS5 wingDown
 # speed < 55 is 0, wingUp > 60 is 1, its 149 upper bound 2; 911 Turbo S engage >= 60 is 3, disengage <= 40 2).
 COMPARE_OPERATIONS = {"StrictlyLess": 0, "StrictlyGreater": 1, "LessOrEqual": 2, "GreaterOrEqual": 3}
@@ -225,16 +228,24 @@ def gauge_graph(gauges, kind="gauge"):
     calibration is baked into each clip, so only AValue and the parameter MaxValue change."""
     data, record = gauge_template(kind)
     out = bytearray(data)
-    ranges = {g["input"]: g["input_max"] for g in gauges if g["input"] in record["parameters"]}
+    ranges = {g["input"]: (float(g.get("input_min", 0.0)), float(g["input_max"]))
+              for g in gauges if g["input"] in record["parameters"]}
     if set(ranges) != set(record["parameters"]):
         raise ValueError(f"Gauge graph template animates {sorted(record['parameters'])}, not {sorted(ranges)}")
     for name, offsets in record["parameters"].items():
-        maximum = float(ranges[name])
-        if not (math.isfinite(maximum) and maximum > 0):
+        minimum, maximum = ranges[name]
+        if not (math.isfinite(maximum) and maximum > 0 and math.isfinite(minimum) and minimum < maximum
+                and (minimum == 0 or "min_value" in offsets)):
             raise ValueError(f"Invalid {name} gauge range")
         struct.pack_into("<f", out, offsets["max_value"], maximum)
         for offset in offsets["a_value"]:
-            struct.pack_into("<f", out, offset, 1.0 / maximum)
+            struct.pack_into("<f", out, offset, 1.0 / (maximum - minimum))
+        if "min_value" in offsets:
+            # Signed input (boost psi): time = (input - min) / (max - min); at rest the needle reads the minimum.
+            for key in ("min_value", "default_value"):
+                struct.pack_into("<f", out, offsets[key], minimum)
+            for offset in offsets["b_value"]:
+                struct.pack_into("<f", out, offset, -minimum / (maximum - minimum))
     struct.pack_into("<I", out, 40, zlib.crc32(out[HEADER_SIZE:]))
     return bytes(out)
 
@@ -416,13 +427,23 @@ def verify_gauge_graph(blob, assets, rig, bound_names):
     variable = {40, 41, 42, 43}
     for name, offsets in record["parameters"].items():
         maximum, = struct.unpack_from("<f", blob, offsets["max_value"])
-        if not (math.isfinite(maximum) and maximum > 0):
+        minimum = struct.unpack_from("<f", blob, offsets["min_value"])[0] if "min_value" in offsets else 0.0
+        if not (math.isfinite(maximum) and maximum > 0 and math.isfinite(minimum) and minimum < maximum):
             raise ValueError(f"Invalid {name} gauge range")
+        if "default_value" in offsets and struct.unpack_from("<f", blob, offsets["default_value"])[0] != minimum:
+            raise ValueError(f"GSF {name} rest value disagrees with its range")
         for offset in offsets["a_value"]:
-            if not math.isclose(struct.unpack_from("<f", blob, offset)[0], 1.0 / maximum, rel_tol=1e-6):
+            if not math.isclose(struct.unpack_from("<f", blob, offset)[0], 1.0 / (maximum - minimum), rel_tol=1e-6):
                 raise ValueError(f"GSF {name} equation disagrees with its range")
             variable.update(range(offset, offset + 4))
-        variable.update(range(offsets["max_value"], offsets["max_value"] + 4))
+        for offset in offsets.get("b_value", ()):
+            if not math.isclose(struct.unpack_from("<f", blob, offset)[0], -minimum / (maximum - minimum),
+                                rel_tol=1e-6, abs_tol=1e-7):
+                raise ValueError(f"GSF {name} equation offset disagrees with its range")
+            variable.update(range(offset, offset + 4))
+        for key in ("max_value", "min_value", "default_value"):
+            if key in offsets:
+                variable.update(range(offsets[key], offsets[key] + 4))
     speeds = set()
     for compares in (c for name in record.get("conditions", {}) for c in record["conditions"][name]):
         # aero_graph: the source wing's thresholds on speed, the brake compare always true.

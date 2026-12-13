@@ -23,7 +23,7 @@ class SurfaceBinding:
     trial_compatibility: str = "native_shared_binding"
 
 
-LAMP_SURFACES = {"head_light", "head_light_lod0", "tail_light", "tail_light_lod0", "brake_light",
+LAMP_SURFACES = {"turn_light_left", "turn_light_right", "head_light", "head_light_lod0", "tail_light", "tail_light_lod0", "brake_light",
                  "reverse_light", "reverse_light_lod0", "turn_light", "hidhead", "fogwhite",
                  "slinlorange", "slinrorange", "taillight2s", "numplate", "indicator_left", "indicator_right",
                  "fullbeam", "oldhead", "fogred", "taillightst",
