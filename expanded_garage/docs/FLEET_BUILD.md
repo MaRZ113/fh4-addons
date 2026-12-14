@@ -75,6 +75,17 @@ points until the waves have been rebuilt the same way.
     (publish: refresh_overlay with DIR/pairs.txt, outside these tools)
     python -m expanded_garage.fleet_merge record  --registry R --state S --run RUN --live-root GAME --plan DIR --label L
 
+Plan version 3 adds CarEventMapping.xml (ForzaVista door, hood, trunk and starter sounds,
+`fh4_audio.forzavista_entries`) to the shared resources: the planned groups' cars get an entry from the native car
+whose engine event they play; an existing entry is replaced only where this merge changed the car's engine
+mapping. The exception journal is checked by the plan: every journal entry must come out byte for byte as live,
+and no shipped file may be one of its engine packs or an FMOD bank; otherwise it is a conflict.
+
+Package integrity: `expected` and `changes` must follow from the plan artifacts and `live_before`; every shipped
+file must be the sealed run's. record needs the package: package.json pins plan.json and each pair's digest,
+pairs.txt lists exactly those pairs, the pairs are exactly the plan's, wrapped pairs decrypt to the planned
+plaintext, and after the publish each live file equals its pair.
+
 All but state-init decrypt the live database and zipmanifest themselves with the pinned ForzaCryptoTool
 (`--crypto`, digest `fh4_installer.CRYPTO_SHA`).
 
@@ -111,7 +122,12 @@ graph and skeleton names), materials (each model's MatI -> library material, tex
 and triangles per LOD mask and draw range), geometry, lights, rig, AO; audio (the car's exact engine-mapping
 entries and engine packs; exception-journal entries are listed as kept); upgrades (the car's List_Upgrade* rows by
 Ordinal, CarID and its engine, drivetrain and body ids, with changed columns) and its Data_Car row against the
-installed database. diff.json and diff.md; read-only.
+installed database. With `--state`, each car's build.json is compared with its installed build's: new fallbacks
+(material fidelities that are not the source's own art, diagnostic materials, unresolved motion roles, upgrade
+variants kept in the IR only, lost graph clips). Losses are listed apart, at car level: fewer triangles at a LOD
+mask (beyond 1%) or removed models, MatI names no longer on any model, removed or no-longer-parsing animation
+members and graph names, dropped mapping entries or own engine packs replaced, engine packs the build no longer
+makes (journal cars excepted), upgrade tables with rows removed. diff.json and diff.md; read-only.
 
 ## Old entry points
 

@@ -469,6 +469,7 @@ def merge(registry, state: GroupState, run: Path, live_root: Path, out: Path, gr
     if added:
         result.conflicts.append(f"merge adds {len(added)} foreign-key violations: {sorted(added)[:5]}")
     (out / "CarEngineEventMapping.xml").write_bytes(bom + mapping.encode("utf-8"))
+    plan["journal"] = journal_kept(registry, raw.decode("utf-8-sig"), mapping, plan["ship"], result)
     plan["forzavista"] = forzavista(registry, names, out, live_root, mapping, result)
     members = dict(english_live)
     for member, table in english.items():
@@ -496,6 +497,27 @@ def merge(registry, state: GroupState, run: Path, live_root: Path, out: Path, gr
     plan.update(result.as_dict())
     (out / "plan.json").write_text(json.dumps(plan, indent=1, default=str), encoding="utf-8")
     return plan
+
+
+def journal_kept(registry, live_text: str, merged_text: str, ship: dict, result: Result) -> dict:
+    """The registry's exception journal (live audio the builds do not produce: the Saab 99 FMOD overlay, the
+    Saleen S281 granular engine, the Cayman S pilot entry) must come out of the merge as it went in: the merged
+    engine-mapping entry byte for byte the live one, and no shipped file one of the car's engine packs or an FMOD
+    bank (MasterBank.strings.bank included). Anything else is a conflict."""
+    live, merged = entries(live_text), entries(merged_text)
+    report = {}
+    for media in sorted(registry.keep_live_mapping()):
+        before, after = live.get(media), merged.get(media)
+        state = "absent" if before is None else "kept" if before == after else "changed"
+        shipped = sorted(r for r in ship if r.rsplit("/", 1)[-1].casefold().startswith(media + "_")
+                         or r.casefold().endswith(".bank"))
+        report[media] = {"mapping": state, "shipped": shipped}
+        if state == "changed":
+            result.conflicts.append(f"journal: {media} engine-mapping entry would change")
+        if before is not None and after is None:
+            result.conflicts.append(f"journal: {media} engine-mapping entry would be dropped")
+        result.conflicts += [f"journal: {media}: {r} would be replaced" for r in shipped]
+    return report
 
 
 def forzavista(registry, names, out: Path, live_root: Path, mapping: str, result: Result) -> dict:

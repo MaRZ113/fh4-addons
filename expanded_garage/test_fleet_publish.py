@@ -321,6 +321,25 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(plan["ship"], {})
 
 
+class JournalTests(unittest.TestCase):
+    def test_journal_entries_survive_and_their_packs_are_not_shipped(self):
+        registry = SimpleNamespace(keep_live_mapping=lambda: {"eg_saa_99turbo_78", "eg_sal_s281_06"})
+        saab = entry("EG_SAA_99Turbo_78", "EG_SAA_99Turbo_78")
+        s281 = entry("EG_SAL_S281_06", "GRANULAR")
+        live = mapping(saab, s281).decode()
+        result = fm.Result()
+        report = fm.journal_kept(registry, live, live, {"media/cars/EG_X.zip": {}}, result)
+        self.assertEqual((result.conflicts, report["eg_saa_99turbo_78"]), ([], {"mapping": "kept", "shipped": []}))
+        result = fm.Result()
+        fm.journal_kept(registry, live, mapping(saab, entry("EG_SAL_S281_06", "DONOR")).decode(),
+                        {"media/stripped/mediaoverride/rc0/audio/enginesynth/pc/EG_SAL_S281_06_Eng.zip": {},
+                         "media/audio/MasterBank.strings.bank": {}}, result)
+        self.assertEqual(len(result.conflicts), 4, result.conflicts)   # entry changed, pack, and the bank twice
+        result = fm.Result()
+        fm.journal_kept(registry, live, mapping(s281).decode(), {}, result)
+        self.assertIn("journal: eg_saa_99turbo_78 engine-mapping entry would be dropped", result.conflicts)
+
+
 class PackageIntegrityTests(unittest.TestCase):
     """record against a package that does not match its plan (published or not)."""
 
