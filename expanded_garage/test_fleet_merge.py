@@ -183,6 +183,17 @@ class GroupStateTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text())["groups"]["m20b"]["label"], "fleet05")
 
 
+class StringMergeTests(unittest.TestCase):
+    def test_keyed_three_way(self):
+        live = {1: "a", 2: "manual", 3: "c", 9: "other group"}
+        base = {1: "a", 2: "b", 3: "c", 4: "d"}
+        cand = {1: "A", 2: "B", 4: "d", 5: "new"}
+        result = fm.merge_keyed(live, base, cand, "g", "string T")
+        self.assertEqual(live, {1: "A", 2: "manual", 9: "other group", 5: "new"})
+        self.assertEqual(result.conflicts, ["g: string T 2 was changed live since the last build"])
+        self.assertEqual(sorted(result.applied["g:string T"]), [1, 3, 5])
+
+
 class RecordTests(unittest.TestCase):
     def test_state_moves_only_for_groups_that_read_back(self):
         from types import SimpleNamespace
