@@ -63,6 +63,7 @@ class Registry:
     path: Path | None = None
     # Live state the builds do not produce and the merge must keep: {"audio_mapping": {MediaName: reason}}.
     exceptions: dict = field(default_factory=dict)
+    roots: dict = field(default_factory=dict)
 
     def keep_live_mapping(self) -> set:
         return {m.casefold() for m in self.exceptions.get("audio_mapping", {})}
@@ -101,7 +102,13 @@ def parse(data: dict, path=None) -> Registry:
                              adapter_options={k: expand(v, roots) for k, v in g.get("adapter_options", {}).items()},
                              env={k: expand(v, roots) for k, v in g.get("env", {}).items()})
     return Registry(label=data["label"], version=data["version"], groups=groups, path=path,
-                    exceptions=data.get("exceptions", {}))
+                    exceptions=data.get("exceptions", {}), roots=dict(roots))
+
+
+def subset(registry: Registry, names) -> Registry:
+    """The registry restricted to `names` (a partial run or merge)."""
+    return Registry(registry.label, registry.version, {g: registry.groups[g] for g in names}, registry.path,
+                    registry.exceptions, registry.roots)
 
 
 def check(registry: Registry) -> list[str]:
@@ -189,6 +196,21 @@ def audio_owners(fleet: Path) -> dict:
                 raise ValueError(f"{fleet}: audio owner {media} twice")
             owners[media.casefold()] = car["media_name"]
     return owners
+
+
+def artifact_digests(fleet: Path) -> dict:
+    """Every file of a group build (shipped files, gamedb.sqlite, audio.json, the engine mapping, EN.zip,
+    zipmanifest.xml, receipts, reports): fleet-relative path -> sha256. A sealed run records these so that a
+    later plan or record can tell a missing, added or changed artifact."""
+    fleet = Path(fleet)
+    return {p.relative_to(fleet).as_posix(): digest(p) for p in sorted(fleet.rglob("*")) if p.is_file()}
+
+
+def compare_digests(expected: dict, actual: dict, what: str) -> list[str]:
+    errors = [f"{what}: {r} is missing" for r in sorted(expected.keys() - actual.keys())]
+    errors += [f"{what}: {r} was added" for r in sorted(actual.keys() - expected.keys())]
+    errors += [f"{what}: {r} changed" for r in sorted(expected.keys() & actual.keys()) if expected[r] != actual[r]]
+    return errors
 
 
 def output_files(fleet: Path) -> dict:

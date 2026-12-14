@@ -60,6 +60,14 @@ def stage(args):
             add_gauge_reference(ir_path, ir, reference, vehicle_ir.load(reference))
             vehicle_ir.write_json(ir_path / "vehicle.json", ir)
             ir = vehicle_ir.load(ir_path)
+        if args.action in ("import", "extract"):
+            # The extraction succeeded: bind the IR to this code, its content, its source files and the gauge
+            # reference it borrowed (fleet_run refuses IRs whose stamp no longer matches).
+            from .fleet_run import EXTRACTORS, stamp_extraction
+            game = ir["vehicle"]["source_game"]
+            if game in EXTRACTORS:
+                stamp_extraction(ir_path, game, ["expanded_garage", *args.argv],
+                                 [args.fm3_gauge_ir.resolve()] if args.fm3_gauge_ir else ())
         if args.action != "extract":
             target = build / "fh4" if args.action == "import" else build
             target.mkdir(exist_ok=True)
@@ -291,6 +299,7 @@ def main(argv=None):
     wrapper.add_argument("--fh4-materials", type=Path, help="Matching installed library for offline trial resource readback")
     wrapper.set_defaults(run=prepare)
     args = parser.parse_args(argv)
+    args.argv = list(sys.argv[1:] if argv is None else argv)
     try:
         args.run(args)
     except (BadZipFile, ImportError, KeyError, OSError, ValueError, sqlite3.Error, struct.error,

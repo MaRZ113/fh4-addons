@@ -24,20 +24,6 @@ class MarkerTests(unittest.TestCase):
             self.assertTrue(run.done_is_current(folder, "k"))
             self.assertFalse(run.done_is_current(folder, "other"))
 
-    def test_ir_stamp_follows_the_extractor_code(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, ir = Path(tmp) / "repo", Path(tmp) / "ir"
-            for relative in run.EXTRACTORS["fm4"]:
-                (repo / relative).parent.mkdir(parents=True, exist_ok=True)
-                (repo / relative).write_text("v1")
-            ir.mkdir()
-            self.assertEqual(run.ir_status(ir, "fm4", repo), "unstamped")
-            run.write_ir_stamp(ir, "fm4", repo)
-            self.assertEqual(run.ir_status(ir, "fm4", repo), "current")
-            self.assertEqual(run.ir_status(ir, "fh1", repo), "stale")       # stamp of another game
-            (repo / run.EXTRACTORS["fm4"][0]).write_text("v2")
-            self.assertEqual(run.ir_status(ir, "fm4", repo), "stale")
-
     def test_missing_extractor_file_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(FileNotFoundError):
@@ -179,8 +165,174 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(inputs["apollo-fh1"]["irs"]["EG_GUM_ApolloS_10_FH1"]["status"], "unstamped")
                 (tmp / "apollo-fh1/ir" / run.STAMP).write_text(json.dumps({"game": "fh1", "extractor": "old"}))
                 errors, _ = run.preflight(registry, list(registry.groups), allow_unstamped=True)
+                self.assertEqual(errors, [])                    # a v1 stamp proves nothing: unstamped
+                stamp = {"schema": run.STAMP_SCHEMA, "version": run.STAMP_VERSION, "game": "fh1", "extractor": "old"}
+                (tmp / "apollo-fh1/ir" / run.STAMP).write_text(json.dumps(stamp))
+                errors, _ = run.preflight(registry, list(registry.groups), allow_unstamped=True)
                 self.assertEqual(len(errors), 1)
                 self.assertIn("is stale", errors[0])
+
+
+def fake_repo(root: Path, game="fm4", text="v1") -> Path:
+    repo = root / "repo"
+    for relative in run.EXTRACTORS[game]:
+        (repo / relative).parent.mkdir(parents=True, exist_ok=True)
+        (repo / relative).write_text(text)
+    return repo
+
+
+def fake_ir(folder: Path, source: Path, blob=b"blob") -> Path:
+    (folder / "blobs").mkdir(parents=True)
+    (folder / "blobs/a").write_bytes(blob)
+    (folder / "vehicle.json").write_text(json.dumps({
+        "vehicle": {"source_game": "fm4", "source_id": 1, "media_name": "X"},
+        "assets": {"a": {"path": "blobs/a", "sources": [{"container": str(source), "entry": "x"}]}}}))
+    return folder
+
+
+class StampTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.repo = fake_repo(self.root)
+        self.source = self.root / "source.zip"
+        self.source.write_bytes(b"disc")
+        self.ir = fake_ir(self.root / "ir", self.source)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def status(self, game="fm4"):
+        return run.ir_status(self.ir, game, (self.repo,))
+
+    def test_stamp_binds_code_content_inputs_and_dependencies(self):
+        self.assertEqual(self.status(), "unstamped")
+        dependency = self.root / "gauge-ir"
+        dependency.mkdir()
+        (dependency / "vehicle.json").write_text("{}")
+        stamp = run.stamp_extraction(self.ir, "fm4", ["extract"], [dependency], (self.repo,))
+        self.assertEqual(stamp["inputs"][str(self.source)]["sha256"], fr.digest(self.source))
+        self.assertEqual(self.status(), "current")
+        self.assertEqual(self.status("fh1"), "stale")                       # stamp of another game
+        (self.ir / "blobs/a").write_bytes(b"edited")
+        self.assertEqual(self.status(), "modified")
+        (self.ir / "blobs/a").write_bytes(b"blob")
+        self.assertEqual(self.status(), "current")
+        (dependency / "vehicle.json").write_text('{"changed": 1}')
+        self.assertEqual(self.status(), "dependency-changed")
+        (dependency / "vehicle.json").write_text("{}")
+        self.source.write_bytes(b"another disc")
+        self.assertEqual(self.status(), "input-changed")
+        self.source.unlink()
+        self.assertEqual(self.status(), "input-missing")
+        self.source.write_bytes(b"disc")
+        self.assertEqual(self.status(), "current")                          # same bytes again
+        (self.repo / run.EXTRACTORS["fm4"][0]).write_text("v2")
+        self.assertEqual(self.status(), "stale")
+
+    def test_legacy_stamp_is_not_current(self):
+        (self.ir / run.STAMP).write_text(json.dumps({"game": "fm4", "extractor": run.extractor_digest("fm4", (self.repo,))}))
+        self.assertEqual(self.status(), "unstamped")
+
+    def test_restamping_needs_an_identical_reextraction(self):
+        def extractor(blob, code=0):
+            def runner(cmd, **kwargs):
+                if not code:
+                    fake_ir(Path(cmd[-1]), self.source, blob)
+                return SimpleNamespace(returncode=code)
+            return runner
+        ok, reason = run.prove_ir(self.ir, "fm4", ["extract", "{out}"], roots=(self.repo,),
+                                  runner=extractor(b"different"), scratch=self.root)
+        self.assertEqual((ok, reason, self.status()), (False, "re-extraction differs from the IR", "unstamped"))
+        ok, reason = run.prove_ir(self.ir, "fm4", ["extract", "{out}"], roots=(self.repo,),
+                                  runner=extractor(b"blob", code=3), scratch=self.root)
+        self.assertEqual((ok, self.status()), (False, "unstamped"))
+        ok, reason = run.prove_ir(self.ir, "fm4", ["extract", "{out}"], roots=(self.repo,),
+                                  runner=extractor(b"blob"), scratch=self.root)
+        self.assertEqual((ok, self.status()), (True, "current"))
+        self.assertEqual(run.read_stamp(self.ir)["evidence"], "reextract")
+
+    def test_extractor_files_are_searched_in_the_main_checkout(self):
+        other = self.root / "worktree"
+        other.mkdir()
+        self.assertEqual(run.extractor_digest("fm4", (other, self.repo)), run.extractor_digest("fm4", (self.repo,)))
+        registry = SimpleNamespace(roots={"repo": str(self.repo)})
+        self.assertEqual(run.code_roots(registry, other), (other, self.repo))
+
+
+class ExtractStampTests(unittest.TestCase):
+    def test_extract_stamps_its_ir(self):
+        from . import __main__ as cli
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = tmp / "disc.zip"
+            source.write_bytes(b"disc")
+
+            def extract(root, dlc, car, ir_path, *rest):
+                fake_ir(Path(ir_path), source)
+            with mock.patch.object(cli.fm4, "build", extract),                     mock.patch.object(cli.vehicle_ir, "load", lambda p: json.loads((Path(p) / "vehicle.json").read_text())):
+                cli.main(["extract", "--source", "fm4", "--car", "X", "--fm4-root", str(tmp), "--out", str(tmp / "out")])
+            self.assertEqual(run.ir_status(tmp / "out", "fm4"), "current")
+            stamp = run.read_stamp(tmp / "out")
+            self.assertEqual((stamp["evidence"], stamp["command"][:3]), ("extraction", ["expanded_garage", "extract", "--source"]))
+
+
+class CheckRunTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        data = registry_data(APOLLOS)
+        for name, group in data["groups"].items():
+            (self.root / f"{name}.sqlite").write_bytes(b"")
+            group["id_registry"] = str(self.root / f"{name}.sqlite")
+        path = self.root / "registry.json"
+        path.write_text(json.dumps(data))
+        self.registry = fr.load(path)
+
+        def compile_fleet(cmd, **kwargs):
+            out = Path(cmd[cmd.index("--out") + 1]).parent
+            write_group(out, [{"source_key": c.source_key, "car_id": c.car_id, "media_name": c.media_name}
+                              for c in self.registry.groups[out.name].cars])
+            return SimpleNamespace(returncode=0)
+        with mock.patch.object(run, "preflight", lambda *a, **k: ([], {})), \
+                mock.patch.object(run, "git_state", lambda *a: {"head": "test"}):
+            self.assertEqual(run.build(self.registry, self.root / "run", runner=compile_fleet, log=lambda m: None), 0)
+        self.run = self.root / "run"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_sealed_run_is_accepted(self):
+        errors, facts = run.check_run(self.registry, self.run)
+        self.assertEqual(errors, [])
+        self.assertEqual(facts["groups"], ["fleet-ao", "apollo-fh1"])
+        self.assertIn("gamedb.sqlite", facts["outputs"]["apollo-fh1"])
+
+    def test_changed_added_or_missing_artifacts(self):
+        fleet = self.run / "apollo-fh1/fleet"
+        (fleet / "gamedb.sqlite").write_bytes(b"changed")
+        (fleet / "extra.txt").write_text("x")
+        (fleet / "audio.json").unlink()
+        errors, _ = run.check_run(self.registry, self.run, ["apollo-fh1"])
+        self.assertEqual(sorted(errors), ["apollo-fh1 artifact: audio.json is missing",
+                                          "apollo-fh1 artifact: extra.txt was added",
+                                          "apollo-fh1 artifact: gamedb.sqlite changed"])
+        self.assertEqual(run.check_run(self.registry, self.run, ["fleet-ao"])[0], [])
+
+    def test_groups_registry_and_run_json(self):
+        self.assertIn("group wave-x is not registered", run.check_run(self.registry, self.run, ["wave-x"])[0])
+        self.assertIn("a group is requested twice", run.check_run(self.registry, self.run, ["fleet-ao", "fleet-ao"])[0])
+        self.assertIn("no groups requested", run.check_run(self.registry, self.run, [])[0])
+        (self.run / "run.json").write_text("{}")
+        self.assertIn("run.json is missing or changed since READY", run.check_run(self.registry, self.run)[0])
+        self.registry.path.write_text(self.registry.path.read_text() + " ")
+        self.assertIn("the registry changed since the run was built", run.check_run(self.registry, self.run)[0])
+
+    def test_unsealed_or_missing_ready(self):
+        (self.run / run.READY).write_text(json.dumps({"groups": ["fleet-ao"], "partial": False}))
+        self.assertIn("legacy unsealed", run.check_run(self.registry, self.run)[0][0])
+        (self.run / run.READY).unlink()
+        self.assertIn("has no READY", run.check_run(self.registry, self.run)[0][0])
 
 
 class CliTests(unittest.TestCase):

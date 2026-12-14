@@ -1,19 +1,24 @@
 """Fleet builds from the registry: extract, compile, merge and publish are separate steps, and a build is only
 ready when every group of it compiled and verified.
 
-  python -m expanded_garage.fleet_run check   --registry R
-  python -m expanded_garage.fleet_run verify  --registry R --run DIR          (or --outputs from the registry)
-  python -m expanded_garage.fleet_run build   --registry R --run DIR [--groups a,b] [--allow-unstamped-ir]
-  python -m expanded_garage.fleet_run stamp-ir --game fm4 IR...
+  python -m expanded_garage.fleet_run check    --registry R
+  python -m expanded_garage.fleet_run ir-status --registry R [--groups a,b]
+  python -m expanded_garage.fleet_run verify   --registry R --run DIR          (or --registry-outputs)
+  python -m expanded_garage.fleet_run build    --registry R --run DIR [--groups a,b] [--allow-unstamped-ir]
+  python -m expanded_garage.fleet_run prove-ir --game fm4 --ir IR [--ir-subdir ir] -- <extract command with {out}>
 
 A build run lives in its own folder (DIR/<group>/fleet, one per group, never reused: an existing DIR is refused).
 run.json records the revision plus a digest of local changes, the registry, baselines, ID registries, adapter
 inputs, IR digests and the environment; READY is written last, only when every group exited 0 and
-fleet_registry.verify_outputs found nothing. Any failed or skipped step exits non-zero.
+fleet_registry.verify_outputs found nothing, and it seals the run: the digest of run.json and of every artifact of
+every group. `check_run` is what plan and record use to accept a run.
 
-IR stamps: an extraction writes extract-stamp.json (the digest of the extractor code for its source game) beside
-vehicle.json. A compile refuses IRs whose stamp is stale (extractor changed since) and, unless
---allow-unstamped-ir is given, IRs without a stamp; the run records which it accepted."""
+IR stamps (extract-stamp.json, version 2) are written by the extraction itself after it succeeded
+(`stamp_extraction`: `expanded_garage extract/import` do so; external stagers must call it), never by hand. A stamp
+binds the extractor code, the IR's own content, the source files it was read from (vehicle.json asset sources)
+and declared dependencies. An IR is current only while all four still match; a legacy IR (no stamp, or a v1
+stamp without content binding) is unstamped and becomes current only through `prove-ir`, which re-extracts into a
+new folder and stamps the existing IR only when the result is byte-identical."""
 
 from __future__ import annotations
 
@@ -23,6 +28,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from hashlib import sha256
 from pathlib import Path
 
@@ -31,9 +37,13 @@ from . import fleet_registry as fr
 PACKAGE = Path(__file__).resolve().parent
 REPO = PACKAGE.parent
 STAMP = "extract-stamp.json"
+STAMP_SCHEMA = "expanded-garage-ir-stamp"
+STAMP_VERSION = 2
 READY = "READY"
+READY_SCHEMA = "expanded-garage-fleet-ready"
 # Code that turns a source game's files into Vehicle IR (repo-relative). Pilot stagers live outside the package
-# (untracked pilot folders); a missing file makes the stamp unknowable and is an error.
+# (untracked pilot folders of the main checkout: the registry's {repo} root is searched after this checkout); a
+# missing file makes the stamp unknowable and is an error.
 EXTRACTORS = {
     "fm4": ("expanded_garage/fm4.py", "expanded_garage/vehicle_ir.py", "expanded_garage/__main__.py"),
     "fh1": ("expanded_garage/fm4.py", "expanded_garage/vehicle_ir.py", "expanded_garage/__main__.py",
@@ -51,41 +61,151 @@ def file_digest(path) -> str:
     return fr.digest(path)
 
 
-def tree_digest(folder) -> str:
+def tree_digest(folder, exclude=()) -> str:
     h = sha256()
     folder = Path(folder)
     for path in sorted(p for p in folder.rglob("*") if p.is_file()):
-        h.update(path.relative_to(folder).as_posix().encode() + b"\0" + bytes.fromhex(file_digest(path)))
+        relative = path.relative_to(folder).as_posix()
+        if relative in exclude:
+            continue
+        h.update(relative.encode() + b"\0" + bytes.fromhex(file_digest(path)))
     return h.hexdigest()
 
 
-def code_digest(files, repo=REPO) -> str:
+def code_roots(registry=None, repo=REPO) -> tuple:
+    roots = [Path(repo)]
+    if registry is not None and registry.roots.get("repo"):
+        roots.append(Path(registry.roots["repo"]))
+    return tuple(roots)
+
+
+def code_digest(files, roots=(REPO,)) -> str:
+    roots = (roots,) if isinstance(roots, (str, Path)) else tuple(roots)
     h = sha256()
     for relative in files:
-        path = Path(repo) / relative
-        if not path.is_file():
-            raise FileNotFoundError(f"extractor file {relative} is missing")
+        path = next((Path(r) / relative for r in roots if (Path(r) / relative).is_file()), None)
+        if path is None:
+            raise FileNotFoundError(f"extractor file {relative} is missing (searched {', '.join(map(str, roots))})")
         h.update(relative.encode() + b"\0" + path.read_bytes().replace(b"\r\n", b"\n") + b"\0")
     return h.hexdigest()
 
 
-def extractor_digest(game: str, repo=REPO) -> str:
-    return code_digest(EXTRACTORS[game], repo)
+def extractor_digest(game: str, roots=(REPO,)) -> str:
+    return code_digest(EXTRACTORS[game], roots)
 
 
-def write_ir_stamp(ir, game: str, repo=REPO):
-    stamp = {"game": game, "extractor": extractor_digest(game, repo), "files": list(EXTRACTORS[game])}
-    (Path(ir) / STAMP).write_text(json.dumps(stamp, indent=1), encoding="utf-8")
+def ir_content_digest(ir) -> str:
+    """The IR's own content (vehicle.json, blobs, geometry, ...), its stamp excluded."""
+    return tree_digest(ir, exclude=(STAMP,))
+
+
+def source_inputs(ir) -> list:
+    """Source files the IR was read from, as its vehicle.json records them (asset source containers)."""
+    vehicle = json.loads((Path(ir) / "vehicle.json").read_text(encoding="utf-8"))
+    found = set()
+    for asset in vehicle.get("assets", {}).values():
+        for source in asset.get("sources", ()):
+            if source.get("container"):
+                found.add(str(source["container"]))
+    return sorted(found)
+
+
+def fingerprint(path) -> dict:
+    stat = Path(path).stat()
+    return {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "sha256": file_digest(path)}
+
+
+def dependency_digest(path) -> str:
+    path = Path(path)
+    if path.is_dir():
+        return "tree:" + tree_digest(path, exclude=(STAMP,))
+    if path.is_file():
+        return "file:" + file_digest(path)
+    raise FileNotFoundError(f"IR dependency {path} is missing")
+
+
+def stamp_extraction(ir, game: str, command, dependencies=(), roots=(REPO,), evidence="extraction") -> dict:
+    """Write the stamp of an IR an extraction has just produced successfully. Call it only after the extractor
+    returned without error: the stamp is the proof that this content came from this code and these inputs."""
+    ir = Path(ir)
+    if not (ir / "vehicle.json").is_file():
+        raise ValueError(f"{ir} is not an IR")
+    vehicle = json.loads((ir / "vehicle.json").read_text(encoding="utf-8"))["vehicle"]
+    inputs = {}
+    for source in source_inputs(ir):
+        if not Path(source).is_file():
+            raise FileNotFoundError(f"{ir}: source input {source} is missing")
+        inputs[source] = fingerprint(source)
+    stamp = {"schema": STAMP_SCHEMA, "version": STAMP_VERSION, "game": game, "evidence": evidence,
+             "source": f'{vehicle["source_game"]}:{vehicle["media_name"]}',
+             "extractor": extractor_digest(game, roots), "extractor_files": list(EXTRACTORS[game]),
+             "ir_sha256": ir_content_digest(ir), "inputs": inputs,
+             "dependencies": {str(Path(d)): dependency_digest(d) for d in dependencies},
+             "command": [str(c) for c in command]}
+    (ir / STAMP).write_text(json.dumps(stamp, indent=1), encoding="utf-8")
     return stamp
 
 
-def ir_status(ir, game: str, repo=REPO) -> str:
-    """current | stale | unstamped (a stamp of another game counts as stale)."""
+def read_stamp(ir):
     path = Path(ir) / STAMP
     if not path.is_file():
+        return None
+    try:
+        stamp = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return None
+    return stamp if stamp.get("schema") == STAMP_SCHEMA and stamp.get("version") == STAMP_VERSION else None
+
+
+def ir_status(ir, game: str, roots=(REPO,)) -> str:
+    """current | stale (extractor code changed, or a stamp of another game) | modified (IR content differs from
+    what was extracted) | input-changed | input-missing | dependency-changed | unstamped (no stamp, or a legacy
+    stamp that binds nothing but the code)."""
+    stamp = read_stamp(ir)
+    if stamp is None:
         return "unstamped"
-    stamp = json.loads(path.read_text(encoding="utf-8"))
-    return "current" if stamp.get("game") == game and stamp.get("extractor") == extractor_digest(game, repo) else "stale"
+    if stamp.get("game") != game or stamp.get("extractor") != extractor_digest(game, roots):
+        return "stale"
+    if stamp.get("ir_sha256") != ir_content_digest(ir):
+        return "modified"
+    for path, digest in stamp.get("dependencies", {}).items():
+        try:
+            if dependency_digest(path) != digest:
+                return "dependency-changed"
+        except FileNotFoundError:
+            return "dependency-changed"
+    for path, recorded in stamp.get("inputs", {}).items():
+        source = Path(path)
+        if not source.is_file():
+            return "input-missing"
+        stat = source.stat()
+        if (stat.st_size, stat.st_mtime_ns) == (recorded["size"], recorded["mtime_ns"]):
+            continue                                  # unchanged on disk: no rehash
+        if file_digest(source) != recorded["sha256"]:
+            return "input-changed"
+    return "current"
+
+
+def prove_ir(ir, game: str, command, ir_subdir=None, roots=(REPO,), runner=subprocess.run, scratch=None,
+             env=None) -> tuple[bool, str]:
+    """Re-extract `ir` with `command` (a list in which "{out}" names a new folder) and stamp the existing IR only
+    when the re-extraction is byte-identical to it. Returns (stamped, reason)."""
+    ir = Path(ir)
+    scratch = Path(scratch) if scratch else ir.parent
+    with tempfile.TemporaryDirectory(prefix=".prove-ir-", dir=scratch) as work:
+        out = Path(work) / "out"
+        cmd = [str(c).replace("{out}", str(out)) for c in command]
+        with open(Path(work) / "extract.log", "w", encoding="utf-8") as log:
+            code = runner(cmd, cwd=str(REPO), env=env, stdout=log, stderr=subprocess.STDOUT).returncode
+        if code:
+            return False, f"re-extraction exited {code}"
+        produced = out / ir_subdir if ir_subdir else out
+        if not (produced / "vehicle.json").is_file():
+            return False, f"re-extraction produced no IR in {produced.relative_to(work).as_posix()}"
+        if ir_content_digest(produced) != ir_content_digest(ir):
+            return False, "re-extraction differs from the IR"
+        stamp_extraction(ir, game, command, roots=roots, evidence="reextract")
+        return True, "identical re-extraction"
 
 
 def write_done(folder, key: str):
@@ -137,9 +257,16 @@ def group_command(group: fr.Group, out: Path, python=sys.executable, materials=N
     return [str(c) for c in cmd]
 
 
+# Converter switches read from the environment: none may leak in from the operator's shell (rebuild_pilots.sh
+# exported FM3_AUDIO_DONOR=native for every pilot and blanked it for cayman by hand); only BASE_ENV and the group's
+# registered env reach a compile.
+CONVERTER_ENV = ("EXPANDED_GARAGE_", "FM2_", "FM3_", "FM4_", "FH1_")
+
+
 def group_env(group: fr.Group, base=None) -> dict:
     tools = REPO / "tools/ForzaStudioEVO_0.0.7"
-    env = dict(base if base is not None else os.environ)
+    env = {k: v for k, v in (base if base is not None else os.environ).items()
+           if not k.upper().startswith(CONVERTER_ENV)}
     env.update(BASE_ENV)
     env.update({"PYTHONPATH": os.pathsep.join([str(REPO), str(REPO / "tools")]),
                 "EXPANDED_GARAGE_TEXCONV": str(tools / "texconv.exe"),
@@ -163,6 +290,7 @@ def select_groups(registry: fr.Registry, names) -> list:
 def preflight(registry: fr.Registry, groups, allow_unstamped=False) -> tuple[list, dict]:
     """Registry, ID registries, inputs and IR freshness. Returns (errors, inputs record)."""
     errors = fr.check(registry) + fr.check_id_registries(registry)
+    roots = code_roots(registry)
     inputs = {}
     for name in groups:
         group = registry.groups[name]
@@ -190,15 +318,17 @@ def preflight(registry: fr.Registry, groups, allow_unstamped=False) -> tuple[lis
             if not vehicle.is_file():
                 errors.append(f"{name}: IR {car.ir} is missing")
                 continue
-            status = ir_status(car.ir, car.source_game)
-            if status == "stale" or (status == "unstamped" and not allow_unstamped):
-                errors.append(f"{name}: IR of {car.media_name} is {status} (extractor changed or never stamped): "
-                              f"re-extract it, or pass --allow-unstamped-ir for legacy IRs")
+            status = ir_status(car.ir, car.source_game, roots)
+            if status != "current" and not (status == "unstamped" and allow_unstamped):
+                errors.append(f"{name}: IR of {car.media_name} is {status}: re-extract it (or prove it with "
+                              f"prove-ir); legacy unstamped IRs need --allow-unstamped-ir")
             ir = json.loads(vehicle.read_text(encoding="utf-8"))["vehicle"]
             if (ir["source_game"], int(ir["source_id"])) != (car.source_game, car.source_id):
                 errors.append(f"{name}: IR {car.ir} is {ir['source_game']}:{ir['source_id']}, registered "
                               f"{car.source_game}:{car.source_id}")
-            record["irs"][car.media_name] = {"status": status, "vehicle_json": file_digest(vehicle)}
+            stamp = read_stamp(car.ir) if status == "current" else None
+            record["irs"][car.media_name] = {"status": status,
+                                             "ir_sha256": stamp["ir_sha256"] if stamp else ir_content_digest(car.ir)}
         inputs[name] = record
     return errors, inputs
 
@@ -239,10 +369,7 @@ def build(registry: fr.Registry, run: Path, names=None, allow_unstamped=False, r
     if failed:
         log(f"FAILED groups: {', '.join(failed)}; no READY")
         return 1
-    if manifest["partial"]:
-        sub = fr.Registry(registry.label, registry.version, {g: registry.groups[g] for g in groups}, registry.path)
-    else:
-        sub = registry
+    sub = fr.subset(registry, groups) if manifest["partial"] else registry
     report = fr.verify_outputs(sub, {g: run / g / "fleet" for g in groups})
     (run / "verify.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
     if report["errors"]:
@@ -250,43 +377,99 @@ def build(registry: fr.Registry, run: Path, names=None, allow_unstamped=False, r
             log(f"VERIFY {e}")
         log("verification failed; no READY")
         return 1
-    (run / READY).write_text(json.dumps({"groups": groups, "partial": manifest["partial"],
-                                         "cars": len(report["cars"])}), encoding="utf-8")
+    seal = {"schema": READY_SCHEMA, "groups": groups, "partial": manifest["partial"], "cars": len(report["cars"]),
+            "registry_sha256": manifest["registry"]["sha256"], "run_json_sha256": file_digest(run / "run.json"),
+            "verify_sha256": file_digest(run / "verify.json"),
+            "outputs": {g: fr.artifact_digests(run / g / "fleet") for g in groups}}
+    (run / READY).write_text(json.dumps(seal, indent=1), encoding="utf-8")
     log(f"READY: {len(report['cars'])} cars in {len(groups)} groups" + (" (partial run)" if manifest["partial"] else ""))
     return 0
 
 
+def read_ready(run: Path):
+    path = Path(run) / READY
+    if not path.is_file():
+        return None
+    try:
+        seal = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return None
+    return seal if isinstance(seal, dict) and seal.get("schema") == READY_SCHEMA else None
+
+
 def is_ready(run: Path, full=True) -> bool:
-    ready = Path(run) / READY
-    if not ready.is_file():
-        return False
-    return not (full and json.loads(ready.read_text(encoding="utf-8")).get("partial"))
+    seal = read_ready(run)
+    return seal is not None and not (full and seal.get("partial"))
+
+
+def check_run(registry: fr.Registry, run: Path, groups=None) -> tuple[list, dict]:
+    """Accept a run for a merge or a record: sealed READY, built from this registry file, holding every requested
+    group (all of them when `groups` is None, which also needs a full run), every artifact exactly as sealed.
+    Returns (errors, facts) with the digests a plan pins."""
+    run = Path(run)
+    seal = read_ready(run)
+    if seal is None:
+        legacy = (run / READY).is_file()
+        return [f"{run} has {'a legacy unsealed' if legacy else 'no'} READY: rebuild it with fleet_run build"], {}
+    errors = []
+    if groups is None:
+        if seal.get("partial"):
+            errors.append(f"{run} is a partial run; a full fleet was requested")
+        groups = list(registry.groups)
+    groups = list(groups)
+    if not groups:
+        errors.append("no groups requested")
+    if len(set(groups)) != len(groups):
+        errors.append("a group is requested twice")
+    errors += [f"group {g} is not registered" for g in groups if g not in registry.groups]
+    errors += [f"group {g} is not in the run" for g in groups if g not in seal.get("groups", ())]
+    registry_sha = file_digest(registry.path) if registry.path else None
+    if seal.get("registry_sha256") != registry_sha:
+        errors.append("the registry changed since the run was built")
+    run_json = run / "run.json"
+    if not run_json.is_file() or file_digest(run_json) != seal.get("run_json_sha256"):
+        errors.append("run.json is missing or changed since READY")
+    outputs = seal.get("outputs", {})
+    for group in groups:
+        if group not in outputs:
+            continue
+        actual = fr.artifact_digests(run / group / "fleet")
+        errors += fr.compare_digests(outputs[group], actual, f"{group} artifact")[:40]
+    facts = {"path": str(run), "ready_sha256": file_digest(run / READY), "run_json_sha256": seal.get("run_json_sha256"),
+             "partial": bool(seal.get("partial")), "groups": groups, "registry_sha256": registry_sha,
+             "outputs": {g: outputs.get(g, {}) for g in groups}}
+    return errors, facts
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m expanded_garage.fleet_run")
     sub = parser.add_subparsers(dest="action", required=True)
-    for action in ("check", "verify", "build"):
+    for action in ("check", "verify", "build", "ir-status"):
         p = sub.add_parser(action)
         p.add_argument("--registry", type=Path, required=True)
-        if action != "check":
-            p.add_argument("--run", type=Path, help="run folder (<run>/<group>/fleet)")
+        if action in ("verify", "build", "ir-status"):
             p.add_argument("--groups", help="comma-separated subset")
+        if action in ("verify", "build"):
+            p.add_argument("--run", type=Path, help="run folder (<run>/<group>/fleet)")
         if action == "verify":
             p.add_argument("--registry-outputs", action="store_true",
                            help="verify the outputs recorded in the registry (<label>_outputs)")
         if action == "build":
             p.add_argument("--allow-unstamped-ir", action="store_true")
-    stamp = sub.add_parser("stamp-ir")
-    stamp.add_argument("--game", required=True, choices=sorted(EXTRACTORS))
-    stamp.add_argument("ir", nargs="+", type=Path)
+    prove = sub.add_parser("prove-ir", help="re-extract an IR and stamp it only if the result is identical")
+    prove.add_argument("--game", required=True, choices=sorted(EXTRACTORS))
+    prove.add_argument("--ir", type=Path, required=True)
+    prove.add_argument("--ir-subdir", help="where the command writes the IR inside {out}")
+    prove.add_argument("--code-root", type=Path, action="append", default=[], help="extra root for extractor files")
+    prove.add_argument("command", nargs=argparse.REMAINDER, help="-- extract command; {out} is a new folder")
     args = parser.parse_args(argv)
-    if args.action == "stamp-ir":
-        for ir in args.ir:
-            if not (ir / "vehicle.json").is_file():
-                raise SystemExit(f"{ir} is not an IR")
-            write_ir_stamp(ir, args.game)
-        return 0
+    if args.action == "prove-ir":
+        command = args.command[1:] if args.command[:1] == ["--"] else args.command
+        if not any("{out}" in c for c in command):
+            raise SystemExit("the command must write to {out}")
+        ok, reason = prove_ir(args.ir, args.game, command, args.ir_subdir, (REPO, *args.code_root))
+        print(("STAMPED " if ok else "NOT STAMPED ") + f"{args.ir}: {reason}")
+        return 0 if ok else 1
     registry = fr.load(args.registry)
     if args.action == "check":
         errors = fr.check(registry) + fr.check_id_registries(registry)
@@ -295,6 +478,16 @@ def main(argv=None):
         print(f"{registry.label}: {len(registry.cars)} cars in {len(registry.groups)} groups, {len(errors)} errors")
         return 1 if errors else 0
     names = select_groups(registry, args.groups.split(",") if args.groups else None)
+    if args.action == "ir-status":
+        roots, counts = code_roots(registry), {}
+        for name in names:
+            for car in registry.groups[name].cars:
+                status = ir_status(car.ir, car.source_game, roots) if (Path(car.ir) / "vehicle.json").is_file() else "missing"
+                counts[status] = counts.get(status, 0) + 1
+                if status != "current":
+                    print(f"{name} {car.media_name}: {status}")
+        print(json.dumps(counts, sort_keys=True))
+        return 0 if set(counts) <= {"current"} else 1
     if args.action == "build":
         if not args.run:
             raise SystemExit("--run is required")
@@ -306,8 +499,7 @@ def main(argv=None):
         outputs = {g: args.run / g / "fleet" for g in names}
     else:
         raise SystemExit("--run or --registry-outputs is required")
-    sub = registry if not args.groups else fr.Registry(registry.label, registry.version,
-                                                       {g: registry.groups[g] for g in names}, registry.path)
+    sub = registry if not args.groups else fr.subset(registry, names)
     report = fr.verify_outputs(sub, outputs)
     for e in report["errors"]:
         print(e)

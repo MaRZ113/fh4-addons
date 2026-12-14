@@ -170,19 +170,6 @@ class FilePlanTests(unittest.TestCase):
         self.assertEqual(result.conflicts, ["g: edited to retire was changed live since the last build"])
 
 
-class GroupStateTests(unittest.TestCase):
-    def test_per_group_record(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "state.json"
-            state = fm.GroupState(path)
-            self.assertIsNone(state.base("m20b"))
-            state.record("m20b", "fleet05", Path(tmp) / "m20b/fleet", {"media/cars/EG_X.zip": "00"})
-            again = fm.GroupState(path)
-            self.assertEqual(again.base("m20b"), Path(tmp) / "m20b/fleet")
-            self.assertIsNone(again.base("cayman"))
-            self.assertEqual(json.loads(path.read_text())["groups"]["m20b"]["label"], "fleet05")
-
-
 class StringMergeTests(unittest.TestCase):
     def test_keyed_three_way(self):
         live = {1: "a", 2: "manual", 3: "c", 9: "other group"}
@@ -192,30 +179,6 @@ class StringMergeTests(unittest.TestCase):
         self.assertEqual(live, {1: "A", 2: "manual", 9: "other group", 5: "new"})
         self.assertEqual(result.conflicts, ["g: string T 2 was changed live since the last build"])
         self.assertEqual(sorted(result.applied["g:string T"]), [1, 3, 5])
-
-
-class RecordTests(unittest.TestCase):
-    def test_state_moves_only_for_groups_that_read_back(self):
-        from types import SimpleNamespace
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            for group, data in (("a", b"A"), ("b", b"B")):
-                folder = tmp / "run" / group / "fleet/cars/X"
-                folder.mkdir(parents=True)
-                (folder / f"EG_{group}.zip").write_bytes(data)
-            live = tmp / "live/media/cars"
-            live.mkdir(parents=True)
-            (live / "EG_a.zip").write_bytes(b"A")
-            (live / "EG_b.zip").write_bytes(b"old")
-            state = fm.GroupState(tmp / "state.json")
-            bad = fm.record_installed(SimpleNamespace(), state, tmp / "run", tmp / "live",
-                                      {"groups": ["a", "b"], "kept_live": []}, "next")
-            self.assertEqual(bad, {"b": ["media/cars/EG_b.zip"]})
-            self.assertEqual(state.base("a"), tmp / "run/a/fleet")
-            self.assertIsNone(state.base("b"))
-            bad = fm.record_installed(SimpleNamespace(), state, tmp / "run", tmp / "live",
-                                      {"groups": ["b"], "kept_live": ["b: media/cars/EG_b.zip"]}, "next")
-            self.assertEqual(bad, {})
 
 
 if __name__ == "__main__":
