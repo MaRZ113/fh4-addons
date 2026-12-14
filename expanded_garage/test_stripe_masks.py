@@ -171,7 +171,11 @@ class LodTests(unittest.TestCase):
         agree = sm.lod_agreement(a0.astype(np.float32), near, a1.astype(np.float32), far)
         own = sm.reconstruct(a1.astype(np.float32), far)
         moved = sm.far_from_near(a0.astype(np.float32), v0.astype(np.float32), a1.astype(np.float32), agree, own)
-        self.assertTrue(np.array_equal(moved[a1 > 0.5], own[a1 > 0.5]))
+        forced = sm.far_from_near(a0.astype(np.float32), v0.astype(np.float32), a1.astype(np.float32),
+                                  np.ones_like(agree), own)
+        differ = (np.abs(forced - own) > 0.25) & (a1 > 0.5)       # where the LOD0 art is not this island's
+        self.assertGreater(differ.sum(), 20)
+        self.assertTrue(np.array_equal(moved[differ], own[differ]))
 
 
 class SwatchTests(unittest.TestCase):
@@ -276,6 +280,23 @@ class CorvetteFixtureTests(unittest.TestCase):
         near = (self.near[1][730:800, 530:744] > 0.5).sum()
         far = (self.far[1][365:400, 265:372] > 0.5).sum()
         self.assertGreater(far, 0.3 * near / 4)
+
+    def test_lod1_fill_edge_is_continuous_after_bc4(self):
+        # LOD1 rows 378-391 along x = 311 - (y - 385) * 1.07: a per-texel switch between the LOD0 coverage and the
+        # LOD1 reconstruction broke the edge at (318, 378), (317, 379) (RMS 0.387 in the 2feb00c ZIP).
+        vary = self.far[0]
+        packed = sm.bc4_decode(sm.bc4_encode(np.clip(np.rint(vary * 255), 0, 255).astype(np.uint8)),
+                               *vary.shape[::-1]) / 255
+        rows = range(378, 392)
+        def edge(y):
+            return 311 - (y - 385) * 1.07
+        for image in (vary, packed):
+            xs = np.array([int(round(edge(y))) - 3.5 + np.clip(
+                image[y, int(round(edge(y))) - 3:int(round(edge(y))) + 4], 0, 1).sum() for y in rows])
+            y = np.array(list(rows), np.float64)
+            residual = xs - np.polyval(np.polyfit(y, xs, 1), y)
+            self.assertLessEqual(float(np.sqrt((residual ** 2).mean())), 0.15)
+            self.assertLess(float(np.abs(np.diff(residual)).max()), 0.4)    # no step between neighbouring rows
 
     def test_layers_add_up_to_the_atlas_alpha(self):
         alpha = self.textures.pixels("/nodamage_lod0.xds")[..., 3] / 255

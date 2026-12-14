@@ -57,7 +57,8 @@ EDGE_MIN_SPAN = 4.0
 EDGE_MAX_CURVATURE = 0.25   # 1 / texels: tighter curves keep the source
 EDGE_MAX_CHANGE = 0.35      # a refit texel moves no more than this from the source coverage
 LOD_AGREE_ALPHA = 0.06      # mean |alpha| difference of a 7x7 window for the half-size LOD0 to stand in
-LOD_AGREE_RGB = 12.0        # mean |RGB| difference (stored levels) on opaque texels of that window
+LOD_AGREE_RGB = 12.0        # median |RGB| difference (stored levels) on opaque texels of that window
+LOD_BLEND = 9               # texels over which the trust in the LOD0 coverage is smoothed
 BC4_FORMAT = 3
 BC4_SEARCH = 8              # levels around the partial range tried for antialiased edge blocks
 
@@ -262,30 +263,43 @@ def half(image):
 
 
 def lod_agreement(near_alpha, near_atlases, far_alpha, far_atlases):
-    """Texels of the far (LOD1-5) atlas where it is the near (LOD0) atlas at half size: 7x7 windows whose alpha
-    and opaque colours agree in every colour atlas."""
+    """0..1 trust per far (LOD1-5) texel that the far atlas is the near (LOD0) atlas at half size there.
+
+    Alpha must agree over a 7x7 window. Colours are compared after a 3x3 blur of both atlases (window mean in
+    every colour atlas): on a sharp colour edge DXT puts the two atlases' edge texels tens of levels apart, and
+    unblurred they flagged exactly the contour as foreign; the per-texel switch then cut the CHE_CorvetteGS_10 LOD1 fill edge
+    (318, 378) from the LOD0 coverage (22) to its own (255). The trust is then smoothed over LOD_BLEND texels
+    so the source changes gradually along a contour, and stays exactly 0 wherever the alpha differs (another
+    island layout never takes LOD0 coverage)."""
     from scipy import ndimage
 
     if near_alpha.shape != tuple(2 * s for s in far_alpha.shape):
-        return np.zeros(far_alpha.shape, bool)
-    diff = ndimage.uniform_filter(np.abs(half(near_alpha) - far_alpha), 7)
-    agree = diff <= LOD_AGREE_ALPHA
+        return np.zeros(far_alpha.shape, np.float32)
+    alpha_ok = ndimage.uniform_filter(np.abs(half(near_alpha) - far_alpha), 7) <= LOD_AGREE_ALPHA
     opaque = far_alpha >= 0.5
     weight = ndimage.uniform_filter(opaque.astype(np.float32), 7)
+    agree = alpha_ok.copy()
+
+    def blur(rgb):
+        return np.stack([ndimage.uniform_filter(rgb[..., c], 3) for c in range(3)], -1)
     for near, far in zip(near_atlases, far_atlases):
-        error = np.abs(half(near[..., :3].astype(np.float32)) - far[..., :3].astype(np.float32)).mean(axis=-1)
-        mean = ndimage.uniform_filter(error * opaque, 7) / np.maximum(weight, 1e-6)
+        error = np.abs(blur(half(near[..., :3].astype(np.float32))) - blur(far[..., :3].astype(np.float32)))
+        mean = ndimage.uniform_filter(error.mean(axis=-1) * opaque, 7) / np.maximum(weight, 1e-6)
         agree &= (mean <= LOD_AGREE_RGB) | (weight == 0)
-    return agree
+    # 0 on the boundary of the agreeing region and outside it, 1 LOD_BLEND / 2 texels inside: the change of
+    # source happens where both sources describe the same art.
+    trust = np.clip(2 * ndimage.uniform_filter(agree.astype(np.float32), LOD_BLEND) - 1, 0, 1)
+    return np.where(agree, trust, 0.0).astype(np.float32)
 
 
-def far_from_near(near_alpha, near_v, far_alpha, agree, far_v):
-    """The far atlas's v: the LOD0 fill coverage area-averaged where the layouts agree (as coverage of the
-    alpha, so the outline keeps its share), its own reconstruction elsewhere."""
+def far_from_near(near_alpha, near_v, far_alpha, trust, far_v):
+    """The far atlas's v: the LOD0 fill coverage area-averaged (as coverage of the alpha, so the outline keeps its
+    share) blended with its own reconstruction by `trust` (lod_agreement)."""
     covered = half(near_alpha * near_v)
     total = half(near_alpha)
-    moved = np.where(total > 1e-6, covered / np.maximum(total, 1e-6), far_v)
-    return np.where(agree & (far_alpha > 0), np.clip(moved, 0, 1), far_v).astype(np.float32)
+    moved = np.clip(np.where(total > 1e-6, covered / np.maximum(total, 1e-6), far_v), 0, 1)
+    trust = np.where(far_alpha > 0, trust, 0.0)
+    return (trust * moved + (1 - trust) * far_v).astype(np.float32)
 
 
 # ------------------------------------------------------------------------------------------------- the swatch
