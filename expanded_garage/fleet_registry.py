@@ -76,8 +76,15 @@ class Registry:
         return {c.media_name.casefold(): c.group for c in self.cars}[media_name.casefold()]
 
 
+ROOT = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
 def expand(value: str, roots: dict) -> str:
-    return value.format(**roots) if isinstance(value, str) else value
+    """Replace {root} placeholders of the registry's roots; every other brace is part of the path (str.format
+    failed on a literal "{" or "}" and read "{{" as an escape)."""
+    if not isinstance(value, str):
+        return value
+    return ROOT.sub(lambda m: roots[m.group(1)] if m.group(1) in roots else m.group(0), value)
 
 
 def load(path) -> Registry:

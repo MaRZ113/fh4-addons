@@ -61,6 +61,24 @@ def write_group(root: Path, cars, swaps=None, archive_name=None, corrupt=False):
     return fleet
 
 
+class ExpandTests(unittest.TestCase):
+    def test_only_known_roots_are_replaced(self):
+        roots = {"repo": "C:/R", "waves": "F:/W"}
+        self.assertEqual(fr.expand("{repo}/a/{waves}/b", roots), "C:/R/a/F:/W/b")
+        for literal in ("{repo}/out/{x}/ir", "C:/odd {name/ir", "C:/odd}/ir", "C:/{{double}}/ir", "C:/{}/ir"):
+            with self.subTest(literal):
+                self.assertEqual(fr.expand(literal, roots), literal.replace("{repo}", "C:/R"))
+        self.assertEqual(fr.expand("{repo}", {"repo": "C:/{braced}"}), "C:/{braced}")   # no second pass
+        self.assertEqual(fr.expand(5, roots), 5)
+
+    def test_registry_with_braced_paths_loads(self):
+        data = registry_data(APOLLOS)
+        data["roots"] = {"repo": "C:/R"}
+        data["groups"]["apollo-fh1"]["cars"][0]["ir"] = "{repo}/FH1 {pilot}/ir}"
+        registry = fr.parse(data)
+        self.assertEqual(registry.groups["apollo-fh1"].cars[0].ir, "C:/R/FH1 {pilot}/ir}")
+
+
 class RegistryTests(unittest.TestCase):
     def test_two_apollos_are_two_identities(self):
         registry = fr.parse(registry_data(APOLLOS))
