@@ -38,6 +38,7 @@ PURE_MIN = 24.0             # RMS deviation (stored levels) of a clearly paint-d
 PURE_UNIFORM = 0.12         # 3x3 neighbours of a pure fill texel deviate alike within this share (+6 levels)
 REACH = 8                   # texels: farther from a pure fill texel the spread ramp decides
 MODEL_RESIDUAL = 0.5        # share of a texel's deviation the fill model may leave unexplained
+FIXED_PURE = 0.02           # v up to this is pure fixed art (its colour is the art's own)
 UNEXPLAINED_MIN = 48.0      # RMS deviation the fill model must leave unexplained before the spread ramp decides
 NOISE_FLOOR = 0.5           # a texel on one side of 0.5 whose 8 neighbours all lie farther on that side (no
 EDGE_NEIGHBOUR = 0.3        # neighbour across an edge) is DXT noise: it takes that side's value
@@ -124,6 +125,19 @@ def unmix(alpha, atlases):
         _, (oy, ox) = ndimage.distance_transform_edt(~opaque, return_indices=True)
         v = np.where(opaque, v, v[oy, ox])
     return np.where(alpha > 0, v, 0.0).astype(np.float32)
+
+
+def fixed_colour(pixels, v):
+    """Atlas RGB of the fixed art with the paint fill taken out: a texel that is partly fill (v > FIXED_PURE)
+    takes the colour of its nearest pure fixed opaque texel; pure fixed texels keep theirs."""
+    from scipy import ndimage
+
+    pure = (v <= FIXED_PURE) & (pixels[..., 3] >= 128)
+    rgb = pixels[..., :3].copy()
+    if pure.any() and not pure.all():
+        _, (iy, ix) = ndimage.distance_transform_edt(~pure, return_indices=True)
+        rgb = np.where(pure[..., None], rgb, rgb[iy, ix])
+    return rgb
 
 
 # ------------------------------------------------------------------------------------- subpixel edge refinement

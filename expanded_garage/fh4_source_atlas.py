@@ -284,6 +284,12 @@ class Textures:
             image[..., :3] = np.round(pixels[..., 3].astype(np.float32) * share).astype(np.uint8)[..., None]
             if not fh4_stripe_masks.legacy():
                 mask = self.stripe_masks(suffix)[0 if role == "opac_vary" else 1]
+        elif role == "art":
+            # The fixed art's own colour (fh4_stripe_masks.fixed_colour): its antialiased texels carry the base
+            # atlas's fill colour too (white on CHE_CorvetteGS_10), a light rim along the outline over any paint.
+            weight = self.vary_weight(suffix)
+            if weight is not None:
+                image[..., :3] = fh4_stripe_masks.fixed_colour(pixels, weight)
         elif role == "outline":
             image[..., :3] = badge_outline(pixels)
         elif role == "rim":
@@ -995,8 +1001,11 @@ def parameters(root, ir, alias, library, grouped):
                 {DIFFUSE: diffuse, OPACITY: textures.swatch(suffix, "opac")})
         elif library_member == EXTERIOR_STICKER and name == STRIPE_ART:
             # One atlas (FM2 decals, fh4 fm2 relabel): nothing varies, the whole alpha is the art.
+            split = textures.varying(suffix) is not None
+            if split and not fh4_stripe_masks.legacy():
+                diffuse = textures.swatch(suffix, "art")
             out[key] = badge_parameters(library, diffuse, textures.swatch(
-                suffix, "opac" if textures.varying(suffix) is None else "opac_fixed"), STICKER_GLOSS)
+                suffix, "opac_fixed" if split else "opac"), STICKER_GLOSS)
         elif library_member == EXTERIOR_STICKER:
             out[key] = badge_parameters(library, diffuse, textures.swatch(suffix, "opac"), STICKER_GLOSS)
         elif library_member == COCKPIT_ATLAS_MATERIAL:

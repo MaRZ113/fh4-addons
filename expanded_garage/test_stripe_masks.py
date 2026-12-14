@@ -93,6 +93,19 @@ class FillModelTests(unittest.TestCase):
         self.assertLess(got[faint].max(), 0.05)
 
 
+class ArtColourTests(unittest.TestCase):
+    def test_outline_colour_carries_no_fill_colour(self):
+        # The base atlas fill is white: its antialiased outline texels read lighter than the outline.
+        atlases, v, a = render(96, 0.3, 40.0, 44.5)
+        got = sm.unmix(a.astype(np.float32), atlases)
+        rgb = sm.fixed_colour(atlases[0], got)
+        mixed = (v > 0.1) & (v < 0.9) & (a > 0.99)
+        self.assertGreater(np.abs(atlases[0][mixed, :3].astype(int) - OUTLINE).max(), 20)
+        self.assertLessEqual(np.abs(rgb[mixed].astype(int) - OUTLINE).max(), 2)
+        pure = (got <= 0.02) & (atlases[0][..., 3] >= 128)
+        self.assertTrue(np.array_equal(rgb[pure], atlases[0][pure, :3]))
+
+
 class EdgeTests(unittest.TestCase):
     def test_box_coverage_matches_supersampling(self):
         rng = np.random.default_rng(1)
