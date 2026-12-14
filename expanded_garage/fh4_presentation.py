@@ -313,13 +313,14 @@ def bc7_swatch_bundle(name, width, height, payload):
     return result
 
 
-def generate_art(output, vehicles, manufacturers, checkout=None):
+def generate_art(output, vehicles, manufacturers, checkout=None, makes=None):
+    """makes: car id -> the ManufacturerCode of the make the car was compiled under (else the IR's record)."""
     codec = xds_codec(checkout)
     emitted, missing, brands = [], [], set()
     for vehicle in vehicles:
         car = vehicle.identity["car_id"]
         source = vehicle.ir["sections"]["physics"]["data"]["tables"]["List_CarMake"][0]["record"]
-        code = source["ManufacturerCode"]
+        code = (makes or {}).get(car, source["ManufacturerCode"])
         textures = vehicle.ir["presentation"]["textures"]
         preferred = preferred_thumbnail(vehicle.identity["media_name"])
         if preferred:

@@ -796,7 +796,13 @@ def compile_database(baseline, vehicles, output, *, strings=None, source_tools=N
         report = graph.receipt()
         manufacturers = {row.values["ManufacturerCode"] for row in graph.rows.values()
                          if row.key.table == "List_CarMake"}
-    presentation = generate_art(output, vehicles, manufacturers, source_tools)
+    # The make each car was compiled under (FM2 prefix makes, aliases): its logo files are the ones the List_CarMake
+    # row names, whatever make record the IR carries (FM2 staging gives PRO_Spirra_06 the donor's KOE record).
+    with closing(sqlite3.connect((output / "gamedb.sqlite").as_uri() + "?mode=ro", uri=True)) as staged:
+        makes = {car: code for car, code in staged.execute(
+            "SELECT c.Id, m.ManufacturerCode FROM Data_Car c JOIN List_CarMake m ON m.ID = c.MakeID WHERE c.Id IN (%s)"
+            % ",".join("?" * len(vehicles)), [v.identity["car_id"] for v in vehicles])}
+    presentation = generate_art(output, vehicles, manufacturers, source_tools, makes)
     presentation["english"] = locale.write(output)
     write_json(output / "presentation.json", presentation)
     sources = output / "presentation-source"
