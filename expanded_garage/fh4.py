@@ -750,7 +750,8 @@ def reflected(draw):
 def guess_lights(exterior):
     result = []
     tags = {"head_light": "head", "tail_light": "tail", "reverse_light": "reverse",
-            "brake_light": "brake", "turn_light": "indicator"}
+            "brake_light": "brake", "turn_light": "indicator", "turn_light_left": "indicator",
+            "turn_light_right": "indicator"}
     for name, draws in sorted(exterior.items()):
         for kind in sorted({tags[d.source_material.lower()] for d in draws if d.source_material.lower() in tags}):
             selected = [d for d in draws if tags.get(d.source_material.lower()) == kind]
@@ -1416,6 +1417,7 @@ def make_models(root, ir, identity, library):
     lift_coplanar_frit(grouped)
     lit_lamp_covers(grouped)
     shared_bumper_frames(root, ir, grouped)
+    split_turn_lamps(grouped, ir["vehicle"]["source_game"])
     for draws in grouped["wheel"].values():
         drop_covered_wheel_faces(draws)
         draws.extend(rim_layer_overlays(root, ir, draws))
@@ -2727,6 +2729,92 @@ def covered_by(covers, draw, tol=WHEEL_COVER_PLANE_M):
         w = (d00[:, None] * d21 - d01[:, None] * d20) / den
         inside = ((v >= -1e-6) & (w >= -1e-6) & (v + w <= 1 + 1e-6)).all(axis=1)
         out |= (plane < tol) & (facing > 0.9) & inside & (np.linalg.norm(mid - centres[c], axis=1) <= reach[c])
+    return out
+
+
+TURN_SIDE_X_M = 0.05   # |x| of a triangle centre below which a turn lamp is a centre lamp (function 70)
+
+
+def split_turn_lamps(grouped, source_game):
+    """Amber turn-lamp draws that FH4 would light with function 70 (Null) split by side: triangles left of the
+    centre line (-X) become `turn_light_left` (21), right ones `turn_light_right` (20), centre ones keep their
+    technique. FM4 `turn_light` often covers both sides in one draw; FM2/FM3/FM4 indicator techniques and the
+    FH1 `turn_light`/`slin*` all wrote 70, so signals could never light (owner, 2026-12-13: Extra Options port).
+    FH1 `indicator_left/right` keep their own 21/20. EXPANDED_GARAGE_TURN_SIDES=off: function 70 as before."""
+    if os.environ.get("EXPANDED_GARAGE_TURN_SIDES") == "off":
+        return 0
+    from .fh4_material_contract import canonical
+    functions = dict(fh4_model.LAMP_FUNCTIONS)
+    if source_game == "fh1":
+        functions.update(fh4_model.FH1_LAMP_FUNCTIONS)
+    turn = {name for name, (function, colour) in functions.items()
+            if function == 70 and colour == fh4_model.AMBER and name not in fh4_model.TURN_SIDES.values()}
+    behind = amber_lens_reflectors(grouped) if source_game != "fh1" else {}
+    split = 0
+    for kind in ("exterior", "cockpit"):
+        for key, draws in grouped[kind].items():
+            out = []
+            for i, d in enumerate(draws):
+                lit = d.target_material.lower() == fh4_model.LAMP_MATERIAL and canonical(d.source_material) in turn
+                under = behind.get((kind, key, i))
+                if not len(d.indices) or (not lit and under is None):
+                    out.append(d)
+                    continue
+                x = d.positions[d.indices].mean(axis=1)[:, 0]
+                chosen = np.ones(len(x), bool) if lit else under
+                sides = {"left": chosen & (x < -TURN_SIDE_X_M), "right": chosen & (x > TURN_SIDE_X_M)}
+                centre = ~(sides["left"] | sides["right"])
+                # A reflector behind an amber lens becomes the turn lamp: the native lit reflector on the lamp atlas,
+                # its colour and light function set by fh4_model.lamp_parameters. The rest keeps the reflector.
+                lamp = d if lit else replace(d, target_material=fh4_model.LAMP_MATERIAL, transparent=False)
+                if centre.any():
+                    out.append(replace(d, indices=d.indices[centre]))
+                for side, mask in sides.items():
+                    if mask.any():
+                        out.append(replace(lamp, indices=lamp.indices[mask], source_material=fh4_model.TURN_SIDES[side],
+                                           name=d.name + "|" + side))
+                        split += int(mask.sum())
+            draws[:] = out
+    return split
+
+
+AMBER_LENS_REACH_M = 0.03     # reflector triangle centre to the nearest amber lens triangle centre
+AMBER_LENS_DEPTH_M = 0.004    # how far in front of the lens plane a reflector centre may still lie
+
+
+def amber_lens_reflectors(grouped):
+    """{(kind, component, draw index): bool per triangle} of `reflector`/`textured_reflector` draws whose
+    triangles lie behind an FM `detail_glass_amber` lens of the same LOD. FM2/FM3/FM4 have no turn-lamp technique:
+    the indicator is the reflector seen through an amber lens and never lit (115 FM4, 33 FM3, 35 FM2 cars). Native
+    FH4 indicators are lit reflectors with light function 21/20."""
+    from scipy.spatial import cKDTree
+    lenses = {}
+    for kind in ("exterior", "cockpit"):
+        for draws in grouped[kind].values():
+            for d in draws:
+                if d.source_material.casefold() == "detail_glass_amber" and len(d.indices):
+                    lenses.setdefault(d.lod, []).append(d)
+    out = {}
+    for lod, found in lenses.items():
+        tris = np.concatenate([d.positions[d.indices] for d in found]).astype(np.float64)
+        centres = tris.mean(axis=1)
+        normals = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+        normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+        # Lens normals point out of the car: flip those facing the car centre.
+        normals *= np.where(np.einsum("nc,nc->n", normals, centres - centres.mean(axis=0)) < 0, -1.0, 1.0)[:, None]
+        tree = cKDTree(centres)
+        for kind in ("exterior", "cockpit"):
+            for key, draws in grouped[kind].items():
+                for i, d in enumerate(draws):
+                    if (d.lod != lod or d.source_material.casefold() not in ("reflector", "textured_reflector")
+                            or not len(d.indices)):
+                        continue
+                    mid = d.positions[d.indices].mean(axis=1).astype(np.float64)
+                    dist, near = tree.query(mid)
+                    depth = np.einsum("nc,nc->n", mid - centres[near], normals[near])
+                    hit = (dist < AMBER_LENS_REACH_M) & (depth < AMBER_LENS_DEPTH_M)
+                    if hit.any():
+                        out[(kind, key, i)] = hit
     return out
 
 

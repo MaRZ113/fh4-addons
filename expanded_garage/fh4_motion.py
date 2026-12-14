@@ -15,11 +15,14 @@ GAUGES = (
     ("fuel", "Fuel", "fuel", "boneFuel", "fuel"),
     ("speed", "Speed", "speedometer", "boneSpeed", "speed"),
     ("tach", "Tach", "tachometer", "boneTach", "tach"),
+    # FH4 feeds boost in psi, vacuum below zero (native FOR_ShelbyGT350R_16 -15..15); FM2-FM4/FH1 Boost ticks are
+    # psi too (CHE_CobaltSS_10 -14.7..20). Native bone name boneBoost (FOR_FocusRS_17 boost.gr2).
+    ("boost", "Boost", "boost", "boneBoost", "boost"),
 )
 
 
 # Input range of a motionless placeholder gauge (mph, thousands of rpm): any positive maximum works.
-STATIC_GAUGE_MAX = {"speed": 200.0, "tach": 10.0, "fuel": 1.0}
+STATIC_GAUGE_MAX = {"speed": 200.0, "tach": 10.0, "fuel": 1.0, "boost": 15.0}
 STATIC_GAUGE_TURN = math.radians(0.05)
 
 
@@ -51,25 +54,51 @@ def fit_rotation(first, after):
     return matrix, offset, float(worst)
 
 
-def shape_rotation(first, after):
-    """(matrix, offset, error) turning the point set `first` onto `after` about the normal of its plane, without
-    vertex correspondence: the needle's direction (centre to tip) in each pose sets the angle, the error is the
-    largest nearest-point distance after the move."""
-    centres = first.mean(0), after.mean(0)
-    _, _, vt = np.linalg.svd(first - centres[0], full_matrices=False)
-    normal = vt[2]
+def shape_rotation(first, after, normal=None):
+    """(matrix, offset, error) turning the point set `first` onto `after` about the normal of the dial plane, without
+    vertex correspondence; the error is the largest nearest-point distance after the move.
 
-    def direction(points, centre):
-        tip = points[np.argmax(np.linalg.norm(points - centre, axis=1))] - centre
-        tip -= normal * (tip @ normal)
-        return tip / (np.linalg.norm(tip) + 1e-12)
-    u, v = direction(first, centres[0]), direction(after, centres[1])
-    angle = math.atan2(normal @ np.cross(u, v), u @ v)
+    The plane (`normal`, else from both poses together: a straight needle spans it only with its turned copies)
+    is shared by every pose of the needle; pair planes of a thin needle differed by 5 degrees (MIN_CooperS_03) and
+    broke the common-axis check. The angle comes from a search over the nearest-point distance: aiming by the point
+    farthest from the centre (as before) picked another corner or the tail of symmetric needles (MIN_CooperS_03,
+    CIT_DS4_11, FOR_FocusST_06: 1-35 mm misses, static needles). EXPANDED_GARAGE_NEEDLE_ANGLE=tip: the previous aim."""
+    centres = first.mean(0), after.mean(0)
+    a, b = first - centres[0], after - centres[1]
+    if os.environ.get("EXPANDED_GARAGE_NEEDLE_ANGLE") == "tip":
+        _, _, vt = np.linalg.svd(a, full_matrices=False)
+        normal = vt[2]
+
+        def direction(points):
+            tip = points[np.argmax(np.linalg.norm(points, axis=1))]
+            tip = tip - normal * (tip @ normal)
+            return tip / (np.linalg.norm(tip) + 1e-12)
+        u, v = direction(a), direction(b)
+        angle = math.atan2(normal @ np.cross(u, v), u @ v)
+    else:
+        if normal is None:
+            _, _, vt = np.linalg.svd(np.vstack([a, b]), full_matrices=False)
+            normal = vt[2]
+        normal = np.asarray(normal, dtype=np.float64)
+        angle = None
     k = np.array([[0, -normal[2], normal[1]], [normal[2], 0, -normal[0]], [-normal[1], normal[0], 0]])
-    matrix = np.eye(3) + math.sin(angle) * k + (1 - math.cos(angle)) * (k @ k)
+
+    def turn(theta):
+        return np.eye(3) + math.sin(theta) * k + (1 - math.cos(theta)) * (k @ k)
+
+    def miss(theta):
+        moved = a @ turn(theta).T
+        return float(np.sqrt(((moved[:, None] - b[None]) ** 2).sum(-1)).min(axis=1).max())
+
+    if angle is None:
+        grid = np.radians(np.arange(-180.0, 180.0, 1.0))
+        angle = float(grid[int(np.argmin([miss(t) for t in grid]))])
+        for step in (np.radians(0.1), np.radians(0.01)):
+            local = angle + step * np.arange(-10, 11)
+            angle = float(local[int(np.argmin([miss(t) for t in local]))])
+    matrix = turn(angle)
     offset = centres[1] - matrix @ centres[0]
-    moved = first @ matrix.T + offset
-    worst = float(np.sqrt(((moved[:, None] - after[None]) ** 2).sum(-1)).min(axis=1).max())
+    worst = miss(angle)
     if worst > max(2e-4, RIGID_SHARE * float(np.ptp(first, axis=0).max())):
         raise ValueError(f"Needle shapes do not match by rotation ({worst:.6f} m)")
     return matrix, offset, worst
@@ -123,11 +152,20 @@ def needle_pose(cockpit, label):
         a, b, c = (np.concatenate([d.positions for d in ds], axis=0).astype(np.float64) for ds in poses)
     elif os.environ.get("EXPANDED_GARAGE_NEEDLE_SHAPE_FIT") != "off":
         # The same needle saved with another vertex count and triangle order (ALF_ZagatoTZ3Stradale_12 tach_min 98
-        # vertices, mid/max 96): no vertex correspondence; fitted by shape (owner: tach needle static).
+        # vertices, mid/max 96): no vertex correspondence; fitted by shape (owner: tach needle static). Each pose
+        # repeats its points a different number of times (CHE_CobaltSS_10: the same 16 points as 49/47/50 vertices),
+        # which moved the centroid the fit aims from by up to 4 mm and left every needle static (owner, 2026-12-13):
+        # the fit uses each distinct point once. EXPANDED_GARAGE_NEEDLE_DEDUP=off: every vertex as before.
         a, b, c = (np.concatenate([d.positions for d in ds], axis=0).astype(np.float64) for ds in poses)
+        if os.environ.get("EXPANDED_GARAGE_NEEDLE_DEDUP") != "off":
+            a, b, c = (np.unique(np.round(x, 5), axis=0) for x in (a, b, c))
     else:
         raise ValueError("Needle poses have incompatible topology")
-    fs = [fit_rotation(a,b),fit_rotation(a,c)] if same else [shape_rotation(a, b), shape_rotation(a, c)]
+    if same:
+        fs = [fit_rotation(a, b), fit_rotation(a, c)]
+    else:
+        plane = np.linalg.svd(np.vstack([x - x.mean(0) for x in (a, b, c)]), full_matrices=False)[2][2]
+        fs = [shape_rotation(a, b, plane), shape_rotation(a, c, plane)]
     matrix = np.vstack([np.eye(3)-r for r, _, _ in fs])
     shifts = np.concatenate([t for _,t,_ in fs])
     _, singular, vt = np.linalg.svd(matrix,full_matrices=False)
@@ -290,6 +328,24 @@ def parameter_remap(ticks, label):
     return max_input, values
 
 
+def parameter_range(ticks, label):
+    """(min_input, max_input, packed ticks) in FH4 input units. Boost dials start in vacuum (CHE_CobaltSS_10
+    -14.7 psi at sweep 0): the range runs from min(0, first tick) to the last tick and the packed input fraction is
+    (value - min) / (max - min); every other gauge starts at 0 (parameter_remap)."""
+    if label != "boost":
+        return (0.0, *parameter_remap(ticks, label))
+    ticks = merged_ticks(ticks)
+    if len(ticks) < 2 or ticks[-1][0] <= 0 or not all(math.isfinite(v) and 0 <= p <= 1 for v, p in ticks):
+        raise ValueError("A source gauge needs ordered, finite calibration ticks")
+    if any(v1 <= v0 or p1 < p0 for (v0, p0), (v1, p1) in zip(ticks, ticks[1:])):
+        raise ValueError("Source gauge ticks are not monotonic")
+    low, high = min(0.0, ticks[0][0]), ticks[-1][0]
+    values = [(round((v - low) / (high - low) * 65535), round(p * 65535)) for v, p in ticks]
+    if values[0][0] > 0:
+        values.insert(0, (0, values[0][1]))
+    return low, high, values
+
+
 def calibrated(keys, ticks, samples=64):
     """Clip keys over the input fraction: the FM4 needle sweep `keys` (clip time -> rotation about one
     axis) sampled through the dial's tick calibration `ticks` ((input, sweep) pairs packed to 0..65535).
@@ -305,6 +361,24 @@ def calibrated(keys, ticks, samples=64):
     for x in xs:
         half = .5*float(np.interp(np.interp(x,tx,ty),times,angles))
         out.append((float(x),(*map(float,axis*math.sin(half)),math.cos(half))))
+    return out
+
+
+def full_tank(keys):
+    """Fuel clip keys holding the needle at the full-tank end of its calibrated sweep `keys` (calibrated()):
+    FH4 has no fuel use and feeds the native `fuel` input nothing, so every fuel needle read empty (owner,
+    2026-12-13). The needle turns STATIC_GAUGE_TURN over the clip so verify_clip still sees motion."""
+    (_, start), (_, end) = keys[0], keys[-1]
+    axis = np.asarray(end[:3], dtype=np.float64)
+    if np.linalg.norm(axis) < 1e-9:
+        axis = np.asarray(start[:3], dtype=np.float64)
+    axis = axis / max(np.linalg.norm(axis), 1e-12)
+    full = 2 * math.atan2(float(np.dot(end[:3], axis)), end[3])
+    step = math.copysign(STATIC_GAUGE_TURN, full if full else 1.0)
+    out = []
+    for i in range(17):
+        half = .5 * (full - step * (1 - i / 16))
+        out.append((i / 16, (*map(float, axis * math.sin(half)), math.cos(half))))
     return out
 
 
@@ -375,7 +449,19 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, 
     # the POR_911TurboS_14 graph (wing, wiperFront, gauges); no source car has both a wing and pop-ups.
     aero_rigs, aero_conditions = aero if aero and aero[0] and not popups else ({}, None)
     # The graph is chosen below by every channel the car drives (fh4-fleet05-review: a working fuel needle went
-    # with the wipers: 115 Xbox 360 cars lost it whenever their wipers stayed parked).
+    # with the wipers: 115 Xbox 360 cars lost it whenever their wipers stayed parked). A calibrated source boost
+    # needle takes the FOR_ShelbyGT350R_16 graph (tach, speed, fuel, boost, front wiper) unless pop-ups or an
+    # active wing need theirs. EXPANDED_GARAGE_BOOST_GAUGE=off: boost needles stay at rest.
+    boost_needle = False
+    if os.environ.get("EXPANDED_GARAGE_BOOST_GAUGE") != "off":
+        reference_ticks = ir["sections"]["structure"]["data"].get("gauge_reference", {}).get("gauges", {})
+        try:
+            needle_pose(cockpit, "boost")
+            parameter_range(gauge_ranges(ir).get("Boost") or reference_ticks.get("Boost", {}).get("ticks", []),
+                            "boost")
+            boost_needle = True
+        except (ValueError, KeyError):
+            pass
     steering = cockpit.get("steering_wheel") or exterior.get("steering_wheel")
     if steering:
         try:
@@ -419,13 +505,13 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, 
             pivot, keys, fit = needle_pose(cockpit,key)
             inherited = reference.get("gauges", {}).get(label) if not ranges.get(label) else None
             source = inherited["ticks"] if inherited else ranges.get(label) or estimated.get(label, [])
-            max_input, ticks = parameter_remap(source, parameter)
+            min_input, max_input, ticks = parameter_range(source, parameter)
         except ValueError as error:
             report["unresolved"].append({"role":clip,"reason":str(error)})
             continue
         resolved.append((key, label, clip, bone, parameter, pivot, keys, fit, inherited, max_input, ticks))
     graph = motion_graph({r[2] for r in resolved}, bool(popups), bool(wipers), bool(aero_rigs),
-                         ir.get("vehicle", {}).get("source_game"))
+                         ir.get("vehicle", {}).get("source_game"), boost_needle)
     report["graph"] = graph
     for key, label, clip, bone, parameter, pivot, keys, fit, inherited, max_input, ticks in resolved:
         attachments[key+"_min"] = Attachment(len(bones),pivot)
@@ -435,9 +521,15 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, 
             report["unresolved"].append({"role":clip,"reason":"Native gauge graph template has no slot"})
             continue
         member = f"animations/{clip}.gr2"
-        payloads[member] = animation_clip(clip,bone,pivot,calibrated(keys,ticks))
+        sweep = calibrated(keys, ticks)
+        held = clip == "fuel" and os.environ.get("EXPANDED_GARAGE_FUEL_GAUGE") != "input"
+        payloads[member] = animation_clip(clip, bone, pivot, full_tank(sweep) if held else sweep)
         report["gauges"].append({"clip":clip,"bone":bone,"input":parameter,"input_max":max_input,
                                  "packed_remap":ticks, "pivot_m":pivot, "member":member, **fit})
+        if min_input:
+            report["gauges"][-1]["input_min"] = min_input
+        if held:
+            report["gauges"][-1]["held"] = "full"
         if not inherited and not ranges.get(label):
             report["gauges"][-1]["calibration"] = "estimated"
         if inherited:
@@ -513,7 +605,7 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, 
             (first, *rest) = [(r["bone"], r["pivot"], r["clips"][state]) for _, r in sorted(aero_rigs.items())]
             payloads[f"animations/wing_{state}.gr2"] = animation_clip(f"wing_{state}", *first, tracks=rest,
                                                                       duration=seconds)
-    if graph in ("popup", "aero"):
+    if graph in ("popup", "aero", "boost"):
         # Slots nothing drives (doors; pop-ups or wiper the car lacks) play a motionless clip on an unbound bone
         # at the origin, as the placeholder gauges do (every slot needs its clip).
         stub_bone = "boneExpandedGarageStub"
@@ -547,18 +639,24 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, 
 X360_GAMES = ("fm2", "fm3", "fm4", "fh1")
 
 
-def motion_graph(needles, popups, wipers, aero, source_game=None):
+def motion_graph(needles, popups, wipers, aero, source_game=None, boost=False):
     """The native graph template for the channels a car drives: `needles` (gauge clips with a working needle),
-    pop-ups, wipers, an active wing. The gauge-only graph (tach, speed) lacks fuel; a working fuel needle of an
-    Xbox 360 source takes the MAZ_Miata_94 graph whatever its wipers do (stub wiperFront and headlight clips),
-    so parking the wipers never stills it. EXPANDED_GARAGE_FUEL_GRAPH=wipers: the fleet05 rule (pop-ups or
-    wipers only)."""
+    pop-ups, wipers, an active wing, a calibrated boost needle. The gauge-only graph (tach, speed) lacks fuel; a
+    working fuel needle of an Xbox 360 source takes the MAZ_Miata_94 graph whatever its wipers do (stub wiperFront
+    and headlight clips), so parking the wipers never stills it. A boost needle takes the FOR_ShelbyGT350R_16 graph
+    (tach, speed, fuel, boost, wiperFront) below pop-ups and an active wing. EXPANDED_GARAGE_FUEL_GRAPH=wipers (or
+    EXPANDED_GARAGE_FUEL_GAUGE=input): the fleet05 rule (pop-ups or wipers only)."""
     if aero:
         return "aero"
-    if popups or wipers:
+    if popups:
+        return "popup"
+    if boost:
+        return "boost"
+    if wipers:
         return "popup"
     fuel = (set(needles) - set(template_slots("gauge"))) & set(template_slots("popup"))
     if (fuel and str(source_game or "").casefold() in X360_GAMES
-            and os.environ.get("EXPANDED_GARAGE_FUEL_GRAPH") != "wipers"):
+            and os.environ.get("EXPANDED_GARAGE_FUEL_GRAPH") != "wipers"
+            and os.environ.get("EXPANDED_GARAGE_FUEL_GAUGE") != "input"):
         return "popup"
     return "gauge"

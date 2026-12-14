@@ -20,6 +20,7 @@ InR <- Intake. The FMOD event donor is the native granular car with the same cyl
 nearest in power (`donor`). EXPANDED_GARAGE_SOUND=off ships no sound.
 """
 
+import hashlib
 import io
 import json
 import os
@@ -404,6 +405,56 @@ def donor(mapping_text, db, cylinders_id, aspiration_id, power, excluded=frozens
 
 
 EV_SOUND = "RIM_Concept2_19"
+# The native granular electric car on the Rimac event (RAE_Tachyon_19): its bank and assets carry an EV's own packs.
+EV_GRANULAR = ("GS_RAE_Tachyon_19", "E_E0NM_American_Electric_02")
+# FM4 (and the identical FH1) shared electric motor bank: two sets of four XMA loops at 3500/5500/9500/12500 rpm,
+# `AC_TES_Signature_Prototype_<rpm>` (Tesla) and the generic `ElectircEngine_<rpm>_Down12_Wet`.
+FM4_AUDIO = Path("F:/Forza_Folder/Forza Motorsport 4/Forza Motorsport 4 (USA) (Disc 1) (Play Disc)/Media/audio/cars")
+ELECTRIC_BANK = "ElectricMotor/electricengine.fsb"
+ELECTRIC_RPM = (3500, 5500, 9500, 12500)
+
+
+def electric_bank():
+    """Bytes of the FM4 shared electric motor bank (EXPANDED_GARAGE_FM4_AUDIO: its Media/audio/cars), or None."""
+    if os.environ.get("EXPANDED_GARAGE_EV_SOUND") == "rimac":
+        return None
+    path = Path(os.environ.get("EXPANDED_GARAGE_FM4_AUDIO") or FM4_AUDIO) / ELECTRIC_BANK
+    return path.read_bytes() if path.is_file() else None
+
+
+def electric_loops(data, media, vgmstream):
+    """[(rpm, float loop at 48 kHz)] of the FM4 motor set for this car: the Tesla signature set for TES_ cars, the
+    generic set otherwise (the FEV picks per car; the recording names say which car the first set belongs to)."""
+    import wave
+    signature = re.sub(r"^EG_", "", media, flags=re.I).upper().startswith("TES_")
+    rows = []
+    with tempfile.TemporaryDirectory(prefix="fm4-ev-") as tmp:
+        bank = Path(tmp) / "bank.fsb"
+        bank.write_bytes(data)
+        index = 0
+        while True:
+            index += 1
+            target = Path(tmp) / f"{index}.wav"
+            run = subprocess.run([str(vgmstream), "-i", "-s", str(index), "-o", str(target), str(bank)],
+                                 capture_output=True, text=True, errors="replace")
+            if run.returncode or not target.is_file():
+                break
+            name = re.search(r"stream name: (\S+)", run.stdout)
+            match = re.search(r"(AC_TES_Signature_Prototype|ElectircEngine)_(\d+)", name.group(1) if name else "")
+            if match and (match.group(1) == "AC_TES_Signature_Prototype") == signature:
+                with wave.open(str(target)) as w:
+                    frames = np.frombuffer(w.readframes(w.getnframes()), np.int16).reshape(-1, w.getnchannels())
+                    rate = w.getframerate()
+                # FSB4 names stop at 30 characters (AC_TES_Signature_Prototype_12 for _12500): the digits left are the
+                # start of one of the bank's four rpm points.
+                rpm = next((r for r in ELECTRIC_RPM if str(r).startswith(match.group(2))), None)
+                if rpm is not None:
+                    rows.append((rpm, resample_loop(frames[:, 0].astype(np.float64) / 32768, rate)))
+            if index > 64:
+                break
+    rows.sort(key=lambda r: r[0])
+    peak = max((np.abs(x).max() for _, x in rows), default=0) or 1.0
+    return [(rpm, x * (PEAK / peak)) for rpm, x in rows]
 
 
 def swap_engine_sources(ir):
@@ -469,9 +520,30 @@ def compile_fleet(build, vehicles, baseline_db, compiled_db, mapping_path, vgmst
                 "SELECT CylinderID, AspirationID_Stock, EngineGraphingMaxPower FROM Data_Engine WHERE MediaName=?",
                 (media,)).fetchone()
             if engine_row is None:
-                # Electric car: the native EVs borrow the Rimac's sound (JAG_IPACE_18, VW_94_IDR_18 -> RIM_Concept2_19).
-                entries.append(f'    <Engine mediaName="{media}" engineName="{EV_SOUND}" />' + CRLF)
-                cars.append({"media_name": media, "engine_donor": EV_SOUND, "electric": True, "packs": {}})
+                # Electric car: the native EVs borrow the Rimac's event (JAG_IPACE_18, VW_94_IDR_18 -> RIM_Concept2_19).
+                # With the FM4 motor bank the car plays its own FM4 motor loops on that event as the native granular
+                # EV RAE_Tachyon_19 does; EXPANDED_GARAGE_EV_SOUND=rimac keeps the Rimac's own sound.
+                motor = electric_bank()
+                loops = electric_loops(motor, media, tool) if motor else []
+                if len(loops) < 2:
+                    entries.append(f'    <Engine mediaName="{media}" engineName="{EV_SOUND}" />' + CRLF)
+                    cars.append({"media_name": media, "engine_donor": EV_SOUND, "electric": True, "packs": {}})
+                    continue
+                stem = media if media.startswith("EG_") else f"EG_{media}"
+                packs = {}
+                for emitter, _ in EMITTERS:
+                    name = f"{stem}_{emitter}"
+                    relative = PACK_FOLDER + name + ".zip"
+                    target = build / relative
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(pack(emitter, stem, loops, max_rpm=max(10000, loops[-1][0] + 1500)))
+                    files.append({"path": relative, "sha256": sha256(target)})
+                    packs[emitter] = name
+                entries.append(mapping_entry(media, EV_SOUND, *EV_GRANULAR, packs))
+                cars.append({"media_name": media, "engine_donor": EV_SOUND, "electric": True, "packs": packs,
+                             "granular_bank": EV_GRANULAR[0], "granular_assets": EV_GRANULAR[1],
+                             "source_motor_bank": {"path": ELECTRIC_BANK, "sha256": hashlib.sha256(motor).hexdigest(),
+                                                   "loops_rpm": [rpm for rpm, _ in loops]}})
                 continue
             layout = source_layout(vehicle.ir)
             engine, bank, assets = donor(mapping_text, base, *engine_row, excluded=excluded, layout=layout,
@@ -556,3 +628,56 @@ def verify(build, audio):
                 for line in archive.read(config_name).decode("ascii").splitlines():
                     if line.startswith("Loop,") and line.split(",")[2] not in names:
                         raise ValueError(f"{item['path']}: {config_name} names a missing loop")
+
+
+# --- ForzaVista --------------------------------------------------------------------------------------------------
+
+CAR_EVENTS = "media/audio/cars/CarEventMapping.xml"
+CAR_BLOCK = re.compile(r'[ \t]*<Car friendlyName="([^"]+)"[^>]*?(?:/>|>.*?</Car>)[^\S\r\n]*\r?\n', re.S)
+ENGINE_NAME = re.compile(r'<Engine mediaName="([^"]+)" engineName="([^"]+)"')
+
+
+def forzavista_entries(car_events, mapping, ordinals, replace=frozenset()):
+    """(CarEventMapping.xml bytes, report) with a ForzaVista entry for every converted car of `ordinals`
+    ({media: Data_Car Id}) that the engine mapping gives a native engine event.
+
+    FH4 plays ForzaVista door, hood, trunk and starter sounds from the car's CarEventMapping entry (a template under
+    /Master/Forzavista/ in GLB_Forzavista plus per-event overrides such as AV_STARTUP starters); converted cars had
+    none and were silent there. The entry is the native car's whose event the car already plays (`engineName`):
+    the same engine class brings a matching starter. Entries the file already holds stay unless named in `replace`.
+    EXPANDED_GARAGE_FORZAVISTA_SOUND=off returns the input unchanged."""
+    text = car_events.decode("utf-8-sig")
+    bom = b"\xef\xbb\xbf" if car_events.startswith(b"\xef\xbb\xbf") else b""
+    report = {"added": [], "kept": [], "no_donor": []}
+    if os.environ.get("EXPANDED_GARAGE_FORZAVISTA_SOUND") == "off":
+        return car_events, report
+    blocks = {m.group(1).casefold(): m.group(0) for m in CAR_BLOCK.finditer(text)}
+    engines = {media: engine for media, engine in ENGINE_NAME.findall(mapping)}
+    by_engine = {}
+    for media, engine in engines.items():
+        if media.casefold() in blocks and not media.upper().startswith("EG_"):
+            by_engine.setdefault(engine.casefold(), []).append(media)
+    replace = {m.casefold() for m in replace}
+    added = []
+    for media, ordinal in sorted(ordinals.items()):
+        key = media.casefold()
+        if key in blocks and key not in replace:
+            report["kept"].append(media)
+            continue
+        engine = engines.get(media, "")
+        # The event's own car first (FER_F40_87 for engineName FER_F40_87), else the first car mapped to it.
+        donors = ([engine] if engine.casefold() in blocks else []) + sorted(by_engine.get(engine.casefold(), []))
+        if not donors:
+            report["no_donor"].append(media)
+            continue
+        block = blocks[donors[0].casefold()]
+        block = re.sub(r'friendlyName="[^"]+"', f'friendlyName="{media}"', block, count=1)
+        block = re.sub(r'ordinal="[^"]+"', f'ordinal="{int(ordinal)}"', block, count=1)
+        if key in blocks:
+            text = text.replace(blocks[key], "", 1)
+        added.append(block if block.endswith("\r\n") else block.rstrip("\n") + "\r\n")
+        report["added"].append({"media_name": media, "ordinal": int(ordinal), "donor": donors[0]})
+    if added:
+        end = text.rindex("</CarEvents>")
+        text = text[:end] + "".join(added) + text[end:]
+    return bom + text.encode("utf-8"), report
