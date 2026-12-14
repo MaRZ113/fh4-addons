@@ -88,32 +88,38 @@ def fleet(args):
         build = Path(temp) / "fleet"
         build.mkdir()
         choices = [(path.resolve(), vehicle_ir.load(path.resolve())) for path in args.ir]
-        names = [ir["vehicle"]["media_name"].casefold() for _, ir in choices]
-        if len(set(names)) != len(names):
-            raise ValueError("Fleet contains duplicate source MediaNames")
-        vehicles, cars = [], []
-        mount = args.fh4_manifest.read_bytes()
-        for root, ir in sorted(choices, key=lambda item: item[1]["vehicle"]["media_name"].casefold()):
-            name = vehicle_ir.media_name(ir["vehicle"]["media_name"])
-            folder = build / "cars" / name
-            folder.mkdir(parents=True)
-            identity = fh4.build(root, ir, folder, args.registry, args.fh4_db,
-                                 args.fh4_manifest, args.fh4_materials, catalogue=False)
-            receipt = json.loads((folder / "build.json").read_text(encoding="utf-8"))
-            mount = add_mount(mount, identity["media_name"], Directory(**receipt["archive_directory"]))
-            vehicles.append(Vehicle(root, ir, identity))
-            cars.append((folder, receipt))
-        database = compile_database(args.fh4_db, vehicles, build, strings=args.fh4_strings,
-                                    source_tools=args.source_tools)
-        from . import fh4_audio
-        audio = fh4_audio.compile_fleet(build, vehicles, args.fh4_db, build / "gamedb.sqlite", args.fh4_audio_mapping)
-        if audio:
-            vehicle_ir.write_json(build / "audio.json", audio)
-        mount = presentation_mount(mount,database["presentation"])
-        (build / "zipmanifest.xml").write_bytes(mount)
-        report = integrated_report(args.fh4_db, args.fh4_manifest, args.fh4_materials, build, mount, cars)
-        vehicle_ir.write_json(build / "validation.json", report)
-        build.rename(out)
+        from . import adapters
+        undo = adapters.install(getattr(args, "adapter", "native"), {ir["vehicle"]["source_game"] for _, ir in choices},
+                                adapters.parse_options(getattr(args, "adapter_option", None)))
+        try:
+            names = [ir["vehicle"]["media_name"].casefold() for _, ir in choices]
+            if len(set(names)) != len(names):
+                raise ValueError("Fleet contains duplicate source MediaNames")
+            vehicles, cars = [], []
+            mount = args.fh4_manifest.read_bytes()
+            for root, ir in sorted(choices, key=lambda item: item[1]["vehicle"]["media_name"].casefold()):
+                name = vehicle_ir.media_name(ir["vehicle"]["media_name"])
+                folder = build / "cars" / name
+                folder.mkdir(parents=True)
+                identity = fh4.build(root, ir, folder, args.registry, args.fh4_db,
+                                     args.fh4_manifest, args.fh4_materials, catalogue=False)
+                receipt = json.loads((folder / "build.json").read_text(encoding="utf-8"))
+                mount = add_mount(mount, identity["media_name"], Directory(**receipt["archive_directory"]))
+                vehicles.append(Vehicle(root, ir, identity))
+                cars.append((folder, receipt))
+            database = compile_database(args.fh4_db, vehicles, build, strings=args.fh4_strings,
+                                        source_tools=args.source_tools)
+            from . import fh4_audio
+            audio = fh4_audio.compile_fleet(build, vehicles, args.fh4_db, build / "gamedb.sqlite", args.fh4_audio_mapping)
+            if audio:
+                vehicle_ir.write_json(build / "audio.json", audio)
+            mount = presentation_mount(mount,database["presentation"])
+            (build / "zipmanifest.xml").write_bytes(mount)
+            report = integrated_report(args.fh4_db, args.fh4_manifest, args.fh4_materials, build, mount, cars)
+            vehicle_ir.write_json(build / "validation.json", report)
+            build.rename(out)
+        finally:
+            undo()
     print(f"{len(report['cars'])} cars compiled into one native GameDB and ZIP manifest at {out}")
     print(f"Installable: {str(report['installable']).lower()}")
 
@@ -209,6 +215,10 @@ def main(argv=None):
     fleet_parser.add_argument("--source-tools", type=Path, default=DEFAULT_DSF, help="Local XDS decoder checkout")
     fleet_parser.add_argument("--fh4-audio-mapping", type=Path,
                               help="Stock media/audio/cars/CarEngineEventMapping.xml: adds the cars' FM4 engine sound")
+    fleet_parser.add_argument("--adapter", default="native", choices=("native", "fm2", "fm3"),
+                              help="Source-game adapter (expanded_garage.adapters); every IR must be of that game")
+    fleet_parser.add_argument("--adapter-option", action="append", default=[], metavar="KEY=VALUE",
+                              help="Adapter input, e.g. dash_media=<folder>, dash_media_sha256=<digest>")
     target_args(fleet_parser)
     fleet_parser.set_defaults(run=fleet)
     from . import fm6, fm7

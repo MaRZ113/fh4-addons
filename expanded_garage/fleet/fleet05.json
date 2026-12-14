@@ -1,0 +1,4113 @@
+{
+ "schema": "expanded-garage-fleet-registry",
+ "version": 1,
+ "label": "fleet05",
+ "roots": {
+  "repo": "C:/Forza_Research",
+  "waves": "F:/Forza_Folder/.scratch/waves",
+  "scratch": "F:/Forza_Folder/.scratch"
+ },
+ "groups": {
+  "wave-fm4": {
+   "kind": "wave",
+   "adapter": "native",
+   "id_registry": "{repo}/.scratch/waves/install-wave-fm4/registry.sqlite",
+   "baseline": {
+    "db": "{repo}/.scratch/waves/install-wave-fm4/preimages/base.sqlite",
+    "manifest": "{repo}/.scratch/waves/install-wave-fm4/preimages/base.xml",
+    "strings": "{repo}/.scratch/waves/install-wave-fm4/preimages/EN.zip",
+    "audio_mapping": "{repo}/.scratch/waves/install-wave-fm4/preimages/CarEngineEventMapping.xml"
+   },
+   "env": {
+    "EXPANDED_GARAGE_CACHE": "{waves}/cache"
+   },
+   "cars": [
+    {
+     "source_key": "fm4:acu_26_arx01b_08",
+     "source_game": "fm4",
+     "source_id": 1027,
+     "car_id": 12011,
+     "media_name": "EG_ACU_26_ARX01b_08",
+     "ir": "{repo}/.scratch/waves/fm4/ACU_26_ARX01b_08/ir"
+    },
+    {
+     "source_key": "fm4:acu_66_arx02a_09",
+     "source_game": "fm4",
+     "source_id": 1156,
+     "car_id": 12015,
+     "media_name": "EG_ACU_66_ARX02a_09",
+     "ir": "{repo}/.scratch/waves/fm4/ACU_66_ARX02a_09/ir"
+    },
+    {
+     "source_key": "fm4:acu_66_jharx02a_09",
+     "source_game": "fm4",
+     "source_id": 1289,
+     "car_id": 12016,
+     "media_name": "EG_ACU_66_JHARX02a_09",
+     "ir": "{repo}/.scratch/waves/fm4/ACU_66_JHARX02a_09/ir"
+    },
+    {
+     "source_key": "fm4:acu_nsx_05",
+     "source_game": "fm4",
+     "source_id": 407,
+     "car_id": 12017,
+     "media_name": "EG_ACU_NSX_05",
+     "ir": "{repo}/.scratch/waves/fm4/ACU_NSX_05/ir"
+    },
+    {
+     "source_key": "fm4:acu_nsx_97",
+     "source_game": "fm4",
+     "source_id": 408,
+     "car_id": 12018,
+     "media_name": "EG_ACU_NSX_97",
+     "ir": "{repo}/.scratch/waves/fm4/ACU_NSX_97/ir"
+    },
+    {
+     "source_key": "fm4:acu_tsx_10",
+     "source_game": "fm4",
+     "source_id": 1198,
+     "car_id": 12019,
+     "media_name": "EG_ACU_TSX_10",
+     "ir": "{repo}/.scratch/waves/fm4/ACU_TSX_10/ir"
+    },
+    {
+     "source_key": "fm4:alf_mito_09",
+     "source_game": "fm4",
+     "source_id": 1080,
+     "car_id": 12020,
+     "media_name": "EG_ALF_Mito_09",
+     "ir": "{repo}/.scratch/waves/fm4/ALF_Mito_09/ir"
+    },
+    {
+     "source_key": "fm4:ast_007_amrlola_09",
+     "source_game": "fm4",
+     "source_id": 1182,
+     "car_id": 12021,
+     "media_name": "EG_AST_007_AMRLola_09",
+     "ir": "{repo}/.scratch/waves/fm4/AST_007_AMRLola_09/ir"
+    },
+    {
+     "source_key": "fm4:ast_009_amrone_11",
+     "source_game": "fm4",
+     "source_id": 1452,
+     "car_id": 12022,
+     "media_name": "EG_AST_009_AMROne_11",
+     "ir": "{repo}/.scratch/waves/fm4/AST_009_AMROne_11/ir"
+    },
+    {
+     "source_key": "fm4:ast_009_dbr9_08",
+     "source_game": "fm4",
+     "source_id": 1106,
+     "car_id": 12023,
+     "media_name": "EG_AST_009_DBR9_08",
+     "ir": "{repo}/.scratch/waves/fm4/AST_009_DBR9_08/ir"
+    },
+    {
+     "source_key": "fm4:ast_6_amrlola_11",
+     "source_game": "fm4",
+     "source_id": 1444,
+     "car_id": 12024,
+     "media_name": "EG_AST_6_AMRLola_11",
+     "ir": "{repo}/.scratch/waves/fm4/AST_6_AMRLola_11/ir"
+    },
+    {
+     "source_key": "fm4:ast_cygnet_11",
+     "source_game": "fm4",
+     "source_id": 1475,
+     "car_id": 12025,
+     "media_name": "EG_AST_Cygnet_11",
+     "ir": "{repo}/.scratch/waves/fm4/AST_Cygnet_11/ir"
+    },
+    {
+     "source_key": "fm4:ast_db7zagato_03",
+     "source_game": "fm4",
+     "source_id": 1566,
+     "car_id": 12026,
+     "media_name": "EG_AST_DB7Zagato_03",
+     "ir": "{repo}/.scratch/waves/fm4/AST_DB7Zagato_03/ir"
+    },
+    {
+     "source_key": "fm4:ast_db9_05",
+     "source_game": "fm4",
+     "source_id": 322,
+     "car_id": 12027,
+     "media_name": "EG_AST_DB9_05",
+     "ir": "{repo}/.scratch/waves/fm4/AST_DB9_05/ir"
+    },
+    {
+     "source_key": "fm4:ast_rapide_10",
+     "source_game": "fm4",
+     "source_id": 1199,
+     "car_id": 12028,
+     "media_name": "EG_AST_Rapide_10",
+     "ir": "{repo}/.scratch/waves/fm4/AST_Rapide_10/ir"
+    },
+    {
+     "source_key": "fm4:ast_v12vantage_10",
+     "source_game": "fm4",
+     "source_id": 1205,
+     "car_id": 12029,
+     "media_name": "EG_AST_V12Vantage_10",
+     "ir": "{repo}/.scratch/waves/fm4/AST_V12Vantage_10/ir"
+    },
+    {
+     "source_key": "fm4:ast_vanquish_01",
+     "source_game": "fm4",
+     "source_id": 479,
+     "car_id": 12030,
+     "media_name": "EG_AST_Vanquish_01",
+     "ir": "{repo}/.scratch/waves/fm4/AST_Vanquish_01/ir"
+    },
+    {
+     "source_key": "fm4:aud_14_r10_10",
+     "source_game": "fm4",
+     "source_id": 1400,
+     "car_id": 12031,
+     "media_name": "EG_AUD_14_R10_10",
+     "ir": "{repo}/.scratch/waves/fm4/AUD_14_R10_10/ir"
+    },
+    {
+     "source_key": "fm4:aud_2_a4_11",
+     "source_game": "fm4",
+     "source_id": 1467,
+     "car_id": 12032,
+     "media_name": "EG_AUD_2_A4_11",
+     "ir": "{repo}/.scratch/waves/fm4/AUD_2_A4_11/ir"
+    },
+    {
+     "source_key": "fm4:aud_2_r10_08",
+     "source_game": "fm4",
+     "source_id": 1144,
+     "car_id": 12033,
+     "media_name": "EG_AUD_2_R10_08",
+     "ir": "{repo}/.scratch/waves/fm4/AUD_2_R10_08/ir"
+    },
+    {
+     "source_key": "fm4:aud_2_r15tdi_09",
+     "source_game": "fm4",
+     "source_id": 1183,
+     "car_id": 12034,
+     "media_name": "EG_AUD_2_R15TDI_09",
+     "ir": "{repo}/.scratch/waves/fm4/AUD_2_R15TDI_09/ir"
+    },
+    {
+     "source_key": "fm4:aud_3_r18tdi_11",
+     "source_game": "fm4",
+     "source_id": 1456,
+     "car_id": 12035,
+     "media_name": "EG_AUD_3_R18TDI_11",
+     "ir": "{repo}/.scratch/waves/fm4/AUD_3_R18TDI_11/ir"
+    },
+    {
+     "source_key": "fm4:aud_8_ttr_04",
+     "source_game": "fm4",
+     "source_id": 470,
+     "car_id": 12036,
+     "media_name": "EG_AUD_8_TTR_04",
+     "ir": "{repo}/.scratch/waves/fm4/AUD_8_TTR_04/ir"
+    },
+    {
+     "source_key": "fm4:aud_r8_08",
+     "source_game": "fm4",
+     "source_id": 1002,
+     "car_id": 12037,
+     "media_name": "EG_AUD_R8_08",
+     "ir": "{repo}/.scratch/waves/fm4/AUD_R8_08/ir"
+    },
+    {
+     "source_key": "fm4:aud_r8lms_09",
+     "source_game": "fm4",
+     "source_id": 1200,
+     "car_id": 12038,
+     "media_name": "EG_AUD_R8LMS_09",
+     "ir": "{repo}/.scratch/waves/fm4/AUD_R8LMS_09/ir"
+    },
+    {
+     "source_key": "fm4:aud_s4_00",
+     "source_game": "fm4",
+     "source_id": 429,
+     "car_id": 12039,
+     "media_name": "EG_AUD_S4_00",
+     "ir": "{repo}/.scratch/waves/fm4/AUD_S4_00/ir"
+    },
+    {
+     "source_key": "fm4:aud_s4_10",
+     "source_game": "fm4",
+     "source_id": 1169,
+     "car_id": 12127,
+     "media_name": "EG_AUD_S4_10",
+     "ir": "{repo}/.scratch/waves/fm4/AUD_S4_10/ir"
+    },
+    {
+     "source_key": "fm4:aud_s5_dlc",
+     "source_game": "fm4",
+     "source_id": 1010,
+     "car_id": 12128,
+     "media_name": "EG_AUD_S5_DLC",
+     "ir": "{repo}/.scratch/waves/fm4/AUD_S5_DLC/ir"
+    },
+    {
+     "source_key": "fm4:aud_tt_04",
+     "source_game": "fm4",
+     "source_id": 469,
+     "car_id": 12129,
+     "media_name": "EG_AUD_TT_04",
+     "ir": "{repo}/.scratch/waves/fm4/AUD_TT_04/ir"
+    },
+    {
+     "source_key": "fm4:aud_tt_07",
+     "source_game": "fm4",
+     "source_id": 1008,
+     "car_id": 12130,
+     "media_name": "EG_AUD_TT_07",
+     "ir": "{repo}/.scratch/waves/fm4/AUD_TT_07/ir"
+    },
+    {
+     "source_key": "fm4:ben_continental_04",
+     "source_game": "fm4",
+     "source_id": 307,
+     "car_id": 12131,
+     "media_name": "EG_BEN_Continental_04",
+     "ir": "{repo}/.scratch/waves/fm4/BEN_Continental_04/ir"
+    },
+    {
+     "source_key": "fm4:ben_continentalss_10",
+     "source_game": "fm4",
+     "source_id": 1232,
+     "car_id": 12132,
+     "media_name": "EG_BEN_ContinentalSS_10",
+     "ir": "{repo}/.scratch/waves/fm4/BEN_ContinentalSS_10/ir"
+    },
+    {
+     "source_key": "fm4:ben_pmcontinental_11",
+     "source_game": "fm4",
+     "source_id": 1492,
+     "car_id": 12133,
+     "media_name": "EG_BEN_PMContinental_11",
+     "ir": "{repo}/.scratch/waves/fm4/BEN_PMContinental_11/ir"
+    },
+    {
+     "source_key": "fm4:ber_mantide_10",
+     "source_game": "fm4",
+     "source_id": 1242,
+     "car_id": 12134,
+     "media_name": "EG_BER_Mantide_10",
+     "ir": "{repo}/.scratch/waves/fm4/BER_Mantide_10/ir"
+    },
+    {
+     "source_key": "fm4:bmw_135icoupe_09",
+     "source_game": "fm4",
+     "source_id": 1078,
+     "car_id": 12135,
+     "media_name": "EG_BMW_135iCoupe_09",
+     "ir": "{repo}/.scratch/waves/fm4/BMW_135iCoupe_09/ir"
+    },
+    {
+     "source_key": "fm4:bmw_2_m3gtr_05",
+     "source_game": "fm4",
+     "source_id": 499,
+     "car_id": 12136,
+     "media_name": "EG_BMW_2_M3GTR_05",
+     "ir": "{repo}/.scratch/waves/fm4/BMW_2_M3GTR_05/ir"
+    },
+    {
+     "source_key": "fm4:bmw_30csl_71",
+     "source_game": "fm4",
+     "source_id": 1012,
+     "car_id": 12137,
+     "media_name": "EG_BMW_30CSL_71",
+     "ir": "{repo}/.scratch/waves/fm4/BMW_30CSL_71/ir"
+    },
+    {
+     "source_key": "fm4:bmw_79_m3gt2_10",
+     "source_game": "fm4",
+     "source_id": 1342,
+     "car_id": 12138,
+     "media_name": "EG_BMW_79_M3GT2_10",
+     "ir": "{repo}/.scratch/waves/fm4/BMW_79_M3GT2_10/ir"
+    },
+    {
+     "source_key": "fm4:bmw_m1design_81",
+     "source_game": "fm4",
+     "source_id": 1502,
+     "car_id": 12139,
+     "media_name": "EG_BMW_M1Design_81",
+     "ir": "{repo}/.scratch/waves/fm4/BMW_M1Design_81/ir"
+    },
+    {
+     "source_key": "fm4:bmw_m3design_08",
+     "source_game": "fm4",
+     "source_id": 1504,
+     "car_id": 12140,
+     "media_name": "EG_BMW_M3Design_08",
+     "ir": "{repo}/.scratch/waves/fm4/BMW_M3Design_08/ir"
+    },
+    {
+     "source_key": "fm4:bmw_m5design_12",
+     "source_game": "fm4",
+     "source_id": 1503,
+     "car_id": 12141,
+     "media_name": "EG_BMW_M5Design_12",
+     "ir": "{repo}/.scratch/waves/fm4/BMW_M5Design_12/ir"
+    },
+    {
+     "source_key": "fm4:bmw_m6design_10",
+     "source_game": "fm4",
+     "source_id": 1505,
+     "car_id": 12142,
+     "media_name": "EG_BMW_M6Design_10",
+     "ir": "{repo}/.scratch/waves/fm4/BMW_M6Design_10/ir"
+    },
+    {
+     "source_key": "fm4:bmw_x6m_10",
+     "source_game": "fm4",
+     "source_id": 1238,
+     "car_id": 12143,
+     "media_name": "EG_BMW_X6M_10",
+     "ir": "{repo}/.scratch/waves/fm4/BMW_X6M_10/ir"
+    },
+    {
+     "source_key": "fm4:bmw_z4design_08",
+     "source_game": "fm4",
+     "source_id": 1506,
+     "car_id": 12144,
+     "media_name": "EG_BMW_Z4Design_08",
+     "ir": "{repo}/.scratch/waves/fm4/BMW_Z4Design_08/ir"
+    },
+    {
+     "source_key": "fm4:bmw_z4gt3_10",
+     "source_game": "fm4",
+     "source_id": 1316,
+     "car_id": 12145,
+     "media_name": "EG_BMW_Z4GT3_10",
+     "ir": "{repo}/.scratch/waves/fm4/BMW_Z4GT3_10/ir"
+    },
+    {
+     "source_key": "fm4:bug_veyron_09",
+     "source_game": "fm4",
+     "source_id": 1119,
+     "car_id": 12146,
+     "media_name": "EG_BUG_Veyron_09",
+     "ir": "{repo}/.scratch/waves/fm4/BUG_Veyron_09/ir"
+    },
+    {
+     "source_key": "fm4:cad_6_lmp_02",
+     "source_game": "fm4",
+     "source_id": 507,
+     "car_id": 12147,
+     "media_name": "EG_CAD_6_LMP_02",
+     "ir": "{repo}/.scratch/waves/fm4/CAD_6_LMP_02/ir"
+    },
+    {
+     "source_key": "fm4:cad_ctsv_04",
+     "source_game": "fm4",
+     "source_id": 321,
+     "car_id": 12148,
+     "media_name": "EG_CAD_CTSV_04",
+     "ir": "{repo}/.scratch/waves/fm4/CAD_CTSV_04/ir"
+    },
+    {
+     "source_key": "fm4:cad_ctsv_09",
+     "source_game": "fm4",
+     "source_id": 1036,
+     "car_id": 12149,
+     "media_name": "EG_CAD_CTSV_09",
+     "ir": "{repo}/.scratch/waves/fm4/CAD_CTSV_09/ir"
+    },
+    {
+     "source_key": "fm4:che_2_montecarloss_11",
+     "source_game": "fm4",
+     "source_id": 1473,
+     "car_id": 12150,
+     "media_name": "EG_CHE_2_MonteCarloSS_11",
+     "ir": "{repo}/.scratch/waves/fm4/CHE_2_MonteCarloSS_11/ir"
+    },
+    {
+     "source_key": "fm4:che_3_corvettec5r_04",
+     "source_game": "fm4",
+     "source_id": 508,
+     "car_id": 12151,
+     "media_name": "EG_CHE_3_CorvetteC5R_04",
+     "ir": "{repo}/.scratch/waves/fm4/CHE_3_CorvetteC5R_04/ir"
+    },
+    {
+     "source_key": "fm4:che_4_corvettec6r_06",
+     "source_game": "fm4",
+     "source_id": 509,
+     "car_id": 12152,
+     "media_name": "EG_CHE_4_CorvetteC6R_06",
+     "ir": "{repo}/.scratch/waves/fm4/CHE_4_CorvetteC6R_06/ir"
+    },
+    {
+     "source_key": "fm4:che_camaross_10",
+     "source_game": "fm4",
+     "source_id": 1116,
+     "car_id": 12153,
+     "media_name": "EG_CHE_CamaroSS_10",
+     "ir": "{repo}/.scratch/waves/fm4/CHE_CamaroSS_10/ir"
+    },
+    {
+     "source_key": "fm4:che_camaroz28_69",
+     "source_game": "fm4",
+     "source_id": 290,
+     "car_id": 12154,
+     "media_name": "EG_CHE_CamaroZ28_69",
+     "ir": "{repo}/.scratch/waves/fm4/CHE_CamaroZ28_69/ir"
+    },
+    {
+     "source_key": "fm4:che_cobaltss_10",
+     "source_game": "fm4",
+     "source_id": 1305,
+     "car_id": 12155,
+     "media_name": "EG_CHE_CobaltSS_10",
+     "ir": "{repo}/.scratch/waves/fm4/CHE_CobaltSS_10/ir"
+    },
+    {
+     "source_key": "fm4:che_corvair_69",
+     "source_game": "fm4",
+     "source_id": 1476,
+     "car_id": 12156,
+     "media_name": "EG_CHE_Corvair_69",
+     "ir": "{repo}/.scratch/waves/fm4/CHE_Corvair_69/ir"
+    },
+    {
+     "source_key": "fm4:che_corvettegrandsport_96",
+     "source_game": "fm4",
+     "source_id": 310,
+     "car_id": 12157,
+     "media_name": "EG_CHE_CorvetteGrandSport_96",
+     "ir": "{repo}/.scratch/waves/fm4/CHE_CorvetteGrandSport_96/ir"
+    },
+    {
+     "source_key": "fm4:che_corvettegs_10",
+     "source_game": "fm4",
+     "source_id": 1170,
+     "car_id": 12158,
+     "media_name": "EG_CHE_CorvetteGS_10",
+     "ir": "{repo}/.scratch/waves/fm4/CHE_CorvetteGS_10/ir"
+    },
+    {
+     "source_key": "fm4:che_corvettez06_06",
+     "source_game": "fm4",
+     "source_id": 313,
+     "car_id": 12159,
+     "media_name": "EG_CHE_CorvetteZ06_06",
+     "ir": "{repo}/.scratch/waves/fm4/CHE_CorvetteZ06_06/ir"
+    },
+    {
+     "source_key": "fm4:che_spark_11",
+     "source_game": "fm4",
+     "source_id": 1356,
+     "car_id": 12160,
+     "media_name": "EG_CHE_Spark_11",
+     "ir": "{repo}/.scratch/waves/fm4/CHE_Spark_11/ir"
+    },
+    {
+     "source_key": "fm4:che_volt_11",
+     "source_game": "fm4",
+     "source_id": 1373,
+     "car_id": 12161,
+     "media_name": "EG_CHE_Volt_11",
+     "ir": "{repo}/.scratch/waves/fm4/CHE_Volt_11/ir"
+    },
+    {
+     "source_key": "fm4:chr_300c_08",
+     "source_game": "fm4",
+     "source_id": 1031,
+     "car_id": 12162,
+     "media_name": "EG_CHR_300C_08",
+     "ir": "{repo}/.scratch/waves/fm4/CHR_300C_08/ir"
+    },
+    {
+     "source_key": "fm4:chr_crossfire_06",
+     "source_game": "fm4",
+     "source_id": 318,
+     "car_id": 12163,
+     "media_name": "EG_CHR_Crossfire_06",
+     "ir": "{repo}/.scratch/waves/fm4/CHR_Crossfire_06/ir"
+    },
+    {
+     "source_key": "fm4:cit_c1_11",
+     "source_game": "fm4",
+     "source_id": 1357,
+     "car_id": 12164,
+     "media_name": "EG_CIT_C1_11",
+     "ir": "{repo}/.scratch/waves/fm4/CIT_C1_11/ir"
+    },
+    {
+     "source_key": "fm4:cit_c4vts_09",
+     "source_game": "fm4",
+     "source_id": 1102,
+     "car_id": 12165,
+     "media_name": "EG_CIT_C4VTS_09",
+     "ir": "{repo}/.scratch/waves/fm4/CIT_C4VTS_09/ir"
+    },
+    {
+     "source_key": "fm4:cit_ds3_11",
+     "source_game": "fm4",
+     "source_id": 1223,
+     "car_id": 12166,
+     "media_name": "EG_CIT_DS3_11",
+     "ir": "{repo}/.scratch/waves/fm4/CIT_DS3_11/ir"
+    },
+    {
+     "source_key": "fm4:cit_ds4_11",
+     "source_game": "fm4",
+     "source_id": 1421,
+     "car_id": 12167,
+     "media_name": "EG_CIT_DS4_11",
+     "ir": "{repo}/.scratch/waves/fm4/CIT_DS4_11/ir"
+    },
+    {
+     "source_key": "fm4:del_dmc12_82",
+     "source_game": "fm4",
+     "source_id": 1270,
+     "car_id": 12168,
+     "media_name": "EG_DEL_DMC12_82",
+     "ir": "{repo}/.scratch/waves/fm4/DEL_DMC12_82/ir"
+    },
+    {
+     "source_key": "fm4:det_pantera_71",
+     "source_game": "fm4",
+     "source_id": 1279,
+     "car_id": 12169,
+     "media_name": "EG_DET_Pantera_71",
+     "ir": "{repo}/.scratch/waves/fm4/DET_Pantera_71/ir"
+    },
+    {
+     "source_key": "fm4:dod_126_vipergtsr_03",
+     "source_game": "fm4",
+     "source_id": 515,
+     "car_id": 12170,
+     "media_name": "EG_DOD_126_ViperGTSR_03",
+     "ir": "{repo}/.scratch/waves/fm4/DOD_126_ViperGTSR_03/ir"
+    },
+    {
+     "source_key": "fm4:dod_2_vipercc_08",
+     "source_game": "fm4",
+     "source_id": 1138,
+     "car_id": 12171,
+     "media_name": "EG_DOD_2_ViperCC_08",
+     "ir": "{repo}/.scratch/waves/fm4/DOD_2_ViperCC_08/ir"
+    },
+    {
+     "source_key": "fm4:dod_91_vipergtsr_00",
+     "source_game": "fm4",
+     "source_id": 1145,
+     "car_id": 12172,
+     "media_name": "EG_DOD_91_ViperGTSR_00",
+     "ir": "{repo}/.scratch/waves/fm4/DOD_91_ViperGTSR_00/ir"
+    },
+    {
+     "source_key": "fm4:dod_challengersrt8_09",
+     "source_game": "fm4",
+     "source_id": 1035,
+     "car_id": 12173,
+     "media_name": "EG_DOD_ChallengerSRT8_09",
+     "ir": "{repo}/.scratch/waves/fm4/DOD_ChallengerSRT8_09/ir"
+    },
+    {
+     "source_key": "fm4:dod_chargersrt8_06",
+     "source_game": "fm4",
+     "source_id": 298,
+     "car_id": 12174,
+     "media_name": "EG_DOD_ChargerSRT8_06",
+     "ir": "{repo}/.scratch/waves/fm4/DOD_ChargerSRT8_06/ir"
+    },
+    {
+     "source_key": "fm4:dod_rampagechallenger_11",
+     "source_game": "fm4",
+     "source_id": 1495,
+     "car_id": 12175,
+     "media_name": "EG_DOD_RampageChallenger_11",
+     "ir": "{repo}/.scratch/waves/fm4/DOD_RampageChallenger_11/ir"
+    },
+    {
+     "source_key": "fm4:dod_ramsrt10_06",
+     "source_game": "fm4",
+     "source_id": 1052,
+     "car_id": 12176,
+     "media_name": "EG_DOD_RamSRT10_06",
+     "ir": "{repo}/.scratch/waves/fm4/DOD_RamSRT10_06/ir"
+    },
+    {
+     "source_key": "fm4:dod_stealthturbo_96",
+     "source_game": "fm4",
+     "source_id": 457,
+     "car_id": 12177,
+     "media_name": "EG_DOD_StealthTurbo_96",
+     "ir": "{repo}/.scratch/waves/fm4/DOD_StealthTurbo_96/ir"
+    },
+    {
+     "source_key": "fm4:dod_vipercc_03",
+     "source_game": "fm4",
+     "source_id": 482,
+     "car_id": 12178,
+     "media_name": "EG_DOD_ViperCC_03",
+     "ir": "{repo}/.scratch/waves/fm4/DOD_ViperCC_03/ir"
+    },
+    {
+     "source_key": "fm4:dod_vipersrt10_03",
+     "source_game": "fm4",
+     "source_id": 484,
+     "car_id": 12179,
+     "media_name": "EG_DOD_ViperSRT10_03",
+     "ir": "{repo}/.scratch/waves/fm4/DOD_ViperSRT10_03/ir"
+    },
+    {
+     "source_key": "fm4:fer_360_99",
+     "source_game": "fm4",
+     "source_id": 254,
+     "car_id": 12180,
+     "media_name": "EG_FER_360_99",
+     "ir": "{repo}/.scratch/waves/fm4/FER_360_99/ir"
+    },
+    {
+     "source_key": "fm4:fer_458challenge_11",
+     "source_game": "fm4",
+     "source_id": 1390,
+     "car_id": 12181,
+     "media_name": "EG_FER_458Challenge_11",
+     "ir": "{repo}/.scratch/waves/fm4/FER_458Challenge_11/ir"
+    },
+    {
+     "source_key": "fm4:fer_599_06",
+     "source_game": "fm4",
+     "source_id": 1003,
+     "car_id": 12182,
+     "media_name": "EG_FER_599_06",
+     "ir": "{repo}/.scratch/waves/fm4/FER_599_06/ir"
+    },
+    {
+     "source_key": "fm4:fer_62_f430gt_06",
+     "source_game": "fm4",
+     "source_id": 588,
+     "car_id": 12183,
+     "media_name": "EG_FER_62_F430GT_06",
+     "ir": "{repo}/.scratch/waves/fm4/FER_62_F430GT_06/ir"
+    },
+    {
+     "source_key": "fm4:fer_89_f430gt_10",
+     "source_game": "fm4",
+     "source_id": 1401,
+     "car_id": 12184,
+     "media_name": "EG_FER_89_F430GT_10",
+     "ir": "{repo}/.scratch/waves/fm4/FER_89_F430GT_10/ir"
+    },
+    {
+     "source_key": "fm4:fer_90_f430gt_08",
+     "source_game": "fm4",
+     "source_id": 1143,
+     "car_id": 12185,
+     "media_name": "EG_FER_90_F430GT_08",
+     "ir": "{repo}/.scratch/waves/fm4/FER_90_F430GT_08/ir"
+    },
+    {
+     "source_key": "fm4:fer_f430_04",
+     "source_game": "fm4",
+     "source_id": 341,
+     "car_id": 12186,
+     "media_name": "EG_FER_F430_04",
+     "ir": "{repo}/.scratch/waves/fm4/FER_F430_04/ir"
+    },
+    {
+     "source_key": "fm4:fia_coupe_00",
+     "source_game": "fm4",
+     "source_id": 1442,
+     "car_id": 12187,
+     "media_name": "EG_FIA_Coupe_00",
+     "ir": "{repo}/.scratch/waves/fm4/FIA_Coupe_00/ir"
+    },
+    {
+     "source_key": "fm4:for_1_fusion_11",
+     "source_game": "fm4",
+     "source_id": 1472,
+     "car_id": 12188,
+     "media_name": "EG_FOR_1_Fusion_11",
+     "ir": "{repo}/.scratch/waves/fm4/FOR_1_Fusion_11/ir"
+    },
+    {
+     "source_key": "fm4:for_40_gtr_09",
+     "source_game": "fm4",
+     "source_id": 1222,
+     "car_id": 12189,
+     "media_name": "EG_FOR_40_GTR_09",
+     "ir": "{repo}/.scratch/waves/fm4/FOR_40_GTR_09/ir"
+    },
+    {
+     "source_key": "fm4:for_focusst_06",
+     "source_game": "fm4",
+     "source_id": 616,
+     "car_id": 12190,
+     "media_name": "EG_FOR_FocusST_06",
+     "ir": "{repo}/.scratch/waves/fm4/FOR_FocusST_06/ir"
+    },
+    {
+     "source_key": "fm4:for_fusionsport_10",
+     "source_game": "fm4",
+     "source_id": 1258,
+     "car_id": 12191,
+     "media_name": "EG_FOR_FusionSport_10",
+     "ir": "{repo}/.scratch/waves/fm4/FOR_FusionSport_10/ir"
+    },
+    {
+     "source_key": "fm4:for_mustanggt_05",
+     "source_game": "fm4",
+     "source_id": 406,
+     "car_id": 12192,
+     "media_name": "EG_FOR_MustangGT_05",
+     "ir": "{repo}/.scratch/waves/fm4/FOR_MustangGT_05/ir"
+    },
+    {
+     "source_key": "fm4:for_pinto_71",
+     "source_game": "fm4",
+     "source_id": 1464,
+     "car_id": 12193,
+     "media_name": "EG_FOR_Pinto_71",
+     "ir": "{repo}/.scratch/waves/fm4/FOR_Pinto_71/ir"
+    },
+    {
+     "source_key": "fm4:for_shelbygt500_10",
+     "source_game": "fm4",
+     "source_id": 1185,
+     "car_id": 12194,
+     "media_name": "EG_FOR_ShelbyGT500_10",
+     "ir": "{repo}/.scratch/waves/fm4/FOR_ShelbyGT500_10/ir"
+    },
+    {
+     "source_key": "fm4:for_thunderbird_57",
+     "source_game": "fm4",
+     "source_id": 1283,
+     "car_id": 12195,
+     "media_name": "EG_FOR_Thunderbird_57",
+     "ir": "{repo}/.scratch/waves/fm4/FOR_Thunderbird_57/ir"
+    },
+    {
+     "source_key": "fm4:hon_18_nsx_05",
+     "source_game": "fm4",
+     "source_id": 526,
+     "car_id": 12196,
+     "media_name": "EG_HON_18_NSX_05",
+     "ir": "{repo}/.scratch/waves/fm4/HON_18_NSX_05/ir"
+    },
+    {
+     "source_key": "fm4:hon_33_lola_11",
+     "source_game": "fm4",
+     "source_id": 1439,
+     "car_id": 12197,
+     "media_name": "EG_HON_33_Lola_11",
+     "ir": "{repo}/.scratch/waves/fm4/HON_33_Lola_11/ir"
+    },
+    {
+     "source_key": "fm4:hon_civicmugen_04",
+     "source_game": "fm4",
+     "source_id": 400,
+     "car_id": 12198,
+     "media_name": "EG_HON_CivicMugen_04",
+     "ir": "{repo}/.scratch/waves/fm4/HON_CivicMugen_04/ir"
+    },
+    {
+     "source_key": "fm4:hon_civicsi_06",
+     "source_game": "fm4",
+     "source_id": 624,
+     "car_id": 12199,
+     "media_name": "EG_HON_CivicSi_06",
+     "ir": "{repo}/.scratch/waves/fm4/HON_CivicSi_06/ir"
+    },
+    {
+     "source_key": "fm4:hon_civicsi_12",
+     "source_game": "fm4",
+     "source_id": 1423,
+     "car_id": 12200,
+     "media_name": "EG_HON_CivicSi_12",
+     "ir": "{repo}/.scratch/waves/fm4/HON_CivicSi_12/ir"
+    },
+    {
+     "source_key": "fm4:hon_civicsi_99",
+     "source_game": "fm4",
+     "source_id": 301,
+     "car_id": 12201,
+     "media_name": "EG_HON_CivicSi_99",
+     "ir": "{repo}/.scratch/waves/fm4/HON_CivicSi_99/ir"
+    },
+    {
+     "source_key": "fm4:hon_civictypermugen_10",
+     "source_game": "fm4",
+     "source_id": 1201,
+     "car_id": 12202,
+     "media_name": "EG_HON_CivicTypeRMugen_10",
+     "ir": "{repo}/.scratch/waves/fm4/HON_CivicTypeRMugen_10/ir"
+    },
+    {
+     "source_key": "fm4:hon_civicvti_94",
+     "source_game": "fm4",
+     "source_id": 300,
+     "car_id": 12203,
+     "media_name": "EG_HON_CivicVti_94",
+     "ir": "{repo}/.scratch/waves/fm4/HON_CivicVti_94/ir"
+    },
+    {
+     "source_key": "fm4:hon_crxdelsol_95",
+     "source_game": "fm4",
+     "source_id": 319,
+     "car_id": 12204,
+     "media_name": "EG_HON_CRXDelSol_95",
+     "ir": "{repo}/.scratch/waves/fm4/HON_CRXDelSol_95/ir"
+    },
+    {
+     "source_key": "fm4:hon_crz_11",
+     "source_game": "fm4",
+     "source_id": 1339,
+     "car_id": 12205,
+     "media_name": "EG_HON_CRZ_11",
+     "ir": "{repo}/.scratch/waves/fm4/HON_CRZ_11/ir"
+    },
+    {
+     "source_key": "fm4:hon_fitsport_09",
+     "source_game": "fm4",
+     "source_id": 1037,
+     "car_id": 12206,
+     "media_name": "EG_HON_FitSport_09",
+     "ir": "{repo}/.scratch/waves/fm4/HON_FitSport_09/ir"
+    },
+    {
+     "source_key": "fm4:hon_integramugen_02",
+     "source_game": "fm4",
+     "source_id": 401,
+     "car_id": 12207,
+     "media_name": "EG_HON_IntegraMugen_02",
+     "ir": "{repo}/.scratch/waves/fm4/HON_IntegraMugen_02/ir"
+    },
+    {
+     "source_key": "fm4:hon_preludesir_00",
+     "source_game": "fm4",
+     "source_id": 413,
+     "car_id": 12208,
+     "media_name": "EG_HON_PreludeSiR_00",
+     "ir": "{repo}/.scratch/waves/fm4/HON_PreludeSiR_00/ir"
+    },
+    {
+     "source_key": "fm4:hyu_genesiscoupe_10",
+     "source_game": "fm4",
+     "source_id": 1091,
+     "car_id": 12209,
+     "media_name": "EG_HYU_GenesisCoupe_10",
+     "ir": "{repo}/.scratch/waves/fm4/HYU_GenesisCoupe_10/ir"
+    },
+    {
+     "source_key": "fm4:hyu_genesiscoupeforza_10",
+     "source_game": "fm4",
+     "source_id": 1180,
+     "car_id": 12210,
+     "media_name": "EG_HYU_GenesisCoupeForza_10",
+     "ir": "{repo}/.scratch/waves/fm4/HYU_GenesisCoupeForza_10/ir"
+    },
+    {
+     "source_key": "fm4:hyu_genesiscoupermr_10",
+     "source_game": "fm4",
+     "source_id": 1179,
+     "car_id": 12211,
+     "media_name": "EG_HYU_GenesisCoupeRMR_10",
+     "ir": "{repo}/.scratch/waves/fm4/HYU_GenesisCoupeRMR_10/ir"
+    },
+    {
+     "source_key": "fm4:hyu_ix20_11",
+     "source_game": "fm4",
+     "source_id": 1371,
+     "car_id": 12212,
+     "media_name": "EG_HYU_ix20_11",
+     "ir": "{repo}/.scratch/waves/fm4/HYU_ix20_11/ir"
+    },
+    {
+     "source_key": "fm4:hyu_tuscanielisa_03",
+     "source_game": "fm4",
+     "source_id": 478,
+     "car_id": 12213,
+     "media_name": "EG_HYU_TuscaniElisa_03",
+     "ir": "{repo}/.scratch/waves/fm4/HYU_TuscaniElisa_03/ir"
+    },
+    {
+     "source_key": "fm4:hyu_velosterrmr_11",
+     "source_game": "fm4",
+     "source_id": 1528,
+     "car_id": 12214,
+     "media_name": "EG_HYU_VelosterRMR_11",
+     "ir": "{repo}/.scratch/waves/fm4/HYU_VelosterRMR_11/ir"
+    },
+    {
+     "source_key": "fm4:inf_g37sport_08",
+     "source_game": "fm4",
+     "source_id": 1038,
+     "car_id": 12215,
+     "media_name": "EG_INF_G37Sport_08",
+     "ir": "{repo}/.scratch/waves/fm4/INF_G37Sport_08/ir"
+    },
+    {
+     "source_key": "fm4:jag_33_xkr_10",
+     "source_game": "fm4",
+     "source_id": 1235,
+     "car_id": 12216,
+     "media_name": "EG_JAG_33_XKR_10",
+     "ir": "{repo}/.scratch/waves/fm4/JAG_33_XKR_10/ir"
+    },
+    {
+     "source_key": "fm4:jag_xfr_10",
+     "source_game": "fm4",
+     "source_id": 1172,
+     "car_id": 12217,
+     "media_name": "EG_JAG_XFR_10",
+     "ir": "{repo}/.scratch/waves/fm4/JAG_XFR_10/ir"
+    },
+    {
+     "source_key": "fm4:jag_xkrs_09",
+     "source_game": "fm4",
+     "source_id": 1070,
+     "car_id": 12218,
+     "media_name": "EG_JAG_XKRS_09",
+     "ir": "{repo}/.scratch/waves/fm4/JAG_XKRS_09/ir"
+    },
+    {
+     "source_key": "fm4:kia_fortekoup_10",
+     "source_game": "fm4",
+     "source_id": 1259,
+     "car_id": 12219,
+     "media_name": "EG_KIA_ForteKoup_10",
+     "ir": "{repo}/.scratch/waves/fm4/KIA_ForteKoup_10/ir"
+    },
+    {
+     "source_key": "fm4:lam_008_gallardo_11",
+     "source_game": "fm4",
+     "source_id": 1437,
+     "car_id": 12220,
+     "media_name": "EG_LAM_008_Gallardo_11",
+     "ir": "{repo}/.scratch/waves/fm4/LAM_008_Gallardo_11/ir"
+    },
+    {
+     "source_key": "fm4:lam_gallardo_05",
+     "source_game": "fm4",
+     "source_id": 351,
+     "car_id": 12221,
+     "media_name": "EG_LAM_Gallardo_05",
+     "ir": "{repo}/.scratch/waves/fm4/LAM_Gallardo_05/ir"
+    },
+    {
+     "source_key": "fm4:lam_murcielago_05",
+     "source_game": "fm4",
+     "source_id": 403,
+     "car_id": 12222,
+     "media_name": "EG_LAM_Murcielago_05",
+     "ir": "{repo}/.scratch/waves/fm4/LAM_Murcielago_05/ir"
+    },
+    {
+     "source_key": "fm4:lam_murcielagolp640_07",
+     "source_game": "fm4",
+     "source_id": 1017,
+     "car_id": 12223,
+     "media_name": "EG_LAM_MurcielagoLP640_07",
+     "ir": "{repo}/.scratch/waves/fm4/LAM_MurcielagoLP640_07/ir"
+    },
+    {
+     "source_key": "fm4:lam_superleggera_07",
+     "source_game": "fm4",
+     "source_id": 1004,
+     "car_id": 12224,
+     "media_name": "EG_LAM_Superleggera_07",
+     "ir": "{repo}/.scratch/waves/fm4/LAM_Superleggera_07/ir"
+    },
+    {
+     "source_key": "fm4:lex_1_sc430_10",
+     "source_game": "fm4",
+     "source_id": 1406,
+     "car_id": 12225,
+     "media_name": "EG_LEX_1_SC430_10",
+     "ir": "{repo}/.scratch/waves/fm4/LEX_1_SC430_10/ir"
+    },
+    {
+     "source_key": "fm4:lex_ct200h_11",
+     "source_game": "fm4",
+     "source_id": 1366,
+     "car_id": 12226,
+     "media_name": "EG_LEX_CT200h_11",
+     "ir": "{repo}/.scratch/waves/fm4/LEX_CT200h_11/ir"
+    },
+    {
+     "source_key": "fm4:lex_is300_03",
+     "source_game": "fm4",
+     "source_id": 372,
+     "car_id": 12227,
+     "media_name": "EG_LEX_IS300_03",
+     "ir": "{repo}/.scratch/waves/fm4/LEX_IS300_03/ir"
+    },
+    {
+     "source_key": "fm4:lex_is350_06",
+     "source_game": "fm4",
+     "source_id": 373,
+     "car_id": 12228,
+     "media_name": "EG_LEX_IS350_06",
+     "ir": "{repo}/.scratch/waves/fm4/LEX_IS350_06/ir"
+    },
+    {
+     "source_key": "fm4:lex_sc430_02",
+     "source_game": "fm4",
+     "source_id": 436,
+     "car_id": 12229,
+     "media_name": "EG_LEX_SC430_02",
+     "ir": "{repo}/.scratch/waves/fm4/LEX_SC430_02/ir"
+    },
+    {
+     "source_key": "fm4:lin_continental_62",
+     "source_game": "fm4",
+     "source_id": 1586,
+     "car_id": 12230,
+     "media_name": "EG_LIN_Continental_62",
+     "ir": "{repo}/.scratch/waves/fm4/LIN_Continental_62/ir"
+    },
+    {
+     "source_key": "fm4:lot_espritturbo_80",
+     "source_game": "fm4",
+     "source_id": 1334,
+     "car_id": 12231,
+     "media_name": "EG_LOT_EspritTurbo_80",
+     "ir": "{repo}/.scratch/waves/fm4/LOT_EspritTurbo_80/ir"
+    },
+    {
+     "source_key": "fm4:lot_evora_09",
+     "source_game": "fm4",
+     "source_id": 1099,
+     "car_id": 12232,
+     "media_name": "EG_LOT_Evora_09",
+     "ir": "{repo}/.scratch/waves/fm4/LOT_Evora_09/ir"
+    },
+    {
+     "source_key": "fm4:lot_evoratype124_10",
+     "source_game": "fm4",
+     "source_id": 1230,
+     "car_id": 12233,
+     "media_name": "EG_LOT_EvoraType124_10",
+     "ir": "{repo}/.scratch/waves/fm4/LOT_EvoraType124_10/ir"
+    },
+    {
+     "source_key": "fm4:lr_rangerover_08",
+     "source_game": "fm4",
+     "source_id": 1048,
+     "car_id": 12234,
+     "media_name": "EG_LR_RangeRover_08",
+     "ir": "{repo}/.scratch/waves/fm4/LR_RangeRover_08/ir"
+    },
+    {
+     "source_key": "fm4:mas_15_mc12_05",
+     "source_game": "fm4",
+     "source_id": 390,
+     "car_id": 12235,
+     "media_name": "EG_MAS_15_MC12_05",
+     "ir": "{repo}/.scratch/waves/fm4/MAS_15_MC12_05/ir"
+    },
+    {
+     "source_key": "fm4:mas_gransport_06",
+     "source_game": "fm4",
+     "source_id": 317,
+     "car_id": 12236,
+     "media_name": "EG_MAS_GranSport_06",
+     "ir": "{repo}/.scratch/waves/fm4/MAS_GranSport_06/ir"
+    },
+    {
+     "source_key": "fm4:mas_granturismomc_10",
+     "source_game": "fm4",
+     "source_id": 1188,
+     "car_id": 12237,
+     "media_name": "EG_MAS_GranTurismoMC_10",
+     "ir": "{repo}/.scratch/waves/fm4/MAS_GranTurismoMC_10/ir"
+    },
+    {
+     "source_key": "fm4:mas_quattroporte_12",
+     "source_game": "fm4",
+     "source_id": 1497,
+     "car_id": 12238,
+     "media_name": "EG_MAS_Quattroporte_12",
+     "ir": "{repo}/.scratch/waves/fm4/MAS_Quattroporte_12/ir"
+    },
+    {
+     "source_key": "fm4:maz_16_b09_09",
+     "source_game": "fm4",
+     "source_id": 1113,
+     "car_id": 12239,
+     "media_name": "EG_MAZ_16_B09_09",
+     "ir": "{repo}/.scratch/waves/fm4/MAZ_16_B09_09/ir"
+    },
+    {
+     "source_key": "fm4:maz_2_11",
+     "source_game": "fm4",
+     "source_id": 1261,
+     "car_id": 12242,
+     "media_name": "EG_MAZ_2_11",
+     "ir": "{repo}/.scratch/waves/fm4/MAZ_2_11/ir"
+    },
+    {
+     "source_key": "fm4:maz_axelasport_05",
+     "source_game": "fm4",
+     "source_id": 280,
+     "car_id": 12243,
+     "media_name": "EG_MAZ_AxelaSport_05",
+     "ir": "{repo}/.scratch/waves/fm4/MAZ_AxelaSport_05/ir"
+    },
+    {
+     "source_key": "fm4:maz_familiamazdaspeed_01",
+     "source_game": "fm4",
+     "source_id": 388,
+     "car_id": 12246,
+     "media_name": "EG_MAZ_FamiliaMazdaspeed_01",
+     "ir": "{repo}/.scratch/waves/fm4/MAZ_FamiliaMazdaspeed_01/ir"
+    },
+    {
+     "source_key": "fm4:maz_furai_08",
+     "source_game": "fm4",
+     "source_id": 1229,
+     "car_id": 12247,
+     "media_name": "EG_MAZ_Furai_08",
+     "ir": "{repo}/.scratch/waves/fm4/MAZ_Furai_08/ir"
+    },
+    {
+     "source_key": "fm4:maz_mazdaspeed3_09",
+     "source_game": "fm4",
+     "source_id": 1076,
+     "car_id": 12249,
+     "media_name": "EG_MAZ_Mazdaspeed3_09",
+     "ir": "{repo}/.scratch/waves/fm4/MAZ_Mazdaspeed3_09/ir"
+    },
+    {
+     "source_key": "fm4:maz_roadster_07",
+     "source_game": "fm4",
+     "source_id": 626,
+     "car_id": 12256,
+     "media_name": "EG_MAZ_Roadster_07",
+     "ir": "{repo}/.scratch/waves/fm4/MAZ_Roadster_07/ir"
+    },
+    {
+     "source_key": "fm4:maz_roadstermazdaspeed_01",
+     "source_game": "fm4",
+     "source_id": 389,
+     "car_id": 12263,
+     "media_name": "EG_MAZ_RoadsterMazdaspeed_01",
+     "ir": "{repo}/.scratch/waves/fm4/MAZ_RoadsterMazdaspeed_01/ir"
+    },
+    {
+     "source_key": "fm4:mcl_41_mclarenf1gtr_98",
+     "source_game": "fm4",
+     "source_id": 1141,
+     "car_id": 12264,
+     "media_name": "EG_MCL_41_McLarenF1GTR_98",
+     "ir": "{repo}/.scratch/waves/fm4/MCL_41_McLarenF1GTR_98/ir"
+    },
+    {
+     "source_key": "fm4:mcl_43_mclarenf1gtr_97",
+     "source_game": "fm4",
+     "source_id": 501,
+     "car_id": 12265,
+     "media_name": "EG_MCL_43_McLarenF1GTR_97",
+     "ir": "{repo}/.scratch/waves/fm4/MCL_43_McLarenF1GTR_97/ir"
+    },
+    {
+     "source_key": "fm4:mer_1_cclass_11",
+     "source_game": "fm4",
+     "source_id": 1466,
+     "car_id": 12266,
+     "media_name": "EG_MER_1_CClass_11",
+     "ir": "{repo}/.scratch/waves/fm4/MER_1_CClass_11/ir"
+    },
+    {
+     "source_key": "fm4:mer_c63amg_10",
+     "source_game": "fm4",
+     "source_id": 1262,
+     "car_id": 12270,
+     "media_name": "EG_MER_C63AMG_10",
+     "ir": "{repo}/.scratch/waves/fm4/MER_C63AMG_10/ir"
+    },
+    {
+     "source_key": "fm4:mer_cl65amg_10",
+     "source_game": "fm4",
+     "source_id": 1225,
+     "car_id": 12271,
+     "media_name": "EG_MER_CL65AMG_10",
+     "ir": "{repo}/.scratch/waves/fm4/MER_CL65AMG_10/ir"
+    },
+    {
+     "source_key": "fm4:mer_clk55amg_03",
+     "source_game": "fm4",
+     "source_id": 303,
+     "car_id": 12272,
+     "media_name": "EG_MER_CLK55AMG_03",
+     "ir": "{repo}/.scratch/waves/fm4/MER_CLK55AMG_03/ir"
+    },
+    {
+     "source_key": "fm4:mer_e63amg_10",
+     "source_game": "fm4",
+     "source_id": 1236,
+     "car_id": 12275,
+     "media_name": "EG_MER_E63AMG_10",
+     "ir": "{repo}/.scratch/waves/fm4/MER_E63AMG_10/ir"
+    },
+    {
+     "source_key": "fm4:mer_slk55amg_10",
+     "source_game": "fm4",
+     "source_id": 1239,
+     "car_id": 12278,
+     "media_name": "EG_MER_SLK55AMG_10",
+     "ir": "{repo}/.scratch/waves/fm4/MER_SLK55AMG_10/ir"
+    },
+    {
+     "source_key": "fm4:mer_slrstirlingmoss_10",
+     "source_game": "fm4",
+     "source_id": 1174,
+     "car_id": 12279,
+     "media_name": "EG_MER_SLRStirlingMoss_10",
+     "ir": "{repo}/.scratch/waves/fm4/MER_SLRStirlingMoss_10/ir"
+    },
+    {
+     "source_key": "fm4:min_clubman_11",
+     "source_game": "fm4",
+     "source_id": 1349,
+     "car_id": 12280,
+     "media_name": "EG_MIN_Clubman_11",
+     "ir": "{repo}/.scratch/waves/fm4/MIN_Clubman_11/ir"
+    },
+    {
+     "source_key": "fm4:min_coopers_03",
+     "source_game": "fm4",
+     "source_id": 308,
+     "car_id": 12281,
+     "media_name": "EG_MIN_CooperS_03",
+     "ir": "{repo}/.scratch/waves/fm4/MIN_CooperS_03/ir"
+    },
+    {
+     "source_key": "fm4:mit_coltralliart_10",
+     "source_game": "fm4",
+     "source_id": 1263,
+     "car_id": 12282,
+     "media_name": "EG_MIT_ColtRalliart_10",
+     "ir": "{repo}/.scratch/waves/fm4/MIT_ColtRalliart_10/ir"
+    },
+    {
+     "source_key": "fm4:mit_eclipsegt_06",
+     "source_game": "fm4",
+     "source_id": 328,
+     "car_id": 12283,
+     "media_name": "EG_MIT_EclipseGT_06",
+     "ir": "{repo}/.scratch/waves/fm4/MIT_EclipseGT_06/ir"
+    },
+    {
+     "source_key": "fm4:mit_eclipsegts_03",
+     "source_game": "fm4",
+     "source_id": 329,
+     "car_id": 12284,
+     "media_name": "EG_MIT_EclipseGTS_03",
+     "ir": "{repo}/.scratch/waves/fm4/MIT_EclipseGTS_03/ir"
+    },
+    {
+     "source_key": "fm4:mit_fto_98",
+     "source_game": "fm4",
+     "source_id": 349,
+     "car_id": 12285,
+     "media_name": "EG_MIT_FTO_98",
+     "ir": "{repo}/.scratch/waves/fm4/MIT_FTO_98/ir"
+    },
+    {
+     "source_key": "fm4:mit_hks_06",
+     "source_game": "fm4",
+     "source_id": 361,
+     "car_id": 12286,
+     "media_name": "EG_MIT_HKS_06",
+     "ir": "{repo}/.scratch/waves/fm4/MIT_HKS_06/ir"
+    },
+    {
+     "source_key": "fm4:nis_12_gtr_10",
+     "source_game": "fm4",
+     "source_id": 1407,
+     "car_id": 12287,
+     "media_name": "EG_NIS_12_GTR_10",
+     "ir": "{repo}/.scratch/waves/fm4/NIS_12_GTR_10/ir"
+    },
+    {
+     "source_key": "fm4:nis_12_skyline_03",
+     "source_game": "fm4",
+     "source_id": 545,
+     "car_id": 12290,
+     "media_name": "EG_NIS_12_Skyline_03",
+     "ir": "{repo}/.scratch/waves/fm4/NIS_12_Skyline_03/ir"
+    },
+    {
+     "source_key": "fm4:nis_23_gtr_08",
+     "source_game": "fm4",
+     "source_id": 1026,
+     "car_id": 12292,
+     "media_name": "EG_NIS_23_GTR_08",
+     "ir": "{repo}/.scratch/waves/fm4/NIS_23_GTR_08/ir"
+    },
+    {
+     "source_key": "fm4:nis_32_r390gt1_98",
+     "source_game": "fm4",
+     "source_id": 544,
+     "car_id": 12293,
+     "media_name": "EG_NIS_32_R390GT1_98",
+     "ir": "{repo}/.scratch/waves/fm4/NIS_32_R390GT1_98/ir"
+    },
+    {
+     "source_key": "fm4:nis_46_fairladyz_05",
+     "source_game": "fm4",
+     "source_id": 542,
+     "car_id": 12294,
+     "media_name": "EG_NIS_46_FairladyZ_05",
+     "ir": "{repo}/.scratch/waves/fm4/NIS_46_FairladyZ_05/ir"
+    },
+    {
+     "source_key": "fm4:nis_gtrspecv_10",
+     "source_game": "fm4",
+     "source_id": 1128,
+     "car_id": 12295,
+     "media_name": "EG_NIS_GTRSpecV_10",
+     "ir": "{repo}/.scratch/waves/fm4/NIS_GTRSpecV_10/ir"
+    },
+    {
+     "source_key": "fm4:nis_micra_11",
+     "source_game": "fm4",
+     "source_id": 1359,
+     "car_id": 12296,
+     "media_name": "EG_NIS_Micra_11",
+     "ir": "{repo}/.scratch/waves/fm4/NIS_Micra_11/ir"
+    },
+    {
+     "source_key": "fm4:nis_sentra_07",
+     "source_game": "fm4",
+     "source_id": 622,
+     "car_id": 12297,
+     "media_name": "EG_NIS_Sentra_07",
+     "ir": "{repo}/.scratch/waves/fm4/NIS_Sentra_07/ir"
+    },
+    {
+     "source_key": "fm4:nis_skyline350gt_03",
+     "source_game": "fm4",
+     "source_id": 443,
+     "car_id": 12298,
+     "media_name": "EG_NIS_Skyline350GT_03",
+     "ir": "{repo}/.scratch/waves/fm4/NIS_Skyline350GT_03/ir"
+    },
+    {
+     "source_key": "fm4:nis_skylineminesr32_93",
+     "source_game": "fm4",
+     "source_id": 394,
+     "car_id": 12299,
+     "media_name": "EG_NIS_SkylineMinesR32_93",
+     "ir": "{repo}/.scratch/waves/fm4/NIS_SkylineMinesR32_93/ir"
+    },
+    {
+     "source_key": "fm4:nis_skylineminesr34_02",
+     "source_game": "fm4",
+     "source_id": 395,
+     "car_id": 12300,
+     "media_name": "EG_NIS_SkylineMinesR34_02",
+     "ir": "{repo}/.scratch/waves/fm4/NIS_SkylineMinesR34_02/ir"
+    },
+    {
+     "source_key": "fm4:nis_topsecretsilvia_00",
+     "source_game": "fm4",
+     "source_id": 473,
+     "car_id": 12301,
+     "media_name": "EG_NIS_TopSecretSilvia_00",
+     "ir": "{repo}/.scratch/waves/fm4/NIS_TopSecretSilvia_00/ir"
+    },
+    {
+     "source_key": "fm4:nis_versa_09",
+     "source_game": "fm4",
+     "source_id": 1058,
+     "car_id": 12303,
+     "media_name": "EG_NIS_Versa_09",
+     "ir": "{repo}/.scratch/waves/fm4/NIS_Versa_09/ir"
+    },
+    {
+     "source_key": "fm4:ope_5_astrav8_03",
+     "source_game": "fm4",
+     "source_id": 546,
+     "car_id": 12304,
+     "media_name": "EG_OPE_5_AstraV8_03",
+     "ir": "{repo}/.scratch/waves/fm4/OPE_5_AstraV8_03/ir"
+    },
+    {
+     "source_key": "fm4:ope_speedster_04",
+     "source_game": "fm4",
+     "source_id": 451,
+     "car_id": 12305,
+     "media_name": "EG_OPE_Speedster_04",
+     "ir": "{repo}/.scratch/waves/fm4/OPE_Speedster_04/ir"
+    },
+    {
+     "source_key": "fm4:pag_17_zondagr_03",
+     "source_game": "fm4",
+     "source_id": 547,
+     "car_id": 12306,
+     "media_name": "EG_PAG_17_ZondaGR_03",
+     "ir": "{repo}/.scratch/waves/fm4/PAG_17_ZondaGR_03/ir"
+    },
+    {
+     "source_key": "fm4:pag_zondac12_99",
+     "source_game": "fm4",
+     "source_id": 492,
+     "car_id": 12309,
+     "media_name": "EG_PAG_ZondaC12_99",
+     "ir": "{repo}/.scratch/waves/fm4/PAG_ZondaC12_99/ir"
+    },
+    {
+     "source_key": "fm4:pan_050_abruzzi_11",
+     "source_game": "fm4",
+     "source_id": 1441,
+     "car_id": 12310,
+     "media_name": "EG_PAN_050_Abruzzi_11",
+     "ir": "{repo}/.scratch/waves/fm4/PAN_050_Abruzzi_11/ir"
+    },
+    {
+     "source_key": "fm4:pan_11_lmp_03",
+     "source_game": "fm4",
+     "source_id": 549,
+     "car_id": 12312,
+     "media_name": "EG_PAN_11_LMP_03",
+     "ir": "{repo}/.scratch/waves/fm4/PAN_11_LMP_03/ir"
+    },
+    {
+     "source_key": "fm4:pan_esperante_05",
+     "source_game": "fm4",
+     "source_id": 334,
+     "car_id": 12314,
+     "media_name": "EG_PAN_Esperante_05",
+     "ir": "{repo}/.scratch/waves/fm4/PAN_Esperante_05/ir"
+    },
+    {
+     "source_key": "fm4:peu_207rc_07",
+     "source_game": "fm4",
+     "source_id": 614,
+     "car_id": 12316,
+     "media_name": "EG_PEU_207RC_07",
+     "ir": "{repo}/.scratch/waves/fm4/PEU_207RC_07/ir"
+    },
+    {
+     "source_key": "fm4:peu_308rcz_10",
+     "source_game": "fm4",
+     "source_id": 1203,
+     "car_id": 12320,
+     "media_name": "EG_PEU_308RCZ_10",
+     "ir": "{repo}/.scratch/waves/fm4/PEU_308RCZ_10/ir"
+    },
+    {
+     "source_key": "fm4:ply_barracuda_68",
+     "source_game": "fm4",
+     "source_id": 281,
+     "car_id": 12323,
+     "media_name": "EG_PLY_Barracuda_68",
+     "ir": "{repo}/.scratch/waves/fm4/PLY_Barracuda_68/ir"
+    },
+    {
+     "source_key": "fm4:pon_fierogt_88",
+     "source_game": "fm4",
+     "source_id": 1479,
+     "car_id": 12329,
+     "media_name": "EG_PON_FieroGT_88",
+     "ir": "{repo}/.scratch/waves/fm4/PON_FieroGT_88/ir"
+    },
+    {
+     "source_key": "fm4:pon_gto_06",
+     "source_game": "fm4",
+     "source_id": 1308,
+     "car_id": 12331,
+     "media_name": "EG_PON_GTO_06",
+     "ir": "{repo}/.scratch/waves/fm4/PON_GTO_06/ir"
+    },
+    {
+     "source_key": "fm4:por_17_911gt3rsr_11",
+     "source_game": "fm4",
+     "source_id": 1544,
+     "car_id": 12334,
+     "media_name": "EG_POR_17_911GT3RSR_11",
+     "ir": "{repo}/.scratch/waves/fm4/POR_17_911GT3RSR_11/ir"
+    },
+    {
+     "source_key": "fm4:por_23_911gt3cup_11",
+     "source_game": "fm4",
+     "source_id": 1546,
+     "car_id": 12337,
+     "media_name": "EG_POR_23_911GT3Cup_11",
+     "ir": "{repo}/.scratch/waves/fm4/POR_23_911GT3Cup_11/ir"
+    },
+    {
+     "source_key": "fm4:por_2_911gt3cup_08",
+     "source_game": "fm4",
+     "source_id": 1097,
+     "car_id": 12338,
+     "media_name": "EG_POR_2_911GT3Cup_08",
+     "ir": "{repo}/.scratch/waves/fm4/POR_2_911GT3Cup_08/ir"
+    },
+    {
+     "source_key": "fm4:por_31_911gt3rsr_05",
+     "source_game": "fm4",
+     "source_id": 536,
+     "car_id": 12339,
+     "media_name": "EG_POR_31_911GT3RSR_05",
+     "ir": "{repo}/.scratch/waves/fm4/POR_31_911GT3RSR_05/ir"
+    },
+    {
+     "source_key": "fm4:por_66_911gt3cup_05",
+     "source_game": "fm4",
+     "source_id": 534,
+     "car_id": 12340,
+     "media_name": "EG_POR_66_911GT3Cup_05",
+     "ir": "{repo}/.scratch/waves/fm4/POR_66_911GT3Cup_05/ir"
+    },
+    {
+     "source_key": "fm4:por_80_gt3rsr_07",
+     "source_game": "fm4",
+     "source_id": 1161,
+     "car_id": 12341,
+     "media_name": "EG_POR_80_GT3RSR_07",
+     "ir": "{repo}/.scratch/waves/fm4/POR_80_GT3RSR_07/ir"
+    },
+    {
+     "source_key": "fm4:por_911sportclassic_10",
+     "source_game": "fm4",
+     "source_id": 1234,
+     "car_id": 12347,
+     "media_name": "EG_POR_911SportClassic_10",
+     "ir": "{repo}/.scratch/waves/fm4/POR_911SportClassic_10/ir"
+    },
+    {
+     "source_key": "fm4:por_997gt3_07",
+     "source_game": "fm4",
+     "source_id": 263,
+     "car_id": 12352,
+     "media_name": "EG_POR_997GT3_07",
+     "ir": "{repo}/.scratch/waves/fm4/POR_997GT3_07/ir"
+    },
+    {
+     "source_key": "fm4:por_997gt3rs_07",
+     "source_game": "fm4",
+     "source_id": 628,
+     "car_id": 12357,
+     "media_name": "EG_POR_997GT3RS_07",
+     "ir": "{repo}/.scratch/waves/fm4/POR_997GT3RS_07/ir"
+    },
+    {
+     "source_key": "fm4:por_997turbo_07",
+     "source_game": "fm4",
+     "source_id": 264,
+     "car_id": 12363,
+     "media_name": "EG_POR_997Turbo_07",
+     "ir": "{repo}/.scratch/waves/fm4/POR_997Turbo_07/ir"
+    },
+    {
+     "source_key": "fm4:por_boxsters_10",
+     "source_game": "fm4",
+     "source_id": 1189,
+     "car_id": 12364,
+     "media_name": "EG_POR_BoxsterS_10",
+     "ir": "{repo}/.scratch/waves/fm4/POR_BoxsterS_10/ir"
+    },
+    {
+     "source_key": "fm4:por_caymanr_12",
+     "source_game": "fm4",
+     "source_id": 1541,
+     "car_id": 12366,
+     "media_name": "EG_POR_CaymanR_12",
+     "ir": "{repo}/.scratch/waves/fm4/POR_CaymanR_12/ir"
+    },
+    {
+     "source_key": "fm4:por_panamera_10",
+     "source_game": "fm4",
+     "source_id": 1176,
+     "car_id": 12367,
+     "media_name": "EG_POR_Panamera_10",
+     "ir": "{repo}/.scratch/waves/fm4/POR_Panamera_10/ir"
+    },
+    {
+     "source_key": "fm4:ren_twingo_09",
+     "source_game": "fm4",
+     "source_id": 1085,
+     "car_id": 12370,
+     "media_name": "EG_REN_Twingo_09",
+     "ir": "{repo}/.scratch/waves/fm4/REN_Twingo_09/ir"
+    },
+    {
+     "source_key": "fm4:saa_93aero_02",
+     "source_game": "fm4",
+     "source_id": 267,
+     "car_id": 12371,
+     "media_name": "EG_SAA_93Aero_02",
+     "ir": "{repo}/.scratch/waves/fm4/SAA_93Aero_02/ir"
+    },
+    {
+     "source_key": "fm4:saa_93turbox_08",
+     "source_game": "fm4",
+     "source_id": 1095,
+     "car_id": 12373,
+     "media_name": "EG_SAA_93TurboX_08",
+     "ir": "{repo}/.scratch/waves/fm4/SAA_93TurboX_08/ir"
+    },
+    {
+     "source_key": "fm4:saa_99turbo_78",
+     "source_game": "fm4",
+     "source_id": 1298,
+     "car_id": 12374,
+     "media_name": "EG_SAA_99Turbo_78",
+     "ir": "{repo}/.scratch/waves/fm4/SAA_99Turbo_78/ir"
+    },
+    {
+     "source_key": "fm4:sal_2_s7_03",
+     "source_game": "fm4",
+     "source_id": 551,
+     "car_id": 12376,
+     "media_name": "EG_SAL_2_S7_03",
+     "ir": "{repo}/.scratch/waves/fm4/SAL_2_S7_03/ir"
+    },
+    {
+     "source_key": "fm4:sal_s281_00",
+     "source_game": "fm4",
+     "source_id": 434,
+     "car_id": 12377,
+     "media_name": "EG_SAL_S281_00",
+     "ir": "{repo}/.scratch/waves/fm4/SAL_S281_00/ir"
+    },
+    {
+     "source_key": "fm4:sal_s331supercab_08",
+     "source_game": "fm4",
+     "source_id": 1049,
+     "car_id": 12378,
+     "media_name": "EG_SAL_S331Supercab_08",
+     "ir": "{repo}/.scratch/waves/fm4/SAL_S331Supercab_08/ir"
+    },
+    {
+     "source_key": "fm4:sat_ion_06",
+     "source_game": "fm4",
+     "source_id": 371,
+     "car_id": 12379,
+     "media_name": "EG_SAT_Ion_06",
+     "ir": "{repo}/.scratch/waves/fm4/SAT_Ion_06/ir"
+    },
+    {
+     "source_key": "fm4:sat_skyredline_07",
+     "source_game": "fm4",
+     "source_id": 629,
+     "car_id": 12380,
+     "media_name": "EG_SAT_SkyRedLine_07",
+     "ir": "{repo}/.scratch/waves/fm4/SAT_SkyRedLine_07/ir"
+    },
+    {
+     "source_key": "fm4:sci_tc_05",
+     "source_game": "fm4",
+     "source_id": 463,
+     "car_id": 12381,
+     "media_name": "EG_SCI_tC_05",
+     "ir": "{repo}/.scratch/waves/fm4/SCI_tC_05/ir"
+    },
+    {
+     "source_key": "fm4:sci_xd_09",
+     "source_game": "fm4",
+     "source_id": 1061,
+     "car_id": 12382,
+     "media_name": "EG_SCI_xD_09",
+     "ir": "{repo}/.scratch/waves/fm4/SCI_xD_09/ir"
+    },
+    {
+     "source_key": "fm4:sea_ibizacupra_09",
+     "source_game": "fm4",
+     "source_id": 1092,
+     "car_id": 12383,
+     "media_name": "EG_SEA_IbizaCupra_09",
+     "ir": "{repo}/.scratch/waves/fm4/SEA_IbizaCupra_09/ir"
+    },
+    {
+     "source_key": "fm4:sea_leoncupra_07",
+     "source_game": "fm4",
+     "source_id": 658,
+     "car_id": 12384,
+     "media_name": "EG_SEA_LeonCupra_07",
+     "ir": "{repo}/.scratch/waves/fm4/SEA_LeonCupra_07/ir"
+    },
+    {
+     "source_key": "fm4:sea_leoncuprar_03",
+     "source_game": "fm4",
+     "source_id": 380,
+     "car_id": 12385,
+     "media_name": "EG_SEA_LeonCupraR_03",
+     "ir": "{repo}/.scratch/waves/fm4/SEA_LeonCupraR_03/ir"
+    },
+    {
+     "source_key": "fm4:sea_leoncuprar_10",
+     "source_game": "fm4",
+     "source_id": 1227,
+     "car_id": 12386,
+     "media_name": "EG_SEA_LeonCupraR_10",
+     "ir": "{repo}/.scratch/waves/fm4/SEA_LeonCupraR_10/ir"
+    },
+    {
+     "source_key": "fm4:sea_leonsupercup_07",
+     "source_game": "fm4",
+     "source_id": 657,
+     "car_id": 12387,
+     "media_name": "EG_SEA_LeonSupercup_07",
+     "ir": "{repo}/.scratch/waves/fm4/SEA_LeonSupercup_07/ir"
+    },
+    {
+     "source_key": "fm4:she_gt500428cj_69",
+     "source_game": "fm4",
+     "source_id": 1353,
+     "car_id": 12388,
+     "media_name": "EG_SHE_GT500428CJ_69",
+     "ir": "{repo}/.scratch/waves/fm4/SHE_GT500428CJ_69/ir"
+    },
+    {
+     "source_key": "fm4:she_gt500kr_68",
+     "source_game": "fm4",
+     "source_id": 438,
+     "car_id": 12389,
+     "media_name": "EG_SHE_GT500KR_68",
+     "ir": "{repo}/.scratch/waves/fm4/SHE_GT500KR_68/ir"
+    },
+    {
+     "source_key": "fm4:she_series1_99",
+     "source_game": "fm4",
+     "source_id": 437,
+     "car_id": 12390,
+     "media_name": "EG_SHE_Series1_99",
+     "ir": "{repo}/.scratch/waves/fm4/SHE_Series1_99/ir"
+    },
+    {
+     "source_key": "fm4:sma_fortwo_12",
+     "source_game": "fm4",
+     "source_id": 1448,
+     "car_id": 12392,
+     "media_name": "EG_SMA_ForTwo_12",
+     "ir": "{repo}/.scratch/waves/fm4/SMA_ForTwo_12/ir"
+    },
+    {
+     "source_key": "fm4:spa_codatroncats_10",
+     "source_game": "fm4",
+     "source_id": 1249,
+     "car_id": 12393,
+     "media_name": "EG_SPA_CodatroncaTS_10",
+     "ir": "{repo}/.scratch/waves/fm4/SPA_CodatroncaTS_10/ir"
+    },
+    {
+     "source_key": "fm4:spy_aileron_12",
+     "source_game": "fm4",
+     "source_id": 1527,
+     "car_id": 12394,
+     "media_name": "EG_SPY_Aileron_12",
+     "ir": "{repo}/.scratch/waves/fm4/SPY_Aileron_12/ir"
+    },
+    {
+     "source_key": "fm4:spy_c8lm85_10",
+     "source_game": "fm4",
+     "source_id": 1250,
+     "car_id": 12395,
+     "media_name": "EG_SPY_C8LM85_10",
+     "ir": "{repo}/.scratch/waves/fm4/SPY_C8LM85_10/ir"
+    },
+    {
+     "source_key": "fm4:sub_77_impreza_03",
+     "source_game": "fm4",
+     "source_id": 554,
+     "car_id": 12396,
+     "media_name": "EG_SUB_77_Impreza_03",
+     "ir": "{repo}/.scratch/waves/fm4/SUB_77_Impreza_03/ir"
+    },
+    {
+     "source_key": "fm4:sub_legacyb4gt_10",
+     "source_game": "fm4",
+     "source_id": 1228,
+     "car_id": 12397,
+     "media_name": "EG_SUB_LegacyB4GT_10",
+     "ir": "{repo}/.scratch/waves/fm4/SUB_LegacyB4GT_10/ir"
+    },
+    {
+     "source_key": "fm4:sub_s204_06",
+     "source_game": "fm4",
+     "source_id": 586,
+     "car_id": 12398,
+     "media_name": "EG_SUB_S204_06",
+     "ir": "{repo}/.scratch/waves/fm4/SUB_S204_06/ir"
+    },
+    {
+     "source_key": "fm4:suz_liana_02",
+     "source_game": "fm4",
+     "source_id": 1391,
+     "car_id": 12401,
+     "media_name": "EG_SUZ_Liana_02",
+     "ir": "{repo}/.scratch/waves/fm4/SUZ_Liana_02/ir"
+    },
+    {
+     "source_key": "fm4:tes_roadsters_11",
+     "source_game": "fm4",
+     "source_id": 1313,
+     "car_id": 12407,
+     "media_name": "EG_TES_RoadsterS_11",
+     "ir": "{repo}/.scratch/waves/fm4/TES_RoadsterS_11/ir"
+    },
+    {
+     "source_key": "fm4:toy_6_sc430_08",
+     "source_game": "fm4",
+     "source_id": 1139,
+     "car_id": 12411,
+     "media_name": "EG_TOY_6_SC430_08",
+     "ir": "{repo}/.scratch/waves/fm4/TOY_6_SC430_08/ir"
+    },
+    {
+     "source_key": "fm4:toy_6_supra_05",
+     "source_game": "fm4",
+     "source_id": 558,
+     "car_id": 12416,
+     "media_name": "EG_TOY_6_Supra_05",
+     "ir": "{repo}/.scratch/waves/fm4/TOY_6_Supra_05/ir"
+    },
+    {
+     "source_key": "fm4:toy_altezza_04",
+     "source_game": "fm4",
+     "source_id": 276,
+     "car_id": 12462,
+     "media_name": "EG_TOY_Altezza_04",
+     "ir": "{repo}/.scratch/waves/fm4/TOY_Altezza_04/ir"
+    },
+    {
+     "source_key": "fm4:toy_aygo_11",
+     "source_game": "fm4",
+     "source_id": 1361,
+     "car_id": 12472,
+     "media_name": "EG_TOY_Aygo_11",
+     "ir": "{repo}/.scratch/waves/fm4/TOY_Aygo_11/ir"
+    },
+    {
+     "source_key": "fm4:toy_celicasupra_84",
+     "source_game": "fm4",
+     "source_id": 1072,
+     "car_id": 12476,
+     "media_name": "EG_TOY_CelicaSupra_84",
+     "ir": "{repo}/.scratch/waves/fm4/TOY_CelicaSupra_84/ir"
+    },
+    {
+     "source_key": "fm4:toy_mrs_02",
+     "source_game": "fm4",
+     "source_id": 399,
+     "car_id": 12482,
+     "media_name": "EG_TOY_MRS_02",
+     "ir": "{repo}/.scratch/waves/fm4/TOY_MRS_02/ir"
+    },
+    {
+     "source_key": "fm4:toy_soarer430_02",
+     "source_game": "fm4",
+     "source_id": 448,
+     "car_id": 12483,
+     "media_name": "EG_TOY_Soarer430_02",
+     "ir": "{repo}/.scratch/waves/fm4/TOY_Soarer430_02/ir"
+    },
+    {
+     "source_key": "fm4:toy_topsecretsupra_98",
+     "source_game": "fm4",
+     "source_id": 475,
+     "car_id": 12485,
+     "media_name": "EG_TOY_TopSecretSupra_98",
+     "ir": "{repo}/.scratch/waves/fm4/TOY_TopSecretSupra_98/ir"
+    },
+    {
+     "source_key": "fm4:vau_agila_11",
+     "source_game": "fm4",
+     "source_id": 1362,
+     "car_id": 12486,
+     "media_name": "EG_VAU_Agila_11",
+     "ir": "{repo}/.scratch/waves/fm4/VAU_Agila_11/ir"
+    },
+    {
+     "source_key": "fm4:vol_c30_09",
+     "source_game": "fm4",
+     "source_id": 1100,
+     "car_id": 12487,
+     "media_name": "EG_VOL_C30_09",
+     "ir": "{repo}/.scratch/waves/fm4/VOL_C30_09/ir"
+    },
+    {
+     "source_key": "fm4:vol_s60_11",
+     "source_game": "fm4",
+     "source_id": 1375,
+     "car_id": 12488,
+     "media_name": "EG_VOL_S60_11",
+     "ir": "{repo}/.scratch/waves/fm4/VOL_S60_11/ir"
+    },
+    {
+     "source_key": "fm4:vol_s60r_04",
+     "source_game": "fm4",
+     "source_id": 430,
+     "car_id": 12490,
+     "media_name": "EG_VOL_S60R_04",
+     "ir": "{repo}/.scratch/waves/fm4/VOL_S60R_04/ir"
+    },
+    {
+     "source_key": "fm4:vw_golfgti_06",
+     "source_game": "fm4",
+     "source_id": 352,
+     "car_id": 12491,
+     "media_name": "EG_VW_GolfGTi_06",
+     "ir": "{repo}/.scratch/waves/fm4/VW_GolfGTi_06/ir"
+    },
+    {
+     "source_key": "fm4:vw_golfgti_10",
+     "source_game": "fm4",
+     "source_id": 1118,
+     "car_id": 12494,
+     "media_name": "EG_VW_GolfGTI_10",
+     "ir": "{repo}/.scratch/waves/fm4/VW_GolfGTI_10/ir"
+    },
+    {
+     "source_key": "fm4:vw_pologti_11",
+     "source_game": "fm4",
+     "source_id": 1347,
+     "car_id": 12495,
+     "media_name": "EG_VW_PoloGTI_11",
+     "ir": "{repo}/.scratch/waves/fm4/VW_PoloGTI_11/ir"
+    },
+    {
+     "source_key": "fm4:vw_sciroccogt_09",
+     "source_game": "fm4",
+     "source_id": 1077,
+     "car_id": 12496,
+     "media_name": "EG_VW_SciroccoGT_09",
+     "ir": "{repo}/.scratch/waves/fm4/VW_SciroccoGT_09/ir"
+    },
+    {
+     "source_key": "fm4:wie_gtmf5_10",
+     "source_game": "fm4",
+     "source_id": 1252,
+     "car_id": 12497,
+     "media_name": "EG_WIE_GTMF5_10",
+     "ir": "{repo}/.scratch/waves/fm4/WIE_GTMF5_10/ir"
+    },
+    {
+     "source_key": "fm4:wie_gtmf5_11",
+     "source_game": "fm4",
+     "source_id": 1538,
+     "car_id": 12499,
+     "media_name": "EG_WIE_GTMF5_11",
+     "ir": "{repo}/.scratch/waves/fm4/WIE_GTMF5_11/ir"
+    }
+   ]
+  },
+  "wave-fm3": {
+   "kind": "wave",
+   "adapter": "fm3",
+   "id_registry": "{repo}/.scratch/waves/install-wave-fm3/registry.sqlite",
+   "baseline": {
+    "db": "{repo}/.scratch/waves/install-wave-fm3/preimages/base.sqlite",
+    "manifest": "{repo}/.scratch/waves/install-wave-fm3/preimages/base.xml",
+    "strings": "{repo}/.scratch/waves/install-wave-fm3/preimages/EN.zip",
+    "audio_mapping": "{repo}/.scratch/waves/install-wave-fm3/preimages/CarEngineEventMapping.xml"
+   },
+   "adapter_options": {
+    "dash_media": "{repo}/.scratch/waves/fm3/ACU_42_NSX_02/work/dash-media",
+    "dash_media_sha256": "ff1551a5d04a0d5729e9495f7df8b7aa919733eece9e1f14a1dc7114a876a0e0"
+   },
+   "env": {
+    "EXPANDED_GARAGE_CACHE": "{waves}/cache"
+   },
+   "cars": [
+    {
+     "source_key": "fm3:acu_42_nsx_02",
+     "source_game": "fm3",
+     "source_id": 410,
+     "car_id": 12500,
+     "media_name": "EG_ACU_42_NSX_02",
+     "ir": "{repo}/.scratch/waves/fm3/ACU_42_NSX_02/work/ir"
+    },
+    {
+     "source_key": "fm3:acu_forzansx_05",
+     "source_game": "fm3",
+     "source_id": 1163,
+     "car_id": 12505,
+     "media_name": "EG_ACU_ForzaNSX_05",
+     "ir": "{repo}/.scratch/waves/fm3/ACU_ForzaNSX_05/work/ir"
+    },
+    {
+     "source_key": "fm3:ast_forzadb9_05",
+     "source_game": "fm3",
+     "source_id": 1164,
+     "car_id": 12506,
+     "media_name": "EG_AST_ForzaDB9_05",
+     "ir": "{repo}/.scratch/waves/fm3/AST_ForzaDB9_05/work/ir"
+    },
+    {
+     "source_key": "fm3:aud_1_s4_02",
+     "source_game": "fm3",
+     "source_id": 497,
+     "car_id": 12507,
+     "media_name": "EG_AUD_1_S4_02",
+     "ir": "{repo}/.scratch/waves/fm3/AUD_1_S4_02/work/ir"
+    },
+    {
+     "source_key": "fm3:aud_4_r8_01",
+     "source_game": "fm3",
+     "source_id": 495,
+     "car_id": 12508,
+     "media_name": "EG_AUD_4_R8_01",
+     "ir": "{repo}/.scratch/waves/fm3/AUD_4_R8_01/work/ir"
+    },
+    {
+     "source_key": "fm3:aud_8_r10_06",
+     "source_game": "fm3",
+     "source_id": 632,
+     "car_id": 12509,
+     "media_name": "EG_AUD_8_R10_06",
+     "ir": "{repo}/.scratch/waves/fm3/AUD_8_R10_06/work/ir"
+    },
+    {
+     "source_key": "fm3:aud_a4touring_08",
+     "source_game": "fm3",
+     "source_id": 1074,
+     "car_id": 12510,
+     "media_name": "EG_AUD_A4Touring_08",
+     "ir": "{repo}/.scratch/waves/fm3/AUD_A4Touring_08/work/ir"
+    },
+    {
+     "source_key": "fm3:aud_forzar8v10_10",
+     "source_game": "fm3",
+     "source_id": 1167,
+     "car_id": 12511,
+     "media_name": "EG_AUD_ForzaR8V10_10",
+     "ir": "{repo}/.scratch/waves/fm3/AUD_ForzaR8V10_10/work/ir"
+    },
+    {
+     "source_key": "fm3:aud_r15ultimate_09",
+     "source_game": "fm3",
+     "source_id": 1312,
+     "car_id": 12514,
+     "media_name": "EG_AUD_R15Ultimate_09",
+     "ir": "{repo}/.scratch/waves/fm3/AUD_R15Ultimate_09/work/ir"
+    },
+    {
+     "source_key": "fm3:aud_r8community_10",
+     "source_game": "fm3",
+     "source_id": 1206,
+     "car_id": 12515,
+     "media_name": "EG_AUD_R8Community_10",
+     "ir": "{repo}/.scratch/waves/fm3/AUD_R8Community_10/work/ir"
+    },
+    {
+     "source_key": "fm3:aud_r8ultimate_10",
+     "source_game": "fm3",
+     "source_id": 1310,
+     "car_id": 12517,
+     "media_name": "EG_AUD_R8Ultimate_10",
+     "ir": "{repo}/.scratch/waves/fm3/AUD_R8Ultimate_10/work/ir"
+    },
+    {
+     "source_key": "fm3:aud_ttultimate_10",
+     "source_game": "fm3",
+     "source_id": 1311,
+     "car_id": 12518,
+     "media_name": "EG_AUD_TTUltimate_10",
+     "ir": "{repo}/.scratch/waves/fm3/AUD_TTUltimate_10/work/ir"
+    },
+    {
+     "source_key": "fm3:bmw_m3game_09",
+     "source_game": "fm3",
+     "source_id": 1194,
+     "car_id": 12519,
+     "media_name": "EG_BMW_M3GAME_09",
+     "ir": "{repo}/.scratch/waves/fm3/BMW_M3GAME_09/work/ir"
+    },
+    {
+     "source_key": "fm3:bmw_m5gamestop_09",
+     "source_game": "fm3",
+     "source_id": 1192,
+     "car_id": 12520,
+     "media_name": "EG_BMW_M5GameStop_09",
+     "ir": "{repo}/.scratch/waves/fm3/BMW_M5GameStop_09/work/ir"
+    },
+    {
+     "source_key": "fm3:bmw_m5micromania_09",
+     "source_game": "fm3",
+     "source_id": 1193,
+     "car_id": 12522,
+     "media_name": "EG_BMW_M5MicroMania_09",
+     "ir": "{repo}/.scratch/waves/fm3/BMW_M5MicroMania_09/work/ir"
+    },
+    {
+     "source_key": "fm3:bmw_m5walmart_09",
+     "source_game": "fm3",
+     "source_id": 1195,
+     "car_id": 12523,
+     "media_name": "EG_BMW_M5Walmart_09",
+     "ir": "{repo}/.scratch/waves/fm3/BMW_M5Walmart_09/work/ir"
+    },
+    {
+     "source_key": "fm3:bmw_x5_09",
+     "source_game": "fm3",
+     "source_id": 1079,
+     "car_id": 12524,
+     "media_name": "EG_BMW_X5_09",
+     "ir": "{repo}/.scratch/waves/fm3/BMW_X5_09/work/ir"
+    },
+    {
+     "source_key": "fm3:cad_8_ctsv_08",
+     "source_game": "fm3",
+     "source_id": 1137,
+     "car_id": 12525,
+     "media_name": "EG_CAD_8_CTSV_08",
+     "ir": "{repo}/.scratch/waves/fm3/CAD_8_CTSV_08/work/ir"
+    },
+    {
+     "source_key": "fm3:che_31_corvettez06_05",
+     "source_game": "fm3",
+     "source_id": 510,
+     "car_id": 12526,
+     "media_name": "EG_CHE_31_CorvetteZ06_05",
+     "ir": "{repo}/.scratch/waves/fm3/CHE_31_CorvetteZ06_05/work/ir"
+    },
+    {
+     "source_key": "fm3:che_4_corvettec6r_07",
+     "source_game": "fm3",
+     "source_id": 1149,
+     "car_id": 12527,
+     "media_name": "EG_CHE_4_CorvetteC6R_07",
+     "ir": "{repo}/.scratch/waves/fm3/CHE_4_CorvetteC6R_07/work/ir"
+    },
+    {
+     "source_key": "fm3:che_50_corvettec5r_03",
+     "source_game": "fm3",
+     "source_id": 1067,
+     "car_id": 12528,
+     "media_name": "EG_CHE_50_CorvetteC5R_03",
+     "ir": "{repo}/.scratch/waves/fm3/CHE_50_CorvetteC5R_03/work/ir"
+    },
+    {
+     "source_key": "fm3:che_73_corvettez06_03",
+     "source_game": "fm3",
+     "source_id": 512,
+     "car_id": 12529,
+     "media_name": "EG_CHE_73_CorvetteZ06_03",
+     "ir": "{repo}/.scratch/waves/fm3/CHE_73_CorvetteZ06_03/work/ir"
+    },
+    {
+     "source_key": "fm3:che_aveo5ie_09",
+     "source_game": "fm3",
+     "source_id": 1213,
+     "car_id": 12530,
+     "media_name": "EG_CHE_Aveo5IE_09",
+     "ir": "{repo}/.scratch/waves/fm3/CHE_Aveo5IE_09/work/ir"
+    },
+    {
+     "source_key": "fm3:che_cobalt_05",
+     "source_game": "fm3",
+     "source_id": 305,
+     "car_id": 12531,
+     "media_name": "EG_CHE_Cobalt_05",
+     "ir": "{repo}/.scratch/waves/fm3/CHE_Cobalt_05/work/ir"
+    },
+    {
+     "source_key": "fm3:che_montecarlossstockcar_07",
+     "source_game": "fm3",
+     "source_id": 1120,
+     "car_id": 12532,
+     "media_name": "EG_CHE_MonteCarloSSStockCar_07",
+     "ir": "{repo}/.scratch/waves/fm3/CHE_MonteCarloSSStockCar_07/work/ir"
+    },
+    {
+     "source_key": "fm3:dod_1_vipergtsr_02",
+     "source_game": "fm3",
+     "source_id": 514,
+     "car_id": 12533,
+     "media_name": "EG_DOD_1_ViperGTSR_02",
+     "ir": "{repo}/.scratch/waves/fm3/DOD_1_ViperGTSR_02/work/ir"
+    },
+    {
+     "source_key": "fm3:dod_22_vipercc_04",
+     "source_game": "fm3",
+     "source_id": 517,
+     "car_id": 12534,
+     "media_name": "EG_DOD_22_ViperCC_04",
+     "ir": "{repo}/.scratch/waves/fm3/DOD_22_ViperCC_04/work/ir"
+    },
+    {
+     "source_key": "fm3:dod_chargerstockcar_07",
+     "source_game": "fm3",
+     "source_id": 1123,
+     "car_id": 12535,
+     "media_name": "EG_DOD_ChargerStockCar_07",
+     "ir": "{repo}/.scratch/waves/fm3/DOD_ChargerStockCar_07/work/ir"
+    },
+    {
+     "source_key": "fm3:dod_srt4_03",
+     "source_game": "fm3",
+     "source_id": 456,
+     "car_id": 12536,
+     "media_name": "EG_DOD_SRT4_03",
+     "ir": "{repo}/.scratch/waves/fm3/DOD_SRT4_03/work/ir"
+    },
+    {
+     "source_key": "fm3:dod_xbox360charger_08",
+     "source_game": "fm3",
+     "source_id": 1166,
+     "car_id": 12539,
+     "media_name": "EG_DOD_Xbox360Charger_08",
+     "ir": "{repo}/.scratch/waves/fm3/DOD_Xbox360Charger_08/work/ir"
+    },
+    {
+     "source_key": "fm3:fer_72_550maranello_03",
+     "source_game": "fm3",
+     "source_id": 521,
+     "car_id": 12540,
+     "media_name": "EG_FER_72_550Maranello_03",
+     "ir": "{repo}/.scratch/waves/fm3/FER_72_550Maranello_03/work/ir"
+    },
+    {
+     "source_key": "fm3:for_01_falcon_09",
+     "source_game": "fm3",
+     "source_id": 1129,
+     "car_id": 12541,
+     "media_name": "EG_FOR_01_Falcon_09",
+     "ir": "{repo}/.scratch/waves/fm3/FOR_01_Falcon_09/work/ir"
+    },
+    {
+     "source_key": "fm3:for_10_mustang_04",
+     "source_game": "fm3",
+     "source_id": 525,
+     "car_id": 12544,
+     "media_name": "EG_FOR_10_Mustang_04",
+     "ir": "{repo}/.scratch/waves/fm3/FOR_10_Mustang_04/work/ir"
+    },
+    {
+     "source_key": "fm3:for_5_fgfalcon_09",
+     "source_game": "fm3",
+     "source_id": 1157,
+     "car_id": 12546,
+     "media_name": "EG_FOR_5_FGFalcon_09",
+     "ir": "{repo}/.scratch/waves/fm3/FOR_5_FGFalcon_09/work/ir"
+    },
+    {
+     "source_key": "fm3:for_fusionstockcar_07",
+     "source_game": "fm3",
+     "source_id": 1121,
+     "car_id": 12549,
+     "media_name": "EG_FOR_FusionStockCar_07",
+     "ir": "{repo}/.scratch/waves/fm3/FOR_FusionStockCar_07/work/ir"
+    },
+    {
+     "source_key": "fm3:hol_33_commodoreve_09",
+     "source_game": "fm3",
+     "source_id": 1132,
+     "car_id": 12550,
+     "media_name": "EG_HOL_33_CommodoreVE_09",
+     "ir": "{repo}/.scratch/waves/fm3/HOL_33_CommodoreVE_09/work/ir"
+    },
+    {
+     "source_key": "fm3:hon_16_nsx_03",
+     "source_game": "fm3",
+     "source_id": 409,
+     "car_id": 12551,
+     "media_name": "EG_HON_16_NSX_03",
+     "ir": "{repo}/.scratch/waves/fm3/HON_16_NSX_03/work/ir"
+    },
+    {
+     "source_key": "fm3:hon_fitsportie_09",
+     "source_game": "fm3",
+     "source_id": 1208,
+     "car_id": 12554,
+     "media_name": "EG_HON_FitSportIE_09",
+     "ir": "{repo}/.scratch/waves/fm3/HON_FitSportIE_09/work/ir"
+    },
+    {
+     "source_key": "fm3:hyu_genesiscoupehks_10",
+     "source_game": "fm3",
+     "source_id": 1178,
+     "car_id": 12559,
+     "media_name": "EG_HYU_GenesisCoupeHKS_10",
+     "ir": "{repo}/.scratch/waves/fm3/HYU_GenesisCoupeHKS_10/work/ir"
+    },
+    {
+     "source_key": "fm3:mas_granturismo_08",
+     "source_game": "fm3",
+     "source_id": 1015,
+     "car_id": 12565,
+     "media_name": "EG_MAS_GranTurismo_08",
+     "ir": "{repo}/.scratch/waves/fm3/MAS_GranTurismo_08/work/ir"
+    },
+    {
+     "source_key": "fm3:mer_cclasstouring_08",
+     "source_game": "fm3",
+     "source_id": 1075,
+     "car_id": 12566,
+     "media_name": "EG_MER_CClassTouring_08",
+     "ir": "{repo}/.scratch/waves/fm3/MER_CClassTouring_08/work/ir"
+    },
+    {
+     "source_key": "fm3:min_coupeconcept_10",
+     "source_game": "fm3",
+     "source_id": 1226,
+     "car_id": 12569,
+     "media_name": "EG_MIN_CoupeConcept_10",
+     "ir": "{repo}/.scratch/waves/fm3/MIN_CoupeConcept_10/work/ir"
+    },
+    {
+     "source_key": "fm3:mit_lancerevoxgsrgamestation_08",
+     "source_game": "fm3",
+     "source_id": 1196,
+     "car_id": 12571,
+     "media_name": "EG_MIT_LancerEvoXGSRGameStation_08",
+     "ir": "{repo}/.scratch/waves/fm3/MIT_LancerEvoXGSRGameStation_08/work/ir"
+    },
+    {
+     "source_key": "fm3:nis_23_gtr_03",
+     "source_game": "fm3",
+     "source_id": 543,
+     "car_id": 12574,
+     "media_name": "EG_NIS_23_GTR_03",
+     "ir": "{repo}/.scratch/waves/fm3/NIS_23_GTR_03/work/ir"
+    },
+    {
+     "source_key": "fm3:nis_23_r390_97",
+     "source_game": "fm3",
+     "source_id": 1142,
+     "car_id": 12575,
+     "media_name": "EG_NIS_23_R390_97",
+     "ir": "{repo}/.scratch/waves/fm3/NIS_23_R390_97/work/ir"
+    },
+    {
+     "source_key": "fm3:nis_forzafairladyz_03",
+     "source_game": "fm3",
+     "source_id": 1165,
+     "car_id": 12576,
+     "media_name": "EG_NIS_ForzaFairladyZ_03",
+     "ir": "{repo}/.scratch/waves/fm3/NIS_ForzaFairladyZ_03/work/ir"
+    },
+    {
+     "source_key": "fm3:nis_versaie_09",
+     "source_game": "fm3",
+     "source_id": 1209,
+     "car_id": 12577,
+     "media_name": "EG_NIS_VersaIE_09",
+     "ir": "{repo}/.scratch/waves/fm3/NIS_VersaIE_09/work/ir"
+    },
+    {
+     "source_key": "fm3:pan_81_esperantegtlm_06",
+     "source_game": "fm3",
+     "source_id": 601,
+     "car_id": 12578,
+     "media_name": "EG_PAN_81_EsperanteGTLM_06",
+     "ir": "{repo}/.scratch/waves/fm3/PAN_81_EsperanteGTLM_06/work/ir"
+    },
+    {
+     "source_key": "fm3:peu_1_207_dlc",
+     "source_game": "fm3",
+     "source_id": 1024,
+     "car_id": 12579,
+     "media_name": "EG_PEU_1_207_DLC",
+     "ir": "{repo}/.scratch/waves/fm3/PEU_1_207_DLC/work/ir"
+    },
+    {
+     "source_key": "fm3:peu_8_908_07",
+     "source_game": "fm3",
+     "source_id": 630,
+     "car_id": 12580,
+     "media_name": "EG_PEU_8_908_07",
+     "ir": "{repo}/.scratch/waves/fm3/PEU_8_908_07/work/ir"
+    },
+    {
+     "source_key": "fm3:pon_gto_04",
+     "source_game": "fm3",
+     "source_id": 356,
+     "car_id": 12581,
+     "media_name": "EG_PON_GTO_04",
+     "ir": "{repo}/.scratch/waves/fm3/PON_GTO_04/work/ir"
+    },
+    {
+     "source_key": "fm3:pon_gto_68",
+     "source_game": "fm3",
+     "source_id": 359,
+     "car_id": 12582,
+     "media_name": "EG_PON_GTO_68",
+     "ir": "{repo}/.scratch/waves/fm3/PON_GTO_68/work/ir"
+    },
+    {
+     "source_key": "fm3:pon_solstice_06",
+     "source_game": "fm3",
+     "source_id": 449,
+     "car_id": 12583,
+     "media_name": "EG_PON_Solstice_06",
+     "ir": "{repo}/.scratch/waves/fm3/PON_Solstice_06/work/ir"
+    },
+    {
+     "source_key": "fm3:por_45_gt3rsr_08",
+     "source_game": "fm3",
+     "source_id": 1029,
+     "car_id": 12584,
+     "media_name": "EG_POR_45_GT3RSR_08",
+     "ir": "{repo}/.scratch/waves/fm3/POR_45_GT3RSR_08/work/ir"
+    },
+    {
+     "source_key": "fm3:por_82_911gt3cup_06",
+     "source_game": "fm3",
+     "source_id": 583,
+     "car_id": 12585,
+     "media_name": "EG_POR_82_911GT3Cup_06",
+     "ir": "{repo}/.scratch/waves/fm3/POR_82_911GT3Cup_06/work/ir"
+    },
+    {
+     "source_key": "fm3:por_997gt2_08",
+     "source_game": "fm3",
+     "source_id": 1014,
+     "car_id": 12586,
+     "media_name": "EG_POR_997GT2_08",
+     "ir": "{repo}/.scratch/waves/fm3/POR_997GT2_08/work/ir"
+    },
+    {
+     "source_key": "fm3:por_boxsters_03",
+     "source_game": "fm3",
+     "source_id": 285,
+     "car_id": 12587,
+     "media_name": "EG_POR_BoxsterS_03",
+     "ir": "{repo}/.scratch/waves/fm3/POR_BoxsterS_03/work/ir"
+    },
+    {
+     "source_key": "fm3:por_cayenne_09",
+     "source_game": "fm3",
+     "source_id": 1050,
+     "car_id": 12588,
+     "media_name": "EG_POR_Cayenne_09",
+     "ir": "{repo}/.scratch/waves/fm3/POR_Cayenne_09/work/ir"
+    },
+    {
+     "source_key": "fm3:sal_26_s7r_01",
+     "source_game": "fm3",
+     "source_id": 552,
+     "car_id": 12589,
+     "media_name": "EG_SAL_26_S7R_01",
+     "ir": "{repo}/.scratch/waves/fm3/SAL_26_S7R_01/work/ir"
+    },
+    {
+     "source_key": "fm3:toy_25_supra_06",
+     "source_game": "fm3",
+     "source_id": 585,
+     "car_id": 12590,
+     "media_name": "EG_TOY_25_Supra_06",
+     "ir": "{repo}/.scratch/waves/fm3/TOY_25_Supra_06/work/ir"
+    },
+    {
+     "source_key": "fm3:toy_35_supra_04",
+     "source_game": "fm3",
+     "source_id": 556,
+     "car_id": 12591,
+     "media_name": "EG_TOY_35_Supra_04",
+     "ir": "{repo}/.scratch/waves/fm3/TOY_35_Supra_04/work/ir"
+    },
+    {
+     "source_key": "fm3:toy_mr2tomst020_95",
+     "source_game": "fm3",
+     "source_id": 466,
+     "car_id": 12592,
+     "media_name": "EG_TOY_MR2TomsT020_95",
+     "ir": "{repo}/.scratch/waves/fm3/TOY_MR2TomsT020_95/work/ir"
+    },
+    {
+     "source_key": "fm3:toy_mrstomsw123_02",
+     "source_game": "fm3",
+     "source_id": 467,
+     "car_id": 12593,
+     "media_name": "EG_TOY_MRSTomsW123_02",
+     "ir": "{repo}/.scratch/waves/fm3/TOY_MRSTomsW123_02/work/ir"
+    },
+    {
+     "source_key": "fm3:toy_yarissie_08",
+     "source_game": "fm3",
+     "source_id": 1212,
+     "car_id": 12594,
+     "media_name": "EG_TOY_YarisSIE_08",
+     "ir": "{repo}/.scratch/waves/fm3/TOY_YarisSIE_08/work/ir"
+    }
+   ]
+  },
+  "wave-fm2": {
+   "kind": "wave",
+   "adapter": "fm2",
+   "id_registry": "{repo}/.scratch/waves/install-wave-fm2/registry.sqlite",
+   "baseline": {
+    "db": "{repo}/.scratch/waves/install-wave-fm2/preimages/base.sqlite",
+    "manifest": "{repo}/.scratch/waves/install-wave-fm2/preimages/base.xml",
+    "strings": "{repo}/.scratch/waves/install-wave-fm2/preimages/EN.zip",
+    "audio_mapping": "{repo}/.scratch/waves/install-wave-fm2/preimages/CarEngineEventMapping.xml"
+   },
+   "env": {
+    "EXPANDED_GARAGE_CACHE": "{waves}/cache"
+   },
+   "cars": [
+    {
+     "source_key": "fm2:acu_integravis_00",
+     "source_game": "fm2",
+     "source_id": 485,
+     "car_id": 12595,
+     "media_name": "EG_ACU_IntegraVIS_00",
+     "ir": "{repo}/.scratch/waves/fm2/ACU_IntegraVIS_00/work/ir"
+    },
+    {
+     "source_key": "fm2:acu_rlaspec_06",
+     "source_game": "fm2",
+     "source_id": 418,
+     "car_id": 12596,
+     "media_name": "EG_ACU_RLAspec_06",
+     "ir": "{repo}/.scratch/waves/fm2/ACU_RLAspec_06/work/ir"
+    },
+    {
+     "source_key": "fm2:aud_1_r8_02",
+     "source_game": "fm2",
+     "source_id": 494,
+     "car_id": 12597,
+     "media_name": "EG_AUD_1_R8_02",
+     "ir": "{repo}/.scratch/waves/fm2/AUD_1_R8_02/work/ir"
+    },
+    {
+     "source_key": "fm2:aud_8_r10_dlc1",
+     "source_game": "fm2",
+     "source_id": 632,
+     "car_id": 12598,
+     "media_name": "EG_AUD_8_R10_DLC1",
+     "ir": "{repo}/.scratch/waves/fm2/AUD_8_R10_DLC1/work/ir"
+    },
+    {
+     "source_key": "fm2:aud_awesilverbullets4_00",
+     "source_game": "fm2",
+     "source_id": 572,
+     "car_id": 12599,
+     "media_name": "EG_AUD_AWESilverBulletS4_00",
+     "ir": "{repo}/.scratch/waves/fm2/AUD_AWESilverBulletS4_00/work/ir"
+    },
+    {
+     "source_key": "fm2:aud_r8_dlc",
+     "source_game": "fm2",
+     "source_id": 1002,
+     "car_id": 12600,
+     "media_name": "EG_AUD_R8_DLC",
+     "ir": "{repo}/.scratch/waves/fm2/AUD_R8_DLC/work/ir"
+    },
+    {
+     "source_key": "fm2:aud_tt_dlc1",
+     "source_game": "fm2",
+     "source_id": 1008,
+     "car_id": 12601,
+     "media_name": "EG_AUD_TT_DLC1",
+     "ir": "{repo}/.scratch/waves/fm2/AUD_TT_DLC1/work/ir"
+    },
+    {
+     "source_key": "fm2:bmw_30csl_dlc",
+     "source_game": "fm2",
+     "source_id": 1012,
+     "car_id": 12602,
+     "media_name": "EG_BMW_30CSL_DLC",
+     "ir": "{repo}/.scratch/waves/fm2/BMW_30CSL_DLC/work/ir"
+    },
+    {
+     "source_key": "fm2:che_camaross_02",
+     "source_game": "fm2",
+     "source_id": 288,
+     "car_id": 12603,
+     "media_name": "EG_CHE_CamaroSS_02",
+     "ir": "{repo}/.scratch/waves/fm2/CHE_CamaroSS_02/work/ir"
+    },
+    {
+     "source_key": "fm2:che_corvetteguldstrand_03",
+     "source_game": "fm2",
+     "source_id": 311,
+     "car_id": 12604,
+     "media_name": "EG_CHE_CorvetteGuldstrand_03",
+     "ir": "{repo}/.scratch/waves/fm2/CHE_CorvetteGuldstrand_03/work/ir"
+    },
+    {
+     "source_key": "fm2:che_corvettelingenfelter_02",
+     "source_game": "fm2",
+     "source_id": 381,
+     "car_id": 12605,
+     "media_name": "EG_CHE_CorvetteLingenfelter_02",
+     "ir": "{repo}/.scratch/waves/fm2/CHE_CorvetteLingenfelter_02/work/ir"
+    },
+    {
+     "source_key": "fm2:chr_me412_05",
+     "source_game": "fm2",
+     "source_id": 392,
+     "car_id": 12606,
+     "media_name": "EG_CHR_ME412_05",
+     "ir": "{repo}/.scratch/waves/fm2/CHR_ME412_05/work/ir"
+    },
+    {
+     "source_key": "fm2:dod_58_vipergtsr_01",
+     "source_game": "fm2",
+     "source_id": 519,
+     "car_id": 12607,
+     "media_name": "EG_DOD_58_ViperGTSR_01",
+     "ir": "{repo}/.scratch/waves/fm2/DOD_58_ViperGTSR_01/work/ir"
+    },
+    {
+     "source_key": "fm2:dod_77_viperacr_05",
+     "source_game": "fm2",
+     "source_id": 516,
+     "car_id": 12608,
+     "media_name": "EG_DOD_77_ViperACR_05",
+     "ir": "{repo}/.scratch/waves/fm2/DOD_77_ViperACR_05/work/ir"
+    },
+    {
+     "source_key": "fm2:dod_challenger_dlc2",
+     "source_game": "fm2",
+     "source_id": 638,
+     "car_id": 12609,
+     "media_name": "EG_DOD_Challenger_DLC2",
+     "ir": "{repo}/.scratch/waves/fm2/DOD_Challenger_DLC2/work/ir"
+    },
+    {
+     "source_key": "fm2:dod_viperhennessey_00",
+     "source_game": "fm2",
+     "source_id": 360,
+     "car_id": 12610,
+     "media_name": "EG_DOD_ViperHennessey_00",
+     "ir": "{repo}/.scratch/waves/fm2/DOD_ViperHennessey_00/work/ir"
+    },
+    {
+     "source_key": "fm2:fer_355challenge_98",
+     "source_game": "fm2",
+     "source_id": 339,
+     "car_id": 12611,
+     "media_name": "EG_FER_355Challenge_98",
+     "ir": "{repo}/.scratch/waves/fm2/FER_355Challenge_98/work/ir"
+    },
+    {
+     "source_key": "fm2:fer_355gts_94",
+     "source_game": "fm2",
+     "source_id": 253,
+     "car_id": 12612,
+     "media_name": "EG_FER_355GTS_94",
+     "ir": "{repo}/.scratch/waves/fm2/FER_355GTS_94/work/ir"
+    },
+    {
+     "source_key": "fm2:fer_599_dlc",
+     "source_game": "fm2",
+     "source_id": 1003,
+     "car_id": 12613,
+     "media_name": "EG_FER_599_DLC",
+     "ir": "{repo}/.scratch/waves/fm2/FER_599_DLC/work/ir"
+    },
+    {
+     "source_key": "fm2:fer_612_05",
+     "source_game": "fm2",
+     "source_id": 258,
+     "car_id": 12614,
+     "media_name": "EG_FER_612_05",
+     "ir": "{repo}/.scratch/waves/fm2/FER_612_05/work/ir"
+    },
+    {
+     "source_key": "fm2:fer_f50gt1_dlc",
+     "source_game": "fm2",
+     "source_id": 1020,
+     "car_id": 12615,
+     "media_name": "EG_FER_F50GT1_DLC",
+     "ir": "{repo}/.scratch/waves/fm2/FER_F50GT1_DLC/work/ir"
+    },
+    {
+     "source_key": "fm2:fer_fxx_dlc",
+     "source_game": "fm2",
+     "source_id": 1006,
+     "car_id": 12616,
+     "media_name": "EG_FER_FXX_DLC",
+     "ir": "{repo}/.scratch/waves/fm2/FER_FXX_DLC/work/ir"
+    },
+    {
+     "source_key": "fm2:for_focussportsvt_03",
+     "source_game": "fm2",
+     "source_id": 471,
+     "car_id": 12617,
+     "media_name": "EG_FOR_FocusSportSVT_03",
+     "ir": "{repo}/.scratch/waves/fm2/FOR_FocusSportSVT_03/work/ir"
+    },
+    {
+     "source_key": "fm2:for_focusst_dlc1",
+     "source_game": "fm2",
+     "source_id": 616,
+     "car_id": 12618,
+     "media_name": "EG_FOR_FocusST_DLC1",
+     "ir": "{repo}/.scratch/waves/fm2/FOR_FocusST_DLC1/work/ir"
+    },
+    {
+     "source_key": "fm2:for_mustanggt500kr_68",
+     "source_game": "fm2",
+     "source_id": 438,
+     "car_id": 12619,
+     "media_name": "EG_FOR_MustangGT500KR_68",
+     "ir": "{repo}/.scratch/waves/fm2/FOR_MustangGT500KR_68/work/ir"
+    },
+    {
+     "source_key": "fm2:for_mustangsaleens281_00",
+     "source_game": "fm2",
+     "source_id": 434,
+     "car_id": 12620,
+     "media_name": "EG_FOR_MustangSaleenS281_00",
+     "ir": "{repo}/.scratch/waves/fm2/FOR_MustangSaleenS281_00/work/ir"
+    },
+    {
+     "source_key": "fm2:for_mustangsaleens281_06",
+     "source_game": "fm2",
+     "source_id": 435,
+     "car_id": 12621,
+     "media_name": "EG_FOR_MustangSaleenS281_06",
+     "ir": "{repo}/.scratch/waves/fm2/FOR_MustangSaleenS281_06/work/ir"
+    },
+    {
+     "source_key": "fm2:for_shelbygt500_dlc1",
+     "source_game": "fm2",
+     "source_id": 617,
+     "car_id": 12622,
+     "media_name": "EG_FOR_ShelbyGT500_DLC1",
+     "ir": "{repo}/.scratch/waves/fm2/FOR_ShelbyGT500_DLC1/work/ir"
+    },
+    {
+     "source_key": "fm2:hon_aerogearintegra_00",
+     "source_game": "fm2",
+     "source_id": 274,
+     "car_id": 12624,
+     "media_name": "EG_HON_AerogearIntegra_00",
+     "ir": "{repo}/.scratch/waves/fm2/HON_AerogearIntegra_00/work/ir"
+    },
+    {
+     "source_key": "fm2:hon_civicsi_dlc1",
+     "source_game": "fm2",
+     "source_id": 624,
+     "car_id": 12625,
+     "media_name": "EG_HON_CivicSi_DLC1",
+     "ir": "{repo}/.scratch/waves/fm2/HON_CivicSi_DLC1/work/ir"
+    },
+    {
+     "source_key": "fm2:hon_civicwingswest_04",
+     "source_game": "fm2",
+     "source_id": 488,
+     "car_id": 12626,
+     "media_name": "EG_HON_CivicWingsWest_04",
+     "ir": "{repo}/.scratch/waves/fm2/HON_CivicWingsWest_04/work/ir"
+    },
+    {
+     "source_key": "fm2:hon_dolucknsx_92",
+     "source_game": "fm2",
+     "source_id": 472,
+     "car_id": 12627,
+     "media_name": "EG_HON_DoLuckNSX_92",
+     "ir": "{repo}/.scratch/waves/fm2/HON_DoLuckNSX_92/work/ir"
+    },
+    {
+     "source_key": "fm2:hon_s2000mugen_03",
+     "source_game": "fm2",
+     "source_id": 402,
+     "car_id": 12629,
+     "media_name": "EG_HON_S2000Mugen_03",
+     "ir": "{repo}/.scratch/waves/fm2/HON_S2000Mugen_03/work/ir"
+    },
+    {
+     "source_key": "fm2:jag_xk_07",
+     "source_game": "fm2",
+     "source_id": 490,
+     "car_id": 12630,
+     "media_name": "EG_JAG_XK_07",
+     "ir": "{repo}/.scratch/waves/fm2/JAG_XK_07/work/ir"
+    },
+    {
+     "source_key": "fm2:lam_miura_dlc2",
+     "source_game": "fm2",
+     "source_id": 636,
+     "car_id": 12631,
+     "media_name": "EG_LAM_Miura_DLC2",
+     "ir": "{repo}/.scratch/waves/fm2/LAM_Miura_DLC2/work/ir"
+    },
+    {
+     "source_key": "fm2:lam_murcielagolp640_dlc",
+     "source_game": "fm2",
+     "source_id": 1017,
+     "car_id": 12632,
+     "media_name": "EG_LAM_MurcielagoLP640_DLC",
+     "ir": "{repo}/.scratch/waves/fm2/LAM_MurcielagoLP640_DLC/work/ir"
+    },
+    {
+     "source_key": "fm2:lam_superleggera_dlc",
+     "source_game": "fm2",
+     "source_id": 1004,
+     "car_id": 12635,
+     "media_name": "EG_LAM_Superleggera_DLC",
+     "ir": "{repo}/.scratch/waves/fm2/LAM_Superleggera_DLC/work/ir"
+    },
+    {
+     "source_key": "fm2:lex_is300foose_03",
+     "source_game": "fm2",
+     "source_id": 347,
+     "car_id": 12637,
+     "media_name": "EG_LEX_IS300Foose_03",
+     "ir": "{repo}/.scratch/waves/fm2/LEX_IS300Foose_03/work/ir"
+    },
+    {
+     "source_key": "fm2:lot_elise135r_03",
+     "source_game": "fm2",
+     "source_id": 332,
+     "car_id": 12640,
+     "media_name": "EG_LOT_Elise135R_03",
+     "ir": "{repo}/.scratch/waves/fm2/LOT_Elise135R_03/work/ir"
+    },
+    {
+     "source_key": "fm2:lot_exige_05",
+     "source_game": "fm2",
+     "source_id": 337,
+     "car_id": 12642,
+     "media_name": "EG_LOT_Exige_05",
+     "ir": "{repo}/.scratch/waves/fm2/LOT_Exige_05/work/ir"
+    },
+    {
+     "source_key": "fm2:lot_exigeespionage_05",
+     "source_game": "fm2",
+     "source_id": 580,
+     "car_id": 12643,
+     "media_name": "EG_LOT_ExigeEspionage_05",
+     "ir": "{repo}/.scratch/waves/fm2/LOT_ExigeEspionage_05/work/ir"
+    },
+    {
+     "source_key": "fm2:mas_granturismo_dlc",
+     "source_game": "fm2",
+     "source_id": 1015,
+     "car_id": 12644,
+     "media_name": "EG_MAS_GranTurismo_DLC",
+     "ir": "{repo}/.scratch/waves/fm2/MAS_GranTurismo_DLC/work/ir"
+    },
+    {
+     "source_key": "fm2:maz_rx7_abflug_95",
+     "source_game": "fm2",
+     "source_id": 271,
+     "car_id": 12645,
+     "media_name": "EG_MAZ_RX7_ABFlug_95",
+     "ir": "{repo}/.scratch/waves/fm2/MAZ_RX7_ABFlug_95/work/ir"
+    },
+    {
+     "source_key": "fm2:maz_rx7_reamemiya_95",
+     "source_game": "fm2",
+     "source_id": 416,
+     "car_id": 12646,
+     "media_name": "EG_MAZ_RX7_ReAmemiya_95",
+     "ir": "{repo}/.scratch/waves/fm2/MAZ_RX7_ReAmemiya_95/work/ir"
+    },
+    {
+     "source_key": "fm2:maz_rx7ings_95",
+     "source_game": "fm2",
+     "source_id": 367,
+     "car_id": 12648,
+     "media_name": "EG_MAZ_RX7INGS_95",
+     "ir": "{repo}/.scratch/waves/fm2/MAZ_RX7INGS_95/work/ir"
+    },
+    {
+     "source_key": "fm2:mit_lancerevoixgt_06",
+     "source_game": "fm2",
+     "source_id": 589,
+     "car_id": 12650,
+     "media_name": "EG_MIT_LancerEvoIXGT_06",
+     "ir": "{repo}/.scratch/waves/fm2/MIT_LancerEvoIXGT_06/work/ir"
+    },
+    {
+     "source_key": "fm2:mit_lancerevoviiigsr_04",
+     "source_game": "fm2",
+     "source_id": 377,
+     "car_id": 12651,
+     "media_name": "EG_MIT_LancerEvoVIIIGSR_04",
+     "ir": "{repo}/.scratch/waves/fm2/MIT_LancerEvoVIIIGSR_04/work/ir"
+    },
+    {
+     "source_key": "fm2:mit_lancerevoviiisparco_04",
+     "source_game": "fm2",
+     "source_id": 450,
+     "car_id": 12653,
+     "media_name": "EG_MIT_LancerEvoVIIISparco_04",
+     "ir": "{repo}/.scratch/waves/fm2/MIT_LancerEvoVIIISparco_04/work/ir"
+    },
+    {
+     "source_key": "fm2:mit_lancerevovimines_95",
+     "source_game": "fm2",
+     "source_id": 393,
+     "car_id": 12654,
+     "media_name": "EG_MIT_LancerEvoVIMines_95",
+     "ir": "{repo}/.scratch/waves/fm2/MIT_LancerEvoVIMines_95/work/ir"
+    },
+    {
+     "source_key": "fm2:mit_lancerevovitme_00",
+     "source_game": "fm2",
+     "source_id": 376,
+     "car_id": 12655,
+     "media_name": "EG_MIT_LancerEvoVITME_00",
+     "ir": "{repo}/.scratch/waves/fm2/MIT_LancerEvoVITME_00/work/ir"
+    },
+    {
+     "source_key": "fm2:mit_lancerevox_dlc",
+     "source_game": "fm2",
+     "source_id": 1009,
+     "car_id": 12656,
+     "media_name": "EG_MIT_LancerEvoX_DLC",
+     "ir": "{repo}/.scratch/waves/fm2/MIT_LancerEvoX_DLC/work/ir"
+    },
+    {
+     "source_key": "fm2:nis_350z_dlc1",
+     "source_game": "fm2",
+     "source_id": 620,
+     "car_id": 12657,
+     "media_name": "EG_NIS_350Z_DLC1",
+     "ir": "{repo}/.scratch/waves/fm2/NIS_350Z_DLC1/work/ir"
+    },
+    {
+     "source_key": "fm2:nis_altima_dlc1",
+     "source_game": "fm2",
+     "source_id": 621,
+     "car_id": 12658,
+     "media_name": "EG_NIS_Altima_DLC1",
+     "ir": "{repo}/.scratch/waves/fm2/NIS_Altima_DLC1/work/ir"
+    },
+    {
+     "source_key": "fm2:nis_fairlady432r_69",
+     "source_game": "fm2",
+     "source_id": 581,
+     "car_id": 12659,
+     "media_name": "EG_NIS_Fairlady432R_69",
+     "ir": "{repo}/.scratch/waves/fm2/NIS_Fairlady432R_69/work/ir"
+    },
+    {
+     "source_key": "fm2:nis_fairladyzpoe_03",
+     "source_game": "fm2",
+     "source_id": 592,
+     "car_id": 12660,
+     "media_name": "EG_NIS_FairladyZPOE_03",
+     "ir": "{repo}/.scratch/waves/fm2/NIS_FairladyZPOE_03/work/ir"
+    },
+    {
+     "source_key": "fm2:nis_sentra_dlc1",
+     "source_game": "fm2",
+     "source_id": 622,
+     "car_id": 12661,
+     "media_name": "EG_NIS_Sentra_DLC1",
+     "ir": "{repo}/.scratch/waves/fm2/NIS_Sentra_DLC1/work/ir"
+    },
+    {
+     "source_key": "fm2:nis_skylinegtrnur_02",
+     "source_game": "fm2",
+     "source_id": 446,
+     "car_id": 12662,
+     "media_name": "EG_NIS_SkylineGTRNur_02",
+     "ir": "{repo}/.scratch/waves/fm2/NIS_SkylineGTRNur_02/work/ir"
+    },
+    {
+     "source_key": "fm2:nis_skyliner34tommykaira_02",
+     "source_game": "fm2",
+     "source_id": 465,
+     "car_id": 12663,
+     "media_name": "EG_NIS_SkylineR34TommyKaira_02",
+     "ir": "{repo}/.scratch/waves/fm2/NIS_SkylineR34TommyKaira_02/work/ir"
+    },
+    {
+     "source_key": "fm2:peu_207rc_dlc1",
+     "source_game": "fm2",
+     "source_id": 614,
+     "car_id": 12664,
+     "media_name": "EG_PEU_207RC_DLC1",
+     "ir": "{repo}/.scratch/waves/fm2/PEU_207RC_DLC1/work/ir"
+    },
+    {
+     "source_key": "fm2:peu_207rcup_dlc1",
+     "source_game": "fm2",
+     "source_id": 615,
+     "car_id": 12665,
+     "media_name": "EG_PEU_207RCup_DLC1",
+     "ir": "{repo}/.scratch/waves/fm2/PEU_207RCup_DLC1/work/ir"
+    },
+    {
+     "source_key": "fm2:peu_908_dlc2",
+     "source_game": "fm2",
+     "source_id": 630,
+     "car_id": 12668,
+     "media_name": "EG_PEU_908_DLC2",
+     "ir": "{repo}/.scratch/waves/fm2/PEU_908_DLC2/work/ir"
+    },
+    {
+     "source_key": "fm2:por_22_996gt3cup_03",
+     "source_game": "fm2",
+     "source_id": 532,
+     "car_id": 12670,
+     "media_name": "EG_POR_22_996GT3Cup_03",
+     "ir": "{repo}/.scratch/waves/fm2/POR_22_996GT3Cup_03/work/ir"
+    },
+    {
+     "source_key": "fm2:por_23_911gt3rsr_04",
+     "source_game": "fm2",
+     "source_id": 535,
+     "car_id": 12671,
+     "media_name": "EG_POR_23_911GT3RSR_04",
+     "ir": "{repo}/.scratch/waves/fm2/POR_23_911GT3RSR_04/work/ir"
+    },
+    {
+     "source_key": "fm2:por_57_996gt3cup_02",
+     "source_game": "fm2",
+     "source_id": 591,
+     "car_id": 12674,
+     "media_name": "EG_POR_57_996GT3Cup_02",
+     "ir": "{repo}/.scratch/waves/fm2/POR_57_996GT3Cup_02/work/ir"
+    },
+    {
+     "source_key": "fm2:por_997gt2_dlc",
+     "source_game": "fm2",
+     "source_id": 1014,
+     "car_id": 12675,
+     "media_name": "EG_POR_997GT2_DLC",
+     "ir": "{repo}/.scratch/waves/fm2/POR_997GT2_DLC/work/ir"
+    },
+    {
+     "source_key": "fm2:por_997gt3rs_dlc1",
+     "source_game": "fm2",
+     "source_id": 628,
+     "car_id": 12676,
+     "media_name": "EG_POR_997GT3RS_DLC1",
+     "ir": "{repo}/.scratch/waves/fm2/POR_997GT3RS_DLC1/work/ir"
+    },
+    {
+     "source_key": "fm2:pro_spirra_06",
+     "source_game": "fm2",
+     "source_id": 452,
+     "car_id": 12677,
+     "media_name": "EG_PRO_Spirra_06",
+     "ir": "{repo}/.scratch/waves/fm2/PRO_Spirra_06/work/ir"
+    },
+    {
+     "source_key": "fm2:sat_skyredline_dlc1",
+     "source_game": "fm2",
+     "source_id": 629,
+     "car_id": 12678,
+     "media_name": "EG_SAT_SkyRedLine_DLC1",
+     "ir": "{repo}/.scratch/waves/fm2/SAT_SkyRedLine_DLC1/work/ir"
+    },
+    {
+     "source_key": "fm2:sea_5_cupragt_05",
+     "source_game": "fm2",
+     "source_id": 553,
+     "car_id": 12679,
+     "media_name": "EG_SEA_5_CupraGT_05",
+     "ir": "{repo}/.scratch/waves/fm2/SEA_5_CupraGT_05/work/ir"
+    },
+    {
+     "source_key": "fm2:sea_leoncupra_dlc2",
+     "source_game": "fm2",
+     "source_id": 658,
+     "car_id": 12680,
+     "media_name": "EG_SEA_LeonCupra_DLC2",
+     "ir": "{repo}/.scratch/waves/fm2/SEA_LeonCupra_DLC2/work/ir"
+    },
+    {
+     "source_key": "fm2:sea_leoncuprarace_dlc2",
+     "source_game": "fm2",
+     "source_id": 657,
+     "car_id": 12681,
+     "media_name": "EG_SEA_LeonCupraRace_DLC2",
+     "ir": "{repo}/.scratch/waves/fm2/SEA_LeonCupraRace_DLC2/work/ir"
+    },
+    {
+     "source_key": "fm2:toy_celicaapr_03",
+     "source_game": "fm2",
+     "source_id": 277,
+     "car_id": 12682,
+     "media_name": "EG_TOY_CelicaAPR_03",
+     "ir": "{repo}/.scratch/waves/fm2/TOY_CelicaAPR_03/work/ir"
+    },
+    {
+     "source_key": "fm2:toy_mr2border_95",
+     "source_game": "fm2",
+     "source_id": 284,
+     "car_id": 12683,
+     "media_name": "EG_TOY_MR2Border_95",
+     "ir": "{repo}/.scratch/waves/fm2/TOY_MR2Border_95/work/ir"
+    },
+    {
+     "source_key": "fm2:toy_mr2vis_95",
+     "source_game": "fm2",
+     "source_id": 486,
+     "car_id": 12684,
+     "media_name": "EG_TOY_MR2VIS_95",
+     "ir": "{repo}/.scratch/waves/fm2/TOY_MR2VIS_95/work/ir"
+    },
+    {
+     "source_key": "fm2:toy_soarertomsz382_02",
+     "source_game": "fm2",
+     "source_id": 468,
+     "car_id": 12686,
+     "media_name": "EG_TOY_SoarerTomsZ382_02",
+     "ir": "{repo}/.scratch/waves/fm2/TOY_SoarerTomsZ382_02/work/ir"
+    },
+    {
+     "source_key": "fm2:toy_supraabflugs900_98",
+     "source_game": "fm2",
+     "source_id": 272,
+     "car_id": 12688,
+     "media_name": "EG_TOY_SupraABFlugS900_98",
+     "ir": "{repo}/.scratch/waves/fm2/TOY_SupraABFlugS900_98/work/ir"
+    },
+    {
+     "source_key": "fm2:toy_supraforzase_92",
+     "source_game": "fm2",
+     "source_id": 599,
+     "car_id": 12690,
+     "media_name": "EG_TOY_SupraForzaSE_92",
+     "ir": "{repo}/.scratch/waves/fm2/TOY_SupraForzaSE_92/work/ir"
+    },
+    {
+     "source_key": "fm2:toy_supraveilside03_98",
+     "source_game": "fm2",
+     "source_id": 480,
+     "car_id": 12692,
+     "media_name": "EG_TOY_SupraVeilside03_98",
+     "ir": "{repo}/.scratch/waves/fm2/TOY_SupraVeilside03_98/work/ir"
+    },
+    {
+     "source_key": "fm2:toy_supraveilside99_98",
+     "source_game": "fm2",
+     "source_id": 481,
+     "car_id": 12694,
+     "media_name": "EG_TOY_SupraVeilside99_98",
+     "ir": "{repo}/.scratch/waves/fm2/TOY_SupraVeilside99_98/work/ir"
+    },
+    {
+     "source_key": "fm2:tvr_tuscanr_01",
+     "source_game": "fm2",
+     "source_id": 476,
+     "car_id": 12695,
+     "media_name": "EG_TVR_TuscanR_01",
+     "ir": "{repo}/.scratch/waves/fm2/TVR_TuscanR_01/work/ir"
+    }
+   ]
+  },
+  "wave-fh1": {
+   "kind": "wave",
+   "adapter": "native",
+   "id_registry": "{repo}/.scratch/waves/install-wave-fh1/registry.sqlite",
+   "baseline": {
+    "db": "{repo}/.scratch/waves/install-wave-fh1/preimages/base.sqlite",
+    "manifest": "{repo}/.scratch/waves/install-wave-fh1/preimages/base.xml",
+    "strings": "{repo}/.scratch/waves/install-wave-fh1/preimages/EN.zip",
+    "audio_mapping": "{repo}/.scratch/waves/install-wave-fh1/preimages/CarEngineEventMapping.xml"
+   },
+   "env": {
+    "EXPANDED_GARAGE_CACHE": "{waves}/cache"
+   },
+   "cars": [
+    {
+     "source_key": "fh1:alf_8cspider_10",
+     "source_game": "fh1",
+     "source_id": 1597,
+     "car_id": 12045,
+     "media_name": "EG_ALF_8CSpider_10",
+     "ir": "{repo}/.scratch/waves/fh1/ALF_8CSpider_10/ir"
+    },
+    {
+     "source_key": "fh1:alf_zagatotz3stradale_12",
+     "source_game": "fh1",
+     "source_id": 1656,
+     "car_id": 12046,
+     "media_name": "EG_ALF_ZagatoTZ3Stradale_12",
+     "ir": "{repo}/.scratch/waves/fh1/ALF_ZagatoTZ3Stradale_12/ir"
+    },
+    {
+     "source_key": "fh1:ast_virage_12",
+     "source_game": "fh1",
+     "source_id": 1416,
+     "car_id": 12047,
+     "media_name": "EG_AST_Virage_12",
+     "ir": "{repo}/.scratch/waves/fh1/AST_Virage_12/ir"
+    },
+    {
+     "source_key": "fh1:aud_lcesportquattro_83",
+     "source_game": "fh1",
+     "source_id": 1572,
+     "car_id": 12048,
+     "media_name": "EG_AUD_LCESportQuattro_83",
+     "ir": "{repo}/.scratch/waves/fh1/AUD_LCESportQuattro_83/ir"
+    },
+    {
+     "source_key": "fh1:aud_r8gt_11",
+     "source_game": "fh1",
+     "source_id": 1551,
+     "car_id": 12049,
+     "media_name": "EG_AUD_R8GT_11",
+     "ir": "{repo}/.scratch/waves/fh1/AUD_R8GT_11/ir"
+    },
+    {
+     "source_key": "fh1:aud_r8gtspyder_12",
+     "source_game": "fh1",
+     "source_id": 1552,
+     "car_id": 12050,
+     "media_name": "EG_AUD_R8GTSpyder_12",
+     "ir": "{repo}/.scratch/waves/fh1/AUD_R8GTSpyder_12/ir"
+    },
+    {
+     "source_key": "fh1:ben_continentalgt_11",
+     "source_game": "fh1",
+     "source_id": 1528,
+     "car_id": 12051,
+     "media_name": "EG_BEN_CONTINENTALGT_11",
+     "ir": "{repo}/.scratch/waves/fh1/BEN_CONTINENTALGT_11/ir"
+    },
+    {
+     "source_key": "fh1:bmw_m135i_13",
+     "source_game": "fh1",
+     "source_id": 1621,
+     "car_id": 12052,
+     "media_name": "EG_BMW_M135i_13",
+     "ir": "{repo}/.scratch/waves/fh1/BMW_M135i_13/ir"
+    },
+    {
+     "source_key": "fh1:bmw_m3gtr_hzn_05",
+     "source_game": "fh1",
+     "source_id": 1679,
+     "car_id": 12053,
+     "media_name": "EG_BMW_M3GTR_HZN_05",
+     "ir": "{repo}/.scratch/waves/fh1/BMW_M3GTR_HZN_05/ir"
+    },
+    {
+     "source_key": "fh1:bmw_z4sdrive28i_12",
+     "source_game": "fh1",
+     "source_id": 1535,
+     "car_id": 12054,
+     "media_name": "EG_BMW_Z4sDrive28i_12",
+     "ir": "{repo}/.scratch/waves/fh1/BMW_Z4sDrive28i_12/ir"
+    },
+    {
+     "source_key": "fh1:che_corvettegsc_10",
+     "source_game": "fh1",
+     "source_id": 1527,
+     "car_id": 12055,
+     "media_name": "EG_CHE_CORVETTEGSC_10",
+     "ir": "{repo}/.scratch/waves/fh1/CHE_CORVETTEGSC_10/ir"
+    },
+    {
+     "source_key": "fh1:chr_jeepgcsrt8_12",
+     "source_game": "fh1",
+     "source_id": 1554,
+     "car_id": 12056,
+     "media_name": "EG_CHR_JeepGCSRT8_12",
+     "ir": "{repo}/.scratch/waves/fh1/CHR_JeepGCSRT8_12/ir"
+    },
+    {
+     "source_key": "fh1:dev_gtx_10",
+     "source_game": "fh1",
+     "source_id": 1243,
+     "car_id": 12057,
+     "media_name": "EG_DEV_GTX_10",
+     "ir": "{repo}/.scratch/waves/fh1/DEV_GTX_10/ir"
+    },
+    {
+     "source_key": "fh1:dod_challengersrt8392_12",
+     "source_game": "fh1",
+     "source_id": 1557,
+     "car_id": 12058,
+     "media_name": "EG_DOD_ChallengerSRT8392_12",
+     "ir": "{repo}/.scratch/waves/fh1/DOD_ChallengerSRT8392_12/ir"
+    },
+    {
+     "source_key": "fh1:dod_lcechargersrt8_12",
+     "source_game": "fh1",
+     "source_id": 1576,
+     "car_id": 12059,
+     "media_name": "EG_DOD_LCEChargerSRT8_12",
+     "ir": "{repo}/.scratch/waves/fh1/DOD_LCEChargerSRT8_12/ir"
+    },
+    {
+     "source_key": "fh1:dod_vipersrt10acrx_12",
+     "source_game": "fh1",
+     "source_id": 1555,
+     "car_id": 12060,
+     "media_name": "EG_DOD_ViperSRT10ACRX_12",
+     "ir": "{repo}/.scratch/waves/fh1/DOD_ViperSRT10ACRX_12/ir"
+    },
+    {
+     "source_key": "fh1:fer_355challenge_95",
+     "source_game": "fh1",
+     "source_id": 339,
+     "car_id": 12061,
+     "media_name": "EG_FER_355Challenge_95",
+     "ir": "{repo}/.scratch/waves/fh1/FER_355Challenge_95/ir"
+    },
+    {
+     "source_key": "fh1:fer_360challenge_hzn_03",
+     "source_game": "fh1",
+     "source_id": 1676,
+     "car_id": 12062,
+     "media_name": "EG_FER_360Challenge_HZN_03",
+     "ir": "{repo}/.scratch/waves/fh1/FER_360Challenge_HZN_03/ir"
+    },
+    {
+     "source_key": "fh1:fer_458spider_12",
+     "source_game": "fh1",
+     "source_id": 1556,
+     "car_id": 12063,
+     "media_name": "EG_FER_458Spider_12",
+     "ir": "{repo}/.scratch/waves/fh1/FER_458Spider_12/ir"
+    },
+    {
+     "source_key": "fh1:fer_512tr_hzn_91",
+     "source_game": "fh1",
+     "source_id": 1675,
+     "car_id": 12064,
+     "media_name": "EG_FER_512TR_HZN_91",
+     "ir": "{repo}/.scratch/waves/fh1/FER_512TR_HZN_91/ir"
+    },
+    {
+     "source_key": "fh1:fer_california_09",
+     "source_game": "fh1",
+     "source_id": 1062,
+     "car_id": 12065,
+     "media_name": "EG_FER_California_09",
+     "ir": "{repo}/.scratch/waves/fh1/FER_California_09/ir"
+    },
+    {
+     "source_key": "fh1:fia_595_68",
+     "source_game": "fh1",
+     "source_id": 1545,
+     "car_id": 12066,
+     "media_name": "EG_FIA_595_68",
+     "ir": "{repo}/.scratch/waves/fh1/FIA_595_68/ir"
+    },
+    {
+     "source_key": "fh1:for_countrysquire_66",
+     "source_game": "fh1",
+     "source_id": 1484,
+     "car_id": 12067,
+     "media_name": "EG_FOR_CountrySquire_66",
+     "ir": "{repo}/.scratch/waves/fh1/FOR_CountrySquire_66/ir"
+    },
+    {
+     "source_key": "fh1:for_focusrs500_10",
+     "source_game": "fh1",
+     "source_id": 1536,
+     "car_id": 12068,
+     "media_name": "EG_FOR_FocusRS500_10",
+     "ir": "{repo}/.scratch/waves/fh1/FOR_FocusRS500_10/ir"
+    },
+    {
+     "source_key": "fh1:for_focussvt_03",
+     "source_game": "fh1",
+     "source_id": 346,
+     "car_id": 12069,
+     "media_name": "EG_FOR_FocusSVT_03",
+     "ir": "{repo}/.scratch/waves/fh1/FOR_FocusSVT_03/ir"
+    },
+    {
+     "source_key": "fh1:for_lcesvtraptor_12",
+     "source_game": "fh1",
+     "source_id": 1574,
+     "car_id": 12070,
+     "media_name": "EG_FOR_LCESVTRaptor_12",
+     "ir": "{repo}/.scratch/waves/fh1/FOR_LCESVTRaptor_12/ir"
+    },
+    {
+     "source_key": "fh1:for_mustangboss302_13",
+     "source_game": "fh1",
+     "source_id": 1569,
+     "car_id": 12071,
+     "media_name": "EG_FOR_MustangBoss302_13",
+     "ir": "{repo}/.scratch/waves/fh1/FOR_MustangBoss302_13/ir"
+    },
+    {
+     "source_key": "fh1:for_mustangboss429_70",
+     "source_game": "fh1",
+     "source_id": 404,
+     "car_id": 12072,
+     "media_name": "EG_FOR_MustangBOSS429_70",
+     "ir": "{repo}/.scratch/waves/fh1/FOR_MustangBOSS429_70/ir"
+    },
+    {
+     "source_key": "fh1:for_shelbygt500_13",
+     "source_game": "fh1",
+     "source_id": 1553,
+     "car_id": 12073,
+     "media_name": "EG_FOR_ShelbyGT500_13",
+     "ir": "{repo}/.scratch/waves/fh1/FOR_ShelbyGT500_13/ir"
+    },
+    {
+     "source_key": "fh1:for_shelbygt500lce_13",
+     "source_game": "fh1",
+     "source_id": 1606,
+     "car_id": 12074,
+     "media_name": "EG_FOR_ShelbyGT500LCE_13",
+     "ir": "{repo}/.scratch/waves/fh1/FOR_ShelbyGT500LCE_13/ir"
+    },
+    {
+     "source_key": "fh1:for_svtraptorhalo_12",
+     "source_game": "fh1",
+     "source_id": 1625,
+     "car_id": 12075,
+     "media_name": "EG_FOR_SVTRaptorHALO_12",
+     "ir": "{repo}/.scratch/waves/fh1/FOR_SVTRaptorHALO_12/ir"
+    },
+    {
+     "source_key": "fh1:gum_apolloenraged_12",
+     "source_game": "fh1",
+     "source_id": 1600,
+     "car_id": 12076,
+     "media_name": "EG_GUM_ApolloEnraged_12",
+     "ir": "{repo}/.scratch/waves/fh1/GUM_ApolloEnraged_12/ir"
+    },
+    {
+     "source_key": "fh1:hon_civicsi_13",
+     "source_game": "fh1",
+     "source_id": 1648,
+     "car_id": 12077,
+     "media_name": "EG_HON_CivicSi_13",
+     "ir": "{repo}/.scratch/waves/fh1/HON_CivicSi_13/ir"
+    },
+    {
+     "source_key": "fh1:hon_hpdrallyfit_10",
+     "source_game": "fh1",
+     "source_id": 1649,
+     "car_id": 12078,
+     "media_name": "EG_HON_HPDRallyFit_10",
+     "ir": "{repo}/.scratch/waves/fh1/HON_HPDRallyFit_10/ir"
+    },
+    {
+     "source_key": "fh1:hon_integrar_02",
+     "source_game": "fh1",
+     "source_id": 369,
+     "car_id": 12079,
+     "media_name": "EG_HON_IntegraR_02",
+     "ir": "{repo}/.scratch/waves/fh1/HON_IntegraR_02/ir"
+    },
+    {
+     "source_key": "fh1:inf_iplgcoupe_12",
+     "source_game": "fh1",
+     "source_id": 1559,
+     "car_id": 12080,
+     "media_name": "EG_INF_IPLGCoupe_12",
+     "ir": "{repo}/.scratch/waves/fh1/INF_IPLGCoupe_12/ir"
+    },
+    {
+     "source_key": "fh1:jos_jt1_10",
+     "source_game": "fh1",
+     "source_id": 1244,
+     "car_id": 12081,
+     "media_name": "EG_JOS_JT1_10",
+     "ir": "{repo}/.scratch/waves/fh1/JOS_JT1_10/ir"
+    },
+    {
+     "source_key": "fh1:koe_ccxr_09",
+     "source_game": "fh1",
+     "source_id": 1521,
+     "car_id": 12082,
+     "media_name": "EG_KOE_CCXR_09",
+     "ir": "{repo}/.scratch/waves/fh1/KOE_CCXR_09/ir"
+    },
+    {
+     "source_key": "fh1:lam_miura_06",
+     "source_game": "fh1",
+     "source_id": 636,
+     "car_id": 12083,
+     "media_name": "EG_LAM_Miura_06",
+     "ir": "{repo}/.scratch/waves/fh1/LAM_Miura_06/ir"
+    },
+    {
+     "source_key": "fh1:lam_reventonroadster_09",
+     "source_game": "fh1",
+     "source_id": 1538,
+     "car_id": 12084,
+     "media_name": "EG_LAM_ReventonRoadster_09",
+     "ir": "{repo}/.scratch/waves/fh1/LAM_ReventonRoadster_09/ir"
+    },
+    {
+     "source_key": "fh1:lex_lfanurburgring_12",
+     "source_game": "fh1",
+     "source_id": 1602,
+     "car_id": 12085,
+     "media_name": "EG_LEX_LFANurburgring_12",
+     "ir": "{repo}/.scratch/waves/fh1/LEX_LFANurburgring_12/ir"
+    },
+    {
+     "source_key": "fh1:lot_exige240_06",
+     "source_game": "fh1",
+     "source_id": 454,
+     "car_id": 12086,
+     "media_name": "EG_LOT_Exige240_06",
+     "ir": "{repo}/.scratch/waves/fh1/LOT_Exige240_06/ir"
+    },
+    {
+     "source_key": "fh1:lr_rangerover_12",
+     "source_game": "fh1",
+     "source_id": 1525,
+     "car_id": 12087,
+     "media_name": "EG_LR_RangeRover_12",
+     "ir": "{repo}/.scratch/waves/fh1/LR_RangeRover_12/ir"
+    },
+    {
+     "source_key": "fh1:maz_mx5sl_10",
+     "source_game": "fh1",
+     "source_id": 1233,
+     "car_id": 12088,
+     "media_name": "EG_MAZ_MX5SL_10",
+     "ir": "{repo}/.scratch/waves/fh1/MAZ_MX5SL_10/ir"
+    },
+    {
+     "source_key": "fh1:maz_rx8mazdaspeed_04",
+     "source_game": "fh1",
+     "source_id": 426,
+     "car_id": 12089,
+     "media_name": "EG_MAZ_RX8Mazdaspeed_04",
+     "ir": "{repo}/.scratch/waves/fh1/MAZ_RX8Mazdaspeed_04/ir"
+    },
+    {
+     "source_key": "fh1:mer_clkgtr_hzn_98",
+     "source_game": "fh1",
+     "source_id": 1685,
+     "car_id": 12090,
+     "media_name": "EG_MER_CLKGTR_HZN_98",
+     "ir": "{repo}/.scratch/waves/fh1/MER_CLKGTR_HZN_98/ir"
+    },
+    {
+     "source_key": "fh1:mer_ml63amg_09",
+     "source_game": "fh1",
+     "source_id": 1051,
+     "car_id": 12091,
+     "media_name": "EG_MER_ML63AMG_09",
+     "ir": "{repo}/.scratch/waves/fh1/MER_ML63AMG_09/ir"
+    },
+    {
+     "source_key": "fh1:mer_s65amg_12",
+     "source_game": "fh1",
+     "source_id": 1540,
+     "car_id": 12092,
+     "media_name": "EG_MER_S65AMG_12",
+     "ir": "{repo}/.scratch/waves/fh1/MER_S65AMG_12/ir"
+    },
+    {
+     "source_key": "fh1:min_coopers_11",
+     "source_game": "fh1",
+     "source_id": 1522,
+     "car_id": 12093,
+     "media_name": "EG_MIN_Coopers_11",
+     "ir": "{repo}/.scratch/waves/fh1/MIN_Coopers_11/ir"
+    },
+    {
+     "source_key": "fh1:min_coupejcw_12",
+     "source_game": "fh1",
+     "source_id": 1488,
+     "car_id": 12094,
+     "media_name": "EG_MIN_CoupeJCW_12",
+     "ir": "{repo}/.scratch/waves/fh1/MIN_CoupeJCW_12/ir"
+    },
+    {
+     "source_key": "fh1:mit_lcelancerevoxgsr_08",
+     "source_game": "fh1",
+     "source_id": 1575,
+     "car_id": 12095,
+     "media_name": "EG_MIT_LCELancerEvoXGSR_08",
+     "ir": "{repo}/.scratch/waves/fh1/MIT_LCELancerEvoXGSR_08/ir"
+    },
+    {
+     "source_key": "fh1:nis_r390_hzn_98",
+     "source_game": "fh1",
+     "source_id": 1680,
+     "car_id": 12096,
+     "media_name": "EG_NIS_R390_HZN_98",
+     "ir": "{repo}/.scratch/waves/fh1/NIS_R390_HZN_98/ir"
+    },
+    {
+     "source_key": "fh1:peu_206rc_04",
+     "source_game": "fh1",
+     "source_id": 248,
+     "car_id": 12097,
+     "media_name": "EG_PEU_206RC_04",
+     "ir": "{repo}/.scratch/waves/fh1/PEU_206RC_04/ir"
+    },
+    {
+     "source_key": "fh1:rad_sr8lm_10",
+     "source_game": "fh1",
+     "source_id": 1247,
+     "car_id": 12098,
+     "media_name": "EG_RAD_SR8LM_10",
+     "ir": "{repo}/.scratch/waves/fh1/RAD_SR8LM_10/ir"
+    },
+    {
+     "source_key": "fh1:ruf_rgt8_11",
+     "source_game": "fh1",
+     "source_id": 1432,
+     "car_id": 12099,
+     "media_name": "EG_RUF_RGT8_11",
+     "ir": "{repo}/.scratch/waves/fh1/RUF_RGT8_11/ir"
+    },
+    {
+     "source_key": "fh1:ruf_rt12r_11",
+     "source_game": "fh1",
+     "source_id": 1434,
+     "car_id": 12100,
+     "media_name": "EG_RUF_Rt12R_11",
+     "ir": "{repo}/.scratch/waves/fh1/RUF_Rt12R_11/ir"
+    },
+    {
+     "source_key": "fh1:sci_frs_13",
+     "source_game": "fh1",
+     "source_id": 1548,
+     "car_id": 12101,
+     "media_name": "EG_SCI_FRS_13",
+     "ir": "{repo}/.scratch/waves/fh1/SCI_FRS_13/ir"
+    },
+    {
+     "source_key": "fh1:ssc_ultimateaero_10",
+     "source_game": "fh1",
+     "source_id": 1251,
+     "car_id": 12102,
+     "media_name": "EG_SSC_UltimateAero_10",
+     "ir": "{repo}/.scratch/waves/fh1/SSC_UltimateAero_10/ir"
+    },
+    {
+     "source_key": "fh1:toy_fjcruiser_12",
+     "source_game": "fh1",
+     "source_id": 1651,
+     "car_id": 12103,
+     "media_name": "EG_TOY_FJCruiser_12",
+     "ir": "{repo}/.scratch/waves/fh1/TOY_FJCruiser_12/ir"
+    },
+    {
+     "source_key": "fh1:vw_beetle_68",
+     "source_game": "fh1",
+     "source_id": 1523,
+     "car_id": 12104,
+     "media_name": "EG_VW_BEETLE_68",
+     "ir": "{repo}/.scratch/waves/fh1/VW_BEETLE_68/ir"
+    },
+    {
+     "source_key": "fh1:vw_lcesciroccor_11",
+     "source_game": "fh1",
+     "source_id": 1573,
+     "car_id": 12105,
+     "media_name": "EG_VW_LCESciroccoR_11",
+     "ir": "{repo}/.scratch/waves/fh1/VW_LCESciroccoR_11/ir"
+    }
+   ]
+  },
+  "wave-fh1-b": {
+   "kind": "wave",
+   "adapter": "native",
+   "id_registry": "{repo}/.scratch/waves/install-wave-fh1-b/registry.sqlite",
+   "baseline": {
+    "db": "{repo}/.scratch/waves/install-wave-fh1-b/preimages/base.sqlite",
+    "manifest": "{repo}/.scratch/waves/install-wave-fh1-b/preimages/base.xml",
+    "strings": "{repo}/.scratch/waves/install-wave-fh1-b/preimages/EN.zip",
+    "audio_mapping": "{repo}/.scratch/waves/install-wave-fh1-b/preimages/CarEngineEventMapping.xml"
+   },
+   "env": {
+    "EXPANDED_GARAGE_CACHE": "{waves}/cache"
+   },
+   "cars": [
+    {
+     "source_key": "fh1:aud_a4avant_04",
+     "source_game": "fh1",
+     "source_id": 1531,
+     "car_id": 12106,
+     "media_name": "EG_AUD_A4Avant_04",
+     "ir": "{repo}/.scratch/waves/fh1/AUD_A4Avant_04/ir"
+    },
+    {
+     "source_key": "fh1:aus_minicoopers_65",
+     "source_game": "fh1",
+     "source_id": 1627,
+     "car_id": 12107,
+     "media_name": "EG_AUS_MiniCooperS_65",
+     "ir": "{repo}/.scratch/waves/fh1/AUS_MiniCooperS_65/ir"
+    },
+    {
+     "source_key": "fh1:aus_showcaseminicoopers_65",
+     "source_game": "fh1",
+     "source_id": 1566,
+     "car_id": 12108,
+     "media_name": "EG_AUS_ShowCaseMiniCooperS_65",
+     "ir": "{repo}/.scratch/waves/fh1/AUS_ShowCaseMiniCooperS_65/ir"
+    },
+    {
+     "source_key": "fh1:bus_tour_12",
+     "source_game": "fh1",
+     "source_id": 1529,
+     "car_id": 12109,
+     "media_name": "EG_BUS_TOUR_12",
+     "ir": "{repo}/.scratch/waves/fh1/BUS_TOUR_12/ir"
+    },
+    {
+     "source_key": "fh1:che_express2500cargo_05",
+     "source_game": "fh1",
+     "source_id": 1549,
+     "car_id": 12110,
+     "media_name": "EG_CHE_Express2500Cargo_05",
+     "ir": "{repo}/.scratch/waves/fh1/CHE_Express2500Cargo_05/ir"
+    },
+    {
+     "source_key": "fh1:chr_ptcruiser_04",
+     "source_game": "fh1",
+     "source_id": 414,
+     "car_id": 12111,
+     "media_name": "EG_CHR_PTCruiser_04",
+     "ir": "{repo}/.scratch/waves/fh1/CHR_PTCruiser_04/ir"
+    },
+    {
+     "source_key": "fh1:dod_durango_99",
+     "source_game": "fh1",
+     "source_id": 1550,
+     "car_id": 12112,
+     "media_name": "EG_DOD_Durango_99",
+     "ir": "{repo}/.scratch/waves/fh1/DOD_Durango_99/ir"
+    },
+    {
+     "source_key": "fh1:fia_showcase500abarthss_10",
+     "source_game": "fh1",
+     "source_id": 1567,
+     "car_id": 12113,
+     "media_name": "EG_FIA_ShowCase500AbarthSS_10",
+     "ir": "{repo}/.scratch/waves/fh1/FIA_ShowCase500AbarthSS_10/ir"
+    },
+    {
+     "source_key": "fh1:for_explorer_10",
+     "source_game": "fh1",
+     "source_id": 1541,
+     "car_id": 12114,
+     "media_name": "EG_FOR_Explorer_10",
+     "ir": "{repo}/.scratch/waves/fh1/FOR_Explorer_10/ir"
+    },
+    {
+     "source_key": "fh1:for_f350superduty_08",
+     "source_game": "fh1",
+     "source_id": 1542,
+     "car_id": 12115,
+     "media_name": "EG_FOR_F350SuperDuty_08",
+     "ir": "{repo}/.scratch/waves/fh1/FOR_F350SuperDuty_08/ir"
+    },
+    {
+     "source_key": "fh1:for_focuszx4_05",
+     "source_game": "fh1",
+     "source_id": 1543,
+     "car_id": 12116,
+     "media_name": "EG_FOR_FocusZX4_05",
+     "ir": "{repo}/.scratch/waves/fh1/FOR_FocusZX4_05/ir"
+    },
+    {
+     "source_key": "fh1:gmc_yukonxl_01",
+     "source_game": "fh1",
+     "source_id": 1560,
+     "car_id": 12117,
+     "media_name": "EG_GMC_YukonXL_01",
+     "ir": "{repo}/.scratch/waves/fh1/GMC_YukonXL_01/ir"
+    },
+    {
+     "source_key": "fh1:ken_t440_12",
+     "source_game": "fh1",
+     "source_id": 1562,
+     "car_id": 12118,
+     "media_name": "EG_KEN_T440_12",
+     "ir": "{repo}/.scratch/waves/fh1/KEN_T440_12/ir"
+    },
+    {
+     "source_key": "fh1:peu_showcase205t16_84",
+     "source_game": "fh1",
+     "source_id": 1568,
+     "car_id": 12119,
+     "media_name": "EG_PEU_ShowCase205T16_84",
+     "ir": "{repo}/.scratch/waves/fh1/PEU_ShowCase205T16_84/ir"
+    },
+    {
+     "source_key": "fh1:toy_camry_07",
+     "source_game": "fh1",
+     "source_id": 1532,
+     "car_id": 12120,
+     "media_name": "EG_TOY_Camry_07",
+     "ir": "{repo}/.scratch/waves/fh1/TOY_Camry_07/ir"
+    },
+    {
+     "source_key": "fh1:toy_corolladx_95",
+     "source_game": "fh1",
+     "source_id": 1546,
+     "car_id": 12121,
+     "media_name": "EG_TOY_CorollaDX_95",
+     "ir": "{repo}/.scratch/waves/fh1/TOY_CorollaDX_95/ir"
+    },
+    {
+     "source_key": "fh1:toy_rav4sport_04",
+     "source_game": "fh1",
+     "source_id": 1530,
+     "car_id": 12122,
+     "media_name": "EG_TOY_RAV4Sport_04",
+     "ir": "{repo}/.scratch/waves/fh1/TOY_RAV4Sport_04/ir"
+    },
+    {
+     "source_key": "fh1:ult_gtr_12",
+     "source_game": "fh1",
+     "source_id": 1634,
+     "car_id": 12123,
+     "media_name": "EG_ULT_GTR_12",
+     "ir": "{repo}/.scratch/waves/fh1/ULT_GTR_12/ir"
+    },
+    {
+     "source_key": "fh1:vol_xc70_12",
+     "source_game": "fh1",
+     "source_id": 1561,
+     "car_id": 12124,
+     "media_name": "EG_VOL_XC70_12",
+     "ir": "{repo}/.scratch/waves/fh1/VOL_XC70_12/ir"
+    },
+    {
+     "source_key": "fh1:vw_beetle_04",
+     "source_game": "fh1",
+     "source_id": 282,
+     "car_id": 12125,
+     "media_name": "EG_VW_Beetle_04",
+     "ir": "{repo}/.scratch/waves/fh1/VW_Beetle_04/ir"
+    },
+    {
+     "source_key": "fh1:vw_iecorrado_95",
+     "source_game": "fh1",
+     "source_id": 1565,
+     "car_id": 12126,
+     "media_name": "EG_VW_IECorrado_95",
+     "ir": "{repo}/.scratch/waves/fh1/VW_IECorrado_95/ir"
+    }
+   ]
+  },
+  "fleet-ao": {
+   "kind": "pilot",
+   "adapter": "native",
+   "id_registry": "{repo}/.scratch/expanded-garage-v1.4.6/fleet-ao-13/registry.sqlite",
+   "baseline": {
+    "db": "{repo}/.scratch/reproduce/gamedbRC.pristine.sqlite",
+    "manifest": "{repo}/.scratch/reproduce/zipmanifest.pristine.plain.xml",
+    "strings": "{repo}/.scratch/reproduce/EN.pristine.zip",
+    "audio_mapping": "{repo}/.scratch/reproduce/CarEngineEventMapping.pristine.xml"
+   },
+   "env": {
+    "FM3_AUDIO_DONOR": "native",
+    "EXPANDED_GARAGE_THUMBNAILS": "off"
+   },
+   "cars": [
+    {
+     "source_key": "fm4:bmw_6_m3gtr_01",
+     "source_game": "fm4",
+     "source_id": 1136,
+     "car_id": 12003,
+     "media_name": "EG_BMW_6_M3GTR_01",
+     "ir": "{repo}/.scratch/expanded-garage-v1.4.6/candidates/BMW_6_M3GTR_01"
+    },
+    {
+     "source_key": "fh1:for_gtx1_06",
+     "source_game": "fh1",
+     "source_id": 1623,
+     "car_id": 12040,
+     "media_name": "EG_FOR_GTX1_06",
+     "ir": "{repo}/FH1_GTX1_Pilot/output/ir"
+    },
+    {
+     "source_key": "fm4:gum_apollos_10",
+     "source_game": "fm4",
+     "source_id": 1237,
+     "car_id": 12004,
+     "media_name": "EG_GUM_ApolloS_10",
+     "ir": "{repo}/.scratch/expanded-garage-v1.4.6/candidates/GUM_ApolloS_10"
+    },
+    {
+     "source_key": "fm4:hon_integrar_00",
+     "source_game": "fm4",
+     "source_id": 370,
+     "car_id": 12002,
+     "media_name": "EG_HON_IntegraR_00",
+     "ir": "{repo}/.scratch/expanded-garage/control-cars/HON_IntegraR_00/ir"
+    },
+    {
+     "source_key": "fm4:nis_leaf_11",
+     "source_game": "fm4",
+     "source_id": 1365,
+     "car_id": 12007,
+     "media_name": "EG_NIS_Leaf_11",
+     "ir": "{repo}/.scratch/expanded-garage-v1.4.6/candidates/NIS_Leaf_11-ev"
+    },
+    {
+     "source_key": "fm4:ruf_ctr2_95",
+     "source_game": "fm4",
+     "source_id": 1515,
+     "car_id": 12001,
+     "media_name": "EG_RUF_CTR2_95",
+     "ir": "{repo}/.scratch/expanded-garage/control-cars/RUF_CTR2_95/ir"
+    },
+    {
+     "source_key": "fm4:sal_s281_06",
+     "source_game": "fm4",
+     "source_id": 435,
+     "car_id": 12005,
+     "media_name": "EG_SAL_S281_06",
+     "ir": "{repo}/.scratch/expanded-garage-v1.4.6/candidates/sal_s281_06"
+    },
+    {
+     "source_key": "fm4:suz_sx4_11",
+     "source_game": "fm4",
+     "source_id": 1374,
+     "car_id": 12000,
+     "media_name": "EG_SUZ_SX4_11",
+     "ir": "{repo}/.scratch/expanded-garage-v1.4.6/ir-suzuki"
+    },
+    {
+     "source_key": "fm4:toy_prius_11",
+     "source_game": "fm4",
+     "source_id": 1340,
+     "car_id": 12006,
+     "media_name": "EG_TOY_Prius_11",
+     "ir": "{repo}/.scratch/expanded-garage-v1.4.6/candidates/TOY_Prius_11-ev"
+    }
+   ]
+  },
+  "cayman": {
+   "kind": "pilot",
+   "adapter": "fm3",
+   "id_registry": "{repo}/FM3_Cayman_Pilot/output/cayman-15/registry.sqlite",
+   "baseline": {
+    "db": "{repo}/.scratch/reproduce/gamedbRC.pristine.sqlite",
+    "manifest": "{repo}/.scratch/reproduce/zipmanifest.pristine.plain.xml",
+    "strings": "{repo}/.scratch/reproduce/EN.pristine.zip"
+   },
+   "adapter_options": {
+    "dash_media": "{repo}/FM3_Cayman_Pilot/output/fleet11-regression-local/work/dash-media",
+    "dash_media_sha256": "287c4253abe4ada9719bbbcbdd3dab53f4d9902439d24808195d4ec0fb3eabb0"
+   },
+   "env": {
+    "EXPANDED_GARAGE_EXTERIOR_AO": "smooth",
+    "EXPANDED_GARAGE_CACHE": "{repo}/FM3_Cayman_Pilot/cache",
+    "EXPANDED_GARAGE_THUMBNAILS": "off"
+   },
+   "cars": [
+    {
+     "source_key": "fm3:por_caymans_06",
+     "source_game": "fm3",
+     "source_id": 293,
+     "car_id": 12008,
+     "media_name": "EG_POR_CaymanS_06",
+     "ir": "{repo}/FM3_Cayman_Pilot/output/fleet11-regression-local/work/ir"
+    }
+   ]
+  },
+  "fm3-unique": {
+   "kind": "pilot",
+   "adapter": "fm3",
+   "id_registry": "{repo}/FM3_Cayman_Pilot/output/fm3-unique-02/registry.sqlite",
+   "baseline": {
+    "db": "{repo}/FM3_Cayman_Pilot/output/fm3-unique-08/preimages/base.sqlite",
+    "manifest": "{repo}/FM3_Cayman_Pilot/output/fm3-unique-08/preimages/base.xml",
+    "strings": "{repo}/FM3_Cayman_Pilot/output/fm3-unique-08/preimages/EN.zip",
+    "audio_mapping": "{repo}/FM3_Cayman_Pilot/output/fm3-unique-08/preimages/CarEngineEventMapping.xml"
+   },
+   "adapter_options": {
+    "dash_media": "{repo}/.scratch/fm3-cars/SAL_11_S7R_02/dash-media",
+    "dash_media_sha256": "ff1551a5d04a0d5729e9495f7df8b7aa919733eece9e1f14a1dc7114a876a0e0"
+   },
+   "env": {
+    "EXPANDED_GARAGE_EXTERIOR_AO": "smooth",
+    "EXPANDED_GARAGE_CACHE": "{repo}/FM3_Cayman_Pilot/output/fm3-unique-03/cache",
+    "EXPANDED_GARAGE_THUMBNAILS": "off"
+   },
+   "cars": [
+    {
+     "source_key": "fm3:che_aveo5_09",
+     "source_game": "fm3",
+     "source_id": 1057,
+     "car_id": 12010,
+     "media_name": "EG_CHE_Aveo5_09",
+     "ir": "{repo}/.scratch/fm3-cars/CHE_Aveo5_09/ir"
+    },
+    {
+     "source_key": "fm3:fer_11_550maranello_05",
+     "source_game": "fm3",
+     "source_id": 522,
+     "car_id": 12012,
+     "media_name": "EG_FER_11_550Maranello_05",
+     "ir": "{repo}/.scratch/fm3-cars/FER_11_550Maranello_05/ir"
+    },
+    {
+     "source_key": "fm3:pan_50_lmp01_02",
+     "source_game": "fm3",
+     "source_id": 1135,
+     "car_id": 12013,
+     "media_name": "EG_PAN_50_LMP01_02",
+     "ir": "{repo}/.scratch/fm3-cars/PAN_50_LMP01_02/ir"
+    },
+    {
+     "source_key": "fm3:sal_11_s7r_02",
+     "source_game": "fm3",
+     "source_id": 590,
+     "car_id": 12014,
+     "media_name": "EG_SAL_11_S7R_02",
+     "ir": "{repo}/.scratch/fm3-cars/SAL_11_S7R_02/ir"
+    }
+   ]
+  },
+  "m20b": {
+   "kind": "pilot",
+   "adapter": "fm2",
+   "id_registry": "{scratch}/pilot-ref-check/m20b-ref/registry.sqlite",
+   "baseline": {
+    "db": "{repo}/FM2_M20b_Pilot/output/m20b-03/preimages/base.sqlite",
+    "manifest": "{repo}/FM2_M20b_Pilot/output/m20b-03/preimages/base.xml",
+    "strings": "{repo}/FM2_M20b_Pilot/output/m20b-03/preimages/EN.zip",
+    "audio_mapping": "{repo}/FM2_M20b_Pilot/output/m20b-03/preimages/CarEngineEventMapping.xml"
+   },
+   "env": {
+    "EXPANDED_GARAGE_CACHE": "{waves}/cache",
+    "EXPANDED_GARAGE_THUMBNAILS": "off"
+   },
+   "cars": [
+    {
+     "source_key": "fm2:sub_imprezatommykairam20b_98",
+     "source_game": "fm2",
+     "source_id": 464,
+     "car_id": 12009,
+     "media_name": "EG_SUB_ImprezaTommyKairaM20b_98",
+     "ir": "{waves}/fm2-m20b/work/ir"
+    }
+   ]
+  },
+  "apollo-fh1": {
+   "kind": "pilot",
+   "adapter": "native",
+   "id_registry": "{repo}/FH1_Apollo_Pilot/output/registry.sqlite",
+   "baseline": {
+    "db": "{repo}/FH1_Apollo_Pilot/output/preimages/base.sqlite",
+    "manifest": "{repo}/FH1_Apollo_Pilot/output/preimages/base.xml",
+    "strings": "{repo}/FH1_Apollo_Pilot/output/preimages/EN.zip",
+    "audio_mapping": "{repo}/FH1_Apollo_Pilot/output/preimages/CarEngineEventMapping.xml"
+   },
+   "env": {
+    "EXPANDED_GARAGE_THUMBNAILS": "off"
+   },
+   "cars": [
+    {
+     "source_key": "fh1:gum_apollos_10",
+     "source_game": "fh1",
+     "source_id": 1237,
+     "car_id": 12041,
+     "media_name": "EG_GUM_ApolloS_10_FH1",
+     "ir": "{repo}/FH1_Apollo_Pilot/output/ir"
+    }
+   ]
+  }
+ },
+ "exceptions": {
+  "audio_mapping": {
+   "EG_SAA_99Turbo_78": "FMOD pilot overlay (engineName EG_SAA_99Turbo_78), installed outside the fleet builds",
+   "EG_SAL_S281_06": "granular FM4-style engine of a later audio deploy, kept over the build's donor",
+   "EG_POR_CaymanS_06": "Cayman pilot entry (POR_CaymanGT4_16) deployed outside builds: the cayman group compiles without an engine mapping"
+  }
+ },
+ "note": "fleet05 as installed 2026-12-13: five waves, rebuild_pilots.sh groups and the FH1 Apollo S (rebuild_apollo_fh1.sh). Built group outputs: see fleet05_outputs.",
+ "fleet05_outputs": {
+  "wave-fm4": "{waves}/rebuild-fleet05-wave-fm4/fleet",
+  "wave-fm3": "{waves}/rebuild-fleet05-wave-fm3/fleet",
+  "wave-fm2": "{waves}/rebuild-fleet05-wave-fm2/fleet",
+  "wave-fh1": "{waves}/rebuild-fleet05-wave-fh1/fleet",
+  "wave-fh1-b": "{waves}/rebuild-fleet05-wave-fh1-b/fleet",
+  "fleet-ao": "{waves}/rebuild-pilots/fleet-ao/fleet",
+  "cayman": "{waves}/rebuild-pilots/cayman/fleet",
+  "fm3-unique": "{waves}/rebuild-pilots/fm3-unique/fleet",
+  "m20b": "{waves}/rebuild-pilots/m20b/fleet",
+  "apollo-fh1": "{waves}/rebuild-apollo-fh1/fleet"
+ }
+}
