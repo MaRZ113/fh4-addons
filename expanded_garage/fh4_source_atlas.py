@@ -15,7 +15,7 @@ import uuid
 
 import numpy as np
 
-from . import fh4_mtpr
+from . import fh4_mtpr, fh4_stripe_masks
 from .fh4_material_contract import (ATLAS_PLASTIC_GLOSS, BRAKE_ATLAS_GLOSS, EXTERIOR_ATLAS_GLOSS,
                                     EXTERIOR_ATLAS_MATERIAL, EXTERIOR_ATLAS_PLASTIC, EXTERIOR_STICKER, GRILLE_MESH, STRIPE_ART,
                                     COCKPIT_ATLAS_MATERIAL, RIM_AB, RIM_PAINT, RIM_PAINT_COLOR, RIM_PAINT_DIFFUSE,
@@ -211,20 +211,45 @@ class Textures:
                 self.decoded[suffix] = np.frombuffer(bytes(rgba), np.uint8).reshape(height, width, 4)
         return self.decoded[suffix]
 
+    def combination_atlases(self, suffix):
+        """The manufacturer colour atlases of `suffix`'s LOD, same size as it."""
+        base = self.pixels(suffix)
+        lod0 = "_lod0" in suffix.casefold()
+        return [p for p in (self.pixels(f"/{stem}_lod0.xds" if lod0 else f"/{stem}.xds")
+                            for stem in combination_stems(self.ir)) if p is not None and p.shape == base.shape]
+
     def vary_weight(self, suffix):
-        """Soft form of `varying` (paint_vary_weight), None with one atlas."""
+        """Soft form of `varying`, None with one atlas: the fill coverage of fh4_stripe_masks
+        (EXPANDED_GARAGE_STRIPE_MASKS=legacy: paint_vary_weight), the tone closeness of a one-atlas car."""
         key = ("vary_weight", suffix)
         if key not in self.decoded:
             base = self.pixels(suffix)
             self.decoded[key] = None
             if base is not None and self.varying(suffix) is not None:
-                lod0 = "_lod0" in suffix.casefold()
-                others = [p for p in (self.pixels(f"/{stem}_lod0.xds" if lod0 else f"/{stem}.xds")
-                                      for stem in combination_stems(self.ir)) if p is not None and p.shape == base.shape]
-                self.decoded[key] = (paint_vary_weight(base, others) if len(others) >= 2 else
+                others = self.combination_atlases(suffix)
+                self.decoded[key] = ((paint_vary_weight(base, others) if fh4_stripe_masks.legacy()
+                                      else self.coverage(suffix)) if len(others) >= 2 else
                                      tone_weight(base, TONES[tone_key(self.ir)]) if tone_key(self.ir) in TONES
                                      else None)
         return self.decoded[key]
+
+    def coverage(self, suffix):
+        """fh4_stripe_masks fill coverage `v` of the body atlas `suffix` (two or more colour atlases)."""
+        key = ("coverage", suffix)
+        if key not in self.decoded:
+            self.decoded[key] = stripe_coverage(self, suffix)
+        return self.decoded[key]
+
+    def stripe_masks(self, suffix):
+        """(opac_vary, opac_fixed) as 0..1 arrays of the body atlas `suffix`, None without a split: the two
+        layers' masks from one coverage model (their sum is the atlas alpha)."""
+        if self.pixels(suffix) is None or self.varying(suffix) is None:
+            return None
+        weight = self.vary_weight(suffix)
+        if weight is None:   # SINGLE_ATLAS_ART=on: every opaque texel fixed
+            weight = self.varying(suffix).astype(np.float32)
+        alpha = self.pixels(suffix)[..., 3].astype(np.float32) / 255
+        return alpha * weight, alpha * (1.0 - weight)
 
     def varying(self, suffix):
         """Opaque texels of the body atlas `suffix` whose colour changes with the paint combination, or None when
@@ -248,6 +273,7 @@ class Textures:
             return None
         from .fh4_presentation import swatch_bc7
         image = pixels.copy()
+        mask = None
         if role == "opac":
             image[..., :3] = pixels[..., 3:4]
         elif role in ("opac_vary", "opac_fixed"):
@@ -256,6 +282,8 @@ class Textures:
                 weight = self.varying(suffix).astype(np.float32)
             share = weight if role == "opac_vary" else 1.0 - weight
             image[..., :3] = np.round(pixels[..., 3].astype(np.float32) * share).astype(np.uint8)[..., None]
+            if not fh4_stripe_masks.legacy():
+                mask = self.stripe_masks(suffix)[0 if role == "opac_vary" else 1]
         elif role == "outline":
             image[..., :3] = badge_outline(pixels)
         elif role == "rim":
@@ -287,7 +315,12 @@ class Textures:
         else:
             name = f"{self.alias}_{stem}_{role}"
         name += f"_{uuid.uuid5(uuid.NAMESPACE_URL, f'urn:fh4-expanded-garage:{self.alias}:{stem}:{role}')}"
-        self.payloads[folder + name + ".swatchbin"] = swatch_bc7(name, image.shape[1], image.shape[0], image.tobytes())
+        if mask is not None:
+            # Linear BC4 with box-filtered mips, as the native FH4 opacity masks (fh4_stripe_masks).
+            self.payloads[folder + name + ".swatchbin"] = fh4_stripe_masks.swatch(name, mask)
+        else:
+            self.payloads[folder + name + ".swatchbin"] = swatch_bc7(name, image.shape[1], image.shape[0],
+                                                                     image.tobytes())
         path = "\\".join(("Game:", "Media", "cars", self.alias, *folder.strip("/").split("/"), "")) + name + ".swatchbin"
         self.paths[key] = path
         return path
@@ -352,6 +385,34 @@ def paint_varying(textures, suffix):
             return np.zeros(base.shape[:2], bool)
         return None
     return paint_vary_weight(base, others) >= 0.5
+
+
+def stripe_coverage(textures, suffix):
+    """Fill coverage of the body atlas `suffix` (fh4_stripe_masks): reconstructed from its colour atlases, and for
+    the LOD1-5 atlas taken from the LOD0 coverage wherever the two atlases agree at half size."""
+    from . import fh4_cache
+
+    base = textures.pixels(suffix)
+    others = textures.combination_atlases(suffix)
+    alpha = base[..., 3].astype(np.float32) / 255
+
+    def own(alpha, atlases):
+        return fh4_cache.cached_array(f"stripe-coverage-v{fh4_stripe_masks.VERSION}", ("expanded_garage.fh4_stripe_masks",),
+                                      (alpha, [a[..., :3] for a in atlases]),
+                                      lambda: fh4_stripe_masks.reconstruct(alpha, atlases))
+
+    v = own(alpha, others)
+    if "_lod0" not in suffix.casefold():
+        near = textures.pixels(suffix.replace(".xds", "_lod0.xds"))
+        if near is not None and near.shape[:2] == tuple(2 * s for s in base.shape[:2]):
+            near_suffix = suffix.replace(".xds", "_lod0.xds")
+            near_others = textures.combination_atlases(near_suffix)
+            stems = len(combination_stems(textures.ir))
+            if len(near_others) == len(others) == stems:
+                near_alpha = near[..., 3].astype(np.float32) / 255
+                agree = fh4_stripe_masks.lod_agreement(near_alpha, near_others, alpha, others)
+                v = fh4_stripe_masks.far_from_near(near_alpha, textures.coverage(near_suffix), alpha, agree, v)
+    return v
 
 
 def box_blur(image, passes=2):
