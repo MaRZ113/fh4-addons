@@ -21,7 +21,7 @@ from .fh4_scene_contract import NativeCarSceneContract
 from .fh4_runtime_rig import NativeRuntimeRigCompiler, modelbin_view, verify_skeleton
 from . import fh4_ao_volume, fh4_dirt, fh4_driver_rig, fh4_livery, fh4_paint, fh4_wheel_model
 from .fh4_granny_animation import verify_gauge_graph
-from . import fh1_effects
+from . import fh1_effects, fh4_stripe_masks
 from .fh4_material_contract import SHARED_BRAKE, DEFROST_SHEET, STRIPE_ART, MaterialUse, canonical, surface_binding
 from .fh4_motion import GAUGES
 from .fh4_wheel_transform import WheelTransformCompiler
@@ -3028,6 +3028,31 @@ def footprint_texels(d, shape):
             np.clip((uv[..., 0] * width).astype(int), 0, width - 1))
 
 
+STRIPE_MASK_MIN = 16 / 255      # a layer's mask below this draws nothing (the atlas alpha test of `hit`)
+FOOTPRINT_MAX_STEPS = 256
+
+
+def footprint_max(d, mask):
+    """(n,) maximum of `mask` (H, W) over each triangle's whole atlas footprint: barycentric samples at most
+    one texel apart on the mask's 3x3 maximum, so no texel a triangle draws from (bilinear) is missed."""
+    from scipy import ndimage
+    height, width = mask.shape
+    grown = ndimage.maximum_filter(mask, 3)
+    uv = d.uv0[d.indices].astype(np.float64) * np.array([width, height])
+    edges = np.stack([np.linalg.norm(uv[:, i] - uv[:, (i + 1) % 3], axis=1) for i in range(3)], 1)
+    steps = np.clip(np.ceil(edges.max(axis=1)).astype(int), 1, FOOTPRINT_MAX_STEPS)
+    out = np.zeros(len(uv), np.float32)
+    for n in np.unique(steps):
+        pick = np.nonzero(steps == n)[0]
+        grid = np.array([(n - a - b, a, b) for a in range(n + 1) for b in range(n + 1 - a)], np.float64) / n
+        for chunk in np.array_split(pick, max(1, len(pick) * len(grid) // 4_000_000 + 1)):
+            points = np.einsum("kb,nbc->nkc", grid, uv[chunk]) % np.array([width, height])
+            rows = np.clip(points[..., 1].astype(int), 0, height - 1)
+            cols = np.clip(points[..., 0].astype(int), 0, width - 1)
+            out[chunk] = grown[rows, cols].max(axis=1)
+    return out
+
+
 def stripe_hits(root, ir, d, race=False):
     """Triangles of a body draw over opaque atlas texels (None: no atlas)."""
     alpha = draw_stripe_alpha(root, ir, d, race)
@@ -3160,7 +3185,14 @@ def atlas_stripe_overlays(root, ir, draws, cache={}, min_share=None):
             # slot 2); the rest is fixed art drawn from the atlas (`stripe_art`). POR_997GT3RS_07: the sill stripe
             # (black/orange) is stripe, the black wing and trim art fixed; averaged together the orange stripe came
             # out half black (owner, fix-09).
-            if vary is not None and vary.shape == alpha.shape:
+            masks = (stripe_textures(root, ir).stripe_masks(suffix_atlas)
+                     if vary is not None and vary.shape == alpha.shape and not fh4_stripe_masks.legacy() else None)
+            if masks is not None:
+                # Every triangle whose atlas footprint reaches a layer's mask gets that layer: 28 samples a
+                # triangle missed the 4-texel CHE_CorvetteGS_10 outline on large triangles (fh4_stripe_masks).
+                parts = [(label, footprint_max(d, masks[0]) > STRIPE_MASK_MIN, "_stripe"),
+                         (STRIPE_ART, footprint_max(d, masks[1]) > STRIPE_MASK_MIN, "_art")]
+            elif vary is not None and vary.shape == alpha.shape:
                 rows, cols = footprint_texels(d, alpha.shape)
                 opaque = alpha[rows, cols] > 16
                 changing = vary[rows, cols]
