@@ -18,6 +18,11 @@ ends, thin lines and art keep the source values. The masks share one coverage mo
     opac_vary = alpha * v,    opac_fixed = alpha * (1 - v),
 so the two layers add up to the atlas alpha everywhere and part at v = 0.5 under the alpha test.
 
+The art layer's colour is the atlas with the fill taken out (fixed_colour): a partly fill texel of the base atlas
+carries its fill colour (white on the Corvette), a light rim along the outline over any paint. The overlay
+triangles of each layer are every body triangle whose whole atlas footprint reaches its mask (fh4.footprint_max):
+28 samples per triangle missed the 4-texel outline on large triangles.
+
 The LOD1-5 atlas (nodamage.xds) has its own layout. Where it is the LOD0 atlas at half size (alpha and colours
 agree) the LOD0 masks are area-averaged into it; elsewhere it is reconstructed on its own.
 
