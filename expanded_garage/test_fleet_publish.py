@@ -123,6 +123,10 @@ class Fixture:
                                               entry(FM4["media_name"], "MCL_720S_18"), entry(FH1["media_name"], "OLD")))
         (self.live / fm.EN).parent.mkdir(parents=True)
         (self.live / fm.EN).write_bytes(fh4_archive.pack({"T.str": b"x"})[0])
+        # ForzaVista events of two native cars: NEW (the FH1 Apollo's new engine) and MCL_720S_18.
+        (self.live / fm.EVENTS).write_bytes(b'<CarEvents>\r\n  <Car friendlyName="NEW" ordinal="5" template="a" />\r\n'
+                                            b'  <Car friendlyName="MCL_720S_18" ordinal="6" template="b" />\r\n'
+                                            b'</CarEvents>\r\n')
         self.state_path = root / "state.json"
         errors = fm.state_init(self.registry, self.state_path, self.base, self.live, "fleet05")
         assert errors == [], errors
@@ -191,10 +195,12 @@ class PublishTests(unittest.TestCase):
         plan = self.f.plan(run_path)
         self.assertEqual(plan["conflicts"], [])
         self.assertEqual(list(plan["ship"]), ["media/cars/EG_GUM_ApolloS_10_FH1.zip"])
-        self.assertEqual(plan["changes"], {"db": True, "mapping": True, "en": False, "manifest": True})
+        self.assertEqual(plan["changes"], {"db": True, "mapping": True, "en": False, "manifest": True, "events": True})
+        self.assertEqual((plan["forzavista"]["added"], plan["forzavista"]["replaced"]), (1, [FH1["media_name"]]))
         summary = fm.package(self.f.registry, self.f.state(), run_path, plan, self.f.root / "plan", self.f.live,
                              self.f.crypto)
-        self.assertEqual(sorted(summary["pairs"]), sorted([fm.DB, fm.MANIFEST, MAP, "media/cars/EG_GUM_ApolloS_10_FH1.zip"]))
+        self.assertEqual(sorted(summary["pairs"]),
+                         sorted([fm.DB, fm.MANIFEST, MAP, fm.EVENTS, "media/cars/EG_GUM_ApolloS_10_FH1.zip"]))
         before = self.state_bytes()
         self.assertTrue(self.f.record(run_path, self.f.root / "plan")["errors"])     # not published yet
         self.assertEqual(self.state_bytes(), before)
@@ -210,6 +216,9 @@ class PublishTests(unittest.TestCase):
         self.assertIn(entry(FM4["media_name"], "MCL_720S_18").encode(), text)
         self.assertIn(entry(FH1["media_name"], "NEW").encode(), text)
         self.assertIn(entry("EG_SAA_99Turbo_78", "EG_SAA_99Turbo_78").encode(), text)
+        events = (self.f.live / fm.EVENTS).read_bytes()
+        self.assertIn(b'<Car friendlyName="EG_GUM_ApolloS_10_FH1" ordinal="12041" template="a" />', events)
+        self.assertNotIn(b'friendlyName="EG_GUM_ApolloS_10"', events)                # fleet-ao was not planned
         live_manifest = (self.f.live / fm.MANIFEST).read_bytes()
         fm4_mount = fh4_archive.verify(next((self.f.base["fleet-ao"] / "cars").glob("*/*.zip")).read_bytes())
         self.assertIn(f'dirstart="{fm4_mount.start}" dirsize="{fm4_mount.size}"'.encode(), live_manifest)
@@ -310,6 +319,79 @@ class PublishTests(unittest.TestCase):
         plan = self.f.plan(run_path)
         self.assertEqual(plan["kept_files"], {"media/cars/EG_GUM_ApolloS_10_FH1.zip": fr.digest(live_archive)})
         self.assertEqual(plan["ship"], {})
+
+
+class PackageIntegrityTests(unittest.TestCase):
+    """record against a package that does not match its plan (published or not)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.f = Fixture(Path(self.tmp.name))
+        self.run = self.f.build()
+        self.plan_dir = self.f.root / "plan"
+        self.f.plan(self.run)
+        fm.package(self.f.registry, self.f.state(), self.run, self.plan(), self.plan_dir, self.f.live, self.f.crypto)
+        self.f.publish(self.plan_dir)
+        self.before = self.f.state_path.read_bytes()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def plan(self):
+        return json.loads((self.plan_dir / "plan.json").read_text())
+
+    def errors(self, plan=None):
+        outcome = self.f.record(self.run, self.plan_dir, plan)
+        self.assertEqual(self.f.state_path.read_bytes(), self.before)
+        return outcome["errors"]
+
+    def test_missing_audio_mapping_pair(self):
+        package = json.loads((self.plan_dir / "package.json").read_text())
+        del package["pairs"][MAP]
+        (self.plan_dir / "package.json").write_text(json.dumps(package))
+        lines = [l for l in (self.plan_dir / "pairs.txt").read_text().splitlines() if not l.startswith(MAP)]
+        (self.plan_dir / "pairs.txt").write_text("".join(l + "\n" for l in lines))
+        self.assertIn(f"package lacks {MAP}", self.errors())
+
+    def test_missing_audio_mapping_artifact(self):
+        (self.plan_dir / "CarEngineEventMapping.xml").unlink()
+        self.assertIn("plan artifact CarEngineEventMapping.xml is missing or changed", self.errors())
+
+    def test_changed_expected(self):
+        plan = self.plan()
+        # Claim the mapping stays as it was: expected and changes edited together, as a hand edit would.
+        plan["expected"]["mapping"] = plan["live_before"]["mapping"]
+        plan["changes"]["mapping"] = False
+        errors = self.errors(plan)
+        self.assertIn("the plan's expected digests do not follow from its artifacts", errors)
+        (self.plan_dir / "plan.json").write_text(json.dumps(plan))
+        errors = self.errors()
+        self.assertIn("package.json was made for another plan.json", errors)
+
+    def test_changed_changes(self):
+        plan = self.plan()
+        plan["changes"]["events"] = False
+        self.assertIn("the plan's changes do not follow from its expected and live_before digests", self.errors(plan))
+
+    def test_pair_file_changed_or_relisted(self):
+        pairs = (self.plan_dir / "pairs.txt").read_text()
+        (self.plan_dir / "pairs.txt").write_text(pairs.replace("EN.zip", "EN2.zip") + f"{fm.EN}=x\n")
+        self.assertIn("pairs.txt differs from package.json", self.errors())
+        (self.plan_dir / "pairs.txt").write_text(pairs)
+        events = self.plan_dir / "CarEventMapping.xml"
+        events.write_bytes(events.read_bytes() + b" ")
+        errors = self.errors()
+        self.assertIn(f"pair {fm.EVENTS} is missing or differs from package.json", errors)
+
+    def test_ship_not_from_the_sealed_run(self):
+        plan = self.plan()
+        item = plan["ship"]["media/cars/EG_GUM_ApolloS_10_FH1.zip"]
+        item["source"] = str(next((self.f.base["apollo-fh1"] / "cars").glob("*/*.zip")))
+        self.assertIn("ship media/cars/EG_GUM_ApolloS_10_FH1.zip is not the sealed build's file", self.errors(plan))
+
+    def test_unpackaged_plan(self):
+        (self.plan_dir / "package.json").unlink()
+        self.assertTrue(any("package the plan first" in e for e in self.errors()))
 
 
 class StateTests(unittest.TestCase):

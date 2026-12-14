@@ -229,9 +229,14 @@ DB = "media/stripped/gamedbRC.slt"
 MAPPING = "media/audio/cars/CarEngineEventMapping.xml"
 EN = "media/stripped/stringtables/EN.zip"
 MANIFEST = "media/zipmanifest.xml"
+EVENTS = "media/audio/cars/CarEventMapping.xml"          # fh4_audio.CAR_EVENTS (ForzaVista sounds)
 STATE_SCHEMA, STATE_VERSION = "expanded-garage-fleet-state", 2
-PLAN_SCHEMA, PLAN_VERSION = "expanded-garage-fleet-plan", 2
-PLAN_ARTIFACTS = ("new.sqlite", "CarEngineEventMapping.xml", "EN.zip", "zipmanifest.xml")
+PLAN_SCHEMA, PLAN_VERSION = "expanded-garage-fleet-plan", 3
+# Shared live resources a merge rewrites: (key, live path, plan artifact, wrapped by the crypto tool).
+SHARED = (("db", DB, "new.sqlite", True), ("manifest", MANIFEST, "zipmanifest.xml", True),
+          ("mapping", MAPPING, "CarEngineEventMapping.xml", False), ("en", EN, "EN.zip", False),
+          ("events", EVENTS, "CarEventMapping.xml", False))
+PLAN_ARTIFACTS = tuple(name for _, _, name, _ in SHARED)
 
 
 class Refused(ValueError):
@@ -367,7 +372,7 @@ def merge(registry, state: GroupState, run: Path, live_root: Path, out: Path, gr
         raise Refused(errors)
     names = facts["groups"]
     live_root, out, run = Path(live_root), Path(out), Path(run)
-    for relative in (DB, MAPPING, EN, MANIFEST):
+    for relative in (DB, MAPPING, EN, MANIFEST, EVENTS):
         if not (live_root / relative).is_file():
             raise Refused([f"live {relative} is missing"])
     out.mkdir(parents=True)
@@ -376,7 +381,8 @@ def merge(registry, state: GroupState, run: Path, live_root: Path, out: Path, gr
     shutil.copyfile(out / "live.sqlite", out / "new.sqlite")
     live_before = {"db_wrapper": _digest(live_root / DB), "db": _digest(out / "live.sqlite"),
                    "manifest_wrapper": _digest(live_root / MANIFEST), "manifest": _digest(out / "live-manifest.xml"),
-                   "mapping": _digest(live_root / MAPPING), "en": _digest(live_root / EN)}
+                   "mapping": _digest(live_root / MAPPING), "en": _digest(live_root / EN),
+                   "events": _digest(live_root / EVENTS)}
     raw = (live_root / MAPPING).read_bytes()
     bom = b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b""
     mapping = raw.decode("utf-8-sig")
@@ -463,6 +469,7 @@ def merge(registry, state: GroupState, run: Path, live_root: Path, out: Path, gr
     if added:
         result.conflicts.append(f"merge adds {len(added)} foreign-key violations: {sorted(added)[:5]}")
     (out / "CarEngineEventMapping.xml").write_bytes(bom + mapping.encode("utf-8"))
+    plan["forzavista"] = forzavista(registry, names, out, live_root, mapping, result)
     members = dict(english_live)
     for member, table in english.items():
         encoded = table.encode()
@@ -485,15 +492,51 @@ def merge(registry, state: GroupState, run: Path, live_root: Path, out: Path, gr
     plan["mounts"] = {k: [d.start, d.size, d.entries] for k, d in sorted(directories.items())}
     plan["kept_files"] = dict(sorted(result.kept_files.items()))
     plan["artifacts"] = {name: _digest(out / name) for name in PLAN_ARTIFACTS}
-    plan["expected"] = {"db": plan["artifacts"]["new.sqlite"], "mapping": plan["artifacts"]["CarEngineEventMapping.xml"],
-                        "en": plan["artifacts"]["EN.zip"], "manifest": plan["artifacts"]["zipmanifest.xml"]}
-    plan["changes"] = {"db": plan["expected"]["db"] != live_before["db"],
-                       "mapping": plan["expected"]["mapping"] != live_before["mapping"],
-                       "en": plan["expected"]["en"] != live_before["en"],
-                       "manifest": plan["expected"]["manifest"] != live_before["manifest"]}
+    plan["expected"], plan["changes"] = derived(plan["artifacts"], live_before)
     plan.update(result.as_dict())
     (out / "plan.json").write_text(json.dumps(plan, indent=1, default=str), encoding="utf-8")
     return plan
+
+
+def forzavista(registry, names, out: Path, live_root: Path, mapping: str, result: Result) -> dict:
+    """ForzaVista entries (CarEventMapping.xml, fh4_audio.forzavista_entries) for the planned groups' cars, written
+    to out/CarEventMapping.xml. A car of these groups without an entry gets one from the native car whose engine
+    event it plays; an existing entry is replaced only when this merge changed the car's engine-mapping entry (its
+    donor follows the engine), so other live entries, edited ones included, stay. Cars of groups outside the plan
+    are not touched. Without forzavista_entries (a branch without ForzaVista sound) the live file stays."""
+    from . import fh4_audio
+    raw = (live_root / EVENTS).read_bytes()
+    report = {"available": hasattr(fh4_audio, "forzavista_entries"),
+              "enabled": os.environ.get("EXPANDED_GARAGE_FORZAVISTA_SOUND") != "off"}
+    events = raw
+    if report["available"]:
+        own = {c.media_name.casefold(): c.media_name for g in names for c in registry.groups[g].cars}
+        with read_sqlite(out / "new.sqlite") as db:
+            ordinals = {own[m.casefold()]: i for i, m in db.execute("SELECT Id, MediaName FROM Data_Car")
+                        if (m or "").casefold() in own}
+        changed = {m for g in names for m in result.applied.get(f"{g}:mapping", ())}
+        replace = sorted(media for key, media in own.items() if key in changed)
+        events, found = fh4_audio.forzavista_entries(raw, mapping, ordinals, replace)
+        report.update(added=len(found["added"]), kept=len(found["kept"]), no_donor=sorted(found["no_donor"]),
+                      replaced=replace, missing_row=sorted(set(own.values()) - set(ordinals)))
+        if report["missing_row"]:
+            result.conflicts.append(f"ForzaVista: {len(report['missing_row'])} planned cars have no Data_Car row: "
+                                    f"{report['missing_row'][:5]}")
+    (out / "CarEventMapping.xml").write_bytes(events)
+    return report
+
+
+def derived(artifacts: dict, live_before: dict) -> tuple[dict, dict]:
+    """expected (digest of each shared resource after the publish) and changes (which ones the publish rewrites),
+    both functions of the plan artifacts and the live state before."""
+    expected = {key: artifacts.get(name) for key, _, name, _ in SHARED}
+    return expected, {key: expected[key] != live_before.get(key) for key, _, _, _ in SHARED}
+
+
+def expected_pairs(plan: dict) -> set:
+    """What a package of this plan must publish: every file to ship and every shared resource that changes."""
+    changes = plan.get("changes", {})
+    return set(plan.get("ship", {})) | {relative for key, relative, _, _ in SHARED if changes.get(key)}
 
 
 def _plan_checks(registry, state: GroupState, run: Path, plan: dict, plan_dir: Path) -> list:
@@ -530,7 +573,64 @@ def _plan_checks(registry, state: GroupState, run: Path, plan: dict, plan_dir: P
         path = Path(plan_dir) / name
         if not path.is_file() or _digest(path) != recorded:
             errors.append(f"plan artifact {name} is missing or changed")
+    expected, changes = derived(artifacts, plan.get("live_before", {}))
+    if plan.get("expected") != expected:
+        errors.append("the plan's expected digests do not follow from its artifacts")
+    if plan.get("changes") != changes:
+        errors.append("the plan's changes do not follow from its expected and live_before digests")
+    for relative, item in plan.get("ship", {}).items():
+        group = item.get("group")
+        sealed = (facts or {}).get("outputs", {}).get(group, {})
+        try:
+            source = Path(item["source"]).resolve().relative_to((Path(run) / str(group) / "fleet").resolve()).as_posix()
+        except ValueError:
+            source = None
+        if group not in (plan.get("groups") or ()) or source is None or sealed.get(source) != item.get("sha256"):
+            errors.append(f"ship {relative} is not the sealed build's file")
     return errors
+
+
+def check_package(plan: dict, plan_dir: Path, crypto) -> tuple[list, dict]:
+    """The package of a plan as made by `package`: package.json pins this plan.json, pairs.txt lists exactly its
+    pairs, the pairs are exactly what the plan publishes, and every pair file has its recorded digest (a wrapped
+    one also decrypts to the planned plaintext). Returns (errors, {relative: sha256})."""
+    import tempfile
+    plan_dir, errors = Path(plan_dir), []
+    manifest_path = plan_dir / "package.json"
+    if not manifest_path.is_file():
+        return [f"{manifest_path} is missing: package the plan first"], {}
+    package_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if package_data.get("plan_sha256") != _digest(plan_dir / "plan.json"):
+        errors.append("package.json was made for another plan.json")
+    pairs = package_data.get("pairs", {})
+    listed = {}
+    if (plan_dir / "pairs.txt").is_file():
+        for line in (plan_dir / "pairs.txt").read_text(encoding="utf-8").splitlines():
+            relative, _, source = line.partition("=")
+            listed[relative] = source
+    if listed != {k: v.get("source") for k, v in pairs.items()}:
+        errors.append("pairs.txt differs from package.json")
+    want = expected_pairs(plan)
+    errors += [f"package lacks {r}" for r in sorted(want - set(pairs))]
+    errors += [f"package holds {r}, which the plan does not publish" for r in sorted(set(pairs) - want)]
+    wrapped = {relative: key for key, relative, _, wrap in SHARED if wrap}
+    plain = {relative: key for key, relative, _, wrap in SHARED if not wrap}
+    with tempfile.TemporaryDirectory(prefix=".package-", dir=plan_dir) as work:
+        for relative, item in sorted(pairs.items()):
+            source = Path(item.get("source", ""))
+            if not source.is_file() or _digest(source) != item.get("sha256"):
+                errors.append(f"pair {relative} is missing or differs from package.json")
+                continue
+            if relative in plan.get("ship", {}) and item["sha256"] != plan["ship"][relative]["sha256"]:
+                errors.append(f"pair {relative} is not the planned file")
+            elif relative in plain and item["sha256"] != plan["expected"][plain[relative]]:
+                errors.append(f"pair {relative} is not the planned {plain[relative]}")
+            elif relative in wrapped:
+                readback = Path(work) / wrapped[relative]
+                crypto.decrypt(source, readback)
+                if _digest(readback) != plan["expected"][wrapped[relative]]:
+                    errors.append(f"pair {relative} does not decrypt to the planned {wrapped[relative]}")
+    return errors, {k: v.get("sha256") for k, v in pairs.items()}
 
 
 def package(registry, state: GroupState, run: Path, plan: dict, plan_dir: Path, live_root: Path, crypto) -> dict:
@@ -542,7 +642,8 @@ def package(registry, state: GroupState, run: Path, plan: dict, plan_dir: Path, 
     if errors and errors[0].startswith("not a version"):
         raise Refused(errors)
     before = plan.get("live_before", {})
-    for key, relative in (("db_wrapper", DB), ("manifest_wrapper", MANIFEST), ("mapping", MAPPING), ("en", EN)):
+    for key, relative in (("db_wrapper", DB), ("manifest_wrapper", MANIFEST), ("mapping", MAPPING), ("en", EN),
+                          ("events", EVENTS)):
         if _live_digest(live_root, relative) != before.get(key):
             errors.append(f"live {relative} changed since the plan: plan again")
     for relative, recorded in plan.get("live_files", {}).items():
@@ -559,29 +660,34 @@ def package(registry, state: GroupState, run: Path, plan: dict, plan_dir: Path, 
     folder.mkdir()
     pairs = {relative: Path(item["source"]) for relative, item in plan["ship"].items()}
     changes = plan["changes"]
-    for key, relative, plaintext in (("db", DB, "new.sqlite"), ("manifest", MANIFEST, "zipmanifest.xml")):
+    for key, relative, name, wrap in SHARED:
         if not changes[key]:
+            continue
+        if not wrap:
+            pairs[relative] = plan_dir / name
             continue
         wrapped = folder / relative
         wrapped.parent.mkdir(parents=True, exist_ok=True)
-        crypto.encrypt(plan_dir / plaintext, live_root / relative, wrapped)
+        crypto.encrypt(plan_dir / name, live_root / relative, wrapped)
         readback = folder / f"{key}-readback"
         crypto.decrypt(wrapped, readback)
         if _digest(readback) != plan["expected"][key]:
             raise Refused([f"wrapped {relative} does not read back as planned"])
+        readback.unlink()
         pairs[relative] = wrapped
-    for key, relative, name in (("mapping", MAPPING, "CarEngineEventMapping.xml"), ("en", EN, "EN.zip")):
-        if changes[key]:
-            pairs[relative] = plan_dir / name
+    if set(pairs) != expected_pairs(plan):
+        raise Refused([f"package pairs {sorted(pairs)} differ from the plan's {sorted(expected_pairs(plan))}"])
     (plan_dir / "pairs.txt").write_text("".join(f"{k}={v}\n" for k, v in sorted(pairs.items())), encoding="utf-8")
-    summary = {"pairs": {k: str(v) for k, v in sorted(pairs.items())}, "plan_sha256": _digest(plan_dir / "plan.json")}
+    summary = {"plan_sha256": _digest(plan_dir / "plan.json"),
+               "pairs": {k: {"source": str(v), "sha256": _digest(v)} for k, v in sorted(pairs.items())}}
     (plan_dir / "package.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     return summary
 
 
-def verify_installed(registry, run: Path, plan: dict, plan_dir: Path, live_root: Path, crypto) -> list:
+def verify_installed(registry, run: Path, plan: dict, plan_dir: Path, live_root: Path, crypto, pairs=None) -> list:
     """Read the game back against the plan: database (decrypted), engine mapping, English archive, zipmanifest
-    (decrypted), every file each planned group builds (or the live file the plan kept), retired files gone."""
+    (decrypted), ForzaVista events, every file each planned group builds (or the live file the plan kept), every
+    published pair byte for byte, retired files gone."""
     import tempfile
     from . import fleet_registry as fr
     live_root, errors = Path(live_root), []
@@ -595,9 +701,12 @@ def verify_installed(registry, run: Path, plan: dict, plan_dir: Path, live_root:
             crypto.decrypt(live_root / relative, target)
             if _digest(target) != expected[key]:
                 errors.append(f"live {relative} does not read back as planned")
-    for key, relative in (("mapping", MAPPING), ("en", EN)):
-        if _live_digest(live_root, relative) != expected[key]:
+    for key, relative, _, wrap in SHARED:
+        if not wrap and _live_digest(live_root, relative) != expected[key]:
             errors.append(f"live {relative} does not read back as planned")
+    for relative, digest in sorted((pairs or {}).items()):
+        if _live_digest(live_root, relative) != digest:
+            errors.append(f"live {relative} is not the published pair")
     kept = plan.get("kept_files", {})
     for group in plan["groups"]:
         for relative, path in fr.output_files(Path(run) / group / "fleet").items():
@@ -619,8 +728,12 @@ def record_installed(registry, state: GroupState, run: Path, live_root: Path, pl
     from . import fleet_run
     plan_dir = Path(plan_dir)
     errors = _plan_checks(registry, state, run, plan, plan_dir)
+    pairs = {}
+    if not (errors and errors[0].startswith("not a version")):
+        package_errors, pairs = check_package(plan, plan_dir, crypto)
+        errors += package_errors
     if not errors:
-        errors = verify_installed(registry, run, plan, plan_dir, live_root, crypto)
+        errors = verify_installed(registry, run, plan, plan_dir, live_root, crypto, pairs)
     if errors:
         return {"errors": errors, "recorded": []}
     _, facts = fleet_run.check_run(registry, run, plan.get("requested"))
