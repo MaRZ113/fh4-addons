@@ -1674,6 +1674,12 @@ def make_models(root, ir, identity, library):
     motion["aero_fit"] = aero_report
     motion["popup_fit"] = popup_report
     motion["wiper_fit"] = wiper_report
+    # Parked wipers say why (driven ones carry no unresolved entry): fleet05 listed all 487 cars as unresolved.
+    motion["wiper_status"] = fh4_wiper.status(wipers, wiper_report)
+    for entry in motion.get("unresolved", ()):
+        if entry.get("role") == "wipers":
+            entry.update(status=motion["wiper_status"]["status"], reason=motion["wiper_status"]["reason"]
+                         or entry["reason"])
     motion["windscreen"] = pane_report
     motion["lamp_detail"] = lamp_detail_report   # build report only (fh4_source_atlas.textured_lamps)
     popup_keys = {lamp["key"] for lamp in popups.values()} | ({rig["key"] for rig in aero_rigs.values()}

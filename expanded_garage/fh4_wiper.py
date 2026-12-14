@@ -1305,6 +1305,21 @@ def rig_wipers(grouped, driver_side, media_name="", source_game=None):
     return rigs, report
 
 
+MISSING_SOURCE = ("no-windscreen", "no-blade")
+
+
+def status(rigs, report):
+    """What became of the car's wipers, for the motion report: `driven` (a wiperFront clip moves them), `static`
+    (switched off: EXPANDED_GARAGE_WIPERS), `unsupported` (not an Xbox 360 source), `missing_source` (no
+    windscreen or no blade in the source) or `rejected` (found, but the plan or fit refused: parked as authored)."""
+    if rigs:
+        return {"status": "driven", "wipers": sorted(rigs)}
+    code = (report or {}).get("refusal")
+    kind = ("static" if code == "mode" else "unsupported" if code == "not-x360"
+            else "missing_source" if code in MISSING_SOURCE else "rejected")
+    return {"status": kind, "reason": (report or {}).get("reason", "")}
+
+
 def clip(rigs):
     """(tracks [(bone, pivot, keys)], scalars) of the wiperFront cycle: out and back over the clip, the
     normalised position 0 -> 1 -> 0 (POR_CaymanGTS_15 peaks at 0.97 of the 2 s clip's half). Each arm's keys
