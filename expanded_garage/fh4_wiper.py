@@ -142,12 +142,19 @@ def _subset(draw, keep):
                    uv1=draw.uv1[used], indices=remap.reshape(-1, 3).astype(draw.indices.dtype), **extra)
 
 
-def _glass(grouped):
+def _glass(grouped, zone=False):
+    """The windscreen at its finest LOD: every draw (the outer surface), or with `zone` its transparent draws only
+    (the working zone the blades may sweep; the opaque frit around them is no part of it). None without glass."""
     for kind in ("exterior", "cockpit"):
         for key, draws in grouped[kind].items():
             if key.casefold() in GLASS_KEYS and draws:
                 lod = min(d.lod for d in draws)
-                return np.concatenate([d.positions.astype(np.float64)[d.indices] for d in draws if d.lod == lod])
+                finest = [d for d in draws if d.lod == lod and len(d.indices)]
+                if zone:
+                    finest = [d for d in finest if d.transparent]
+                    if not finest or os.environ.get("EXPANDED_GARAGE_WIPER_ZONE") == "surface":
+                        return None
+                return np.concatenate([d.positions.astype(np.float64)[d.indices] for d in finest]) if finest else None
     return None
 
 
@@ -174,15 +181,20 @@ class Glass:
 
     CELL = 0.04
 
-    def __init__(self, tris):
+    def __init__(self, tris, zone=None, frame=None):
+        """`tris`: the outer surface (pane and frit) the clearance is measured to; `zone`: the transparent pane
+        alone, the working zone whose sides, top and lower edge bound the sweep (None: the whole surface)."""
         self.tris = tris
         points = tris.reshape(-1, 3)
-        n = _plane_normal(points)
-        if n[1] < 0:
-            n = -n
-        up = np.array([0.0, 1.0, 0.0]) - n * n[1]
-        up /= np.linalg.norm(up)
-        side = np.cross(up, n)
+        if frame is None:
+            n = _plane_normal(points)
+            if n[1] < 0:
+                n = -n
+            up = np.array([0.0, 1.0, 0.0]) - n * n[1]
+            up /= np.linalg.norm(up)
+            side = np.cross(up, n)
+        else:
+            side, up, n = frame.T
         self.normal, self.up, self.side = n, up, side
         self.frame = np.array([side, up, n]).T            # car -> (u across, v up the pane, h out of it)
         q = tris @ self.frame
@@ -208,8 +220,9 @@ class Glass:
         self.counts = np.array([len(c) for c in cells])
         self.offsets = np.concatenate([[0], np.cumsum(self.counts)])
         self.members = np.array([i for c in cells for i in c], int)
-        # The lower edge v(u): the parking zone lies below it.
-        uv = points @ self.frame[:, :2]
+        # The lower edge v(u): the parking zone lies below it. With a zone, its pane's.
+        self.zone = Glass(zone, frame=self.frame) if zone is not None and len(zone) else None
+        uv = (zone.reshape(-1, 3) if self.zone is not None else points) @ self.frame[:, :2]
         self.u_range = (uv[:, 0].min(), uv[:, 0].max())
         bins = np.arange(self.u_range[0], self.u_range[1] + 0.01, 0.01)
         index = np.clip(np.searchsorted(bins, uv[:, 0]) - 1, 0, len(bins) - 1)
@@ -220,6 +233,10 @@ class Glass:
         self.samples = _glass_samples(tris)
         from scipy.spatial import cKDTree
         self.tree = cKDTree(self.samples)
+
+    def in_zone(self, points):
+        """On the working zone (the transparent pane) across its plane."""
+        return np.isfinite((self.zone or self).clearance(points))
 
     def lower_edge(self, u):
         return np.interp(u, self.low_u, self.low_v)
@@ -718,7 +735,7 @@ class Sweep:
 
     def outside(self, points):
         """Off the pane and not below its lower edge (past the side or the top)."""
-        return ~np.isfinite(self.glass.clearance(points)) & ~self.glass.below_edge(points)
+        return ~self.glass.in_zone(points) & ~self.glass.below_edge(points)
 
     def tilt_axes(self, thetas):
         arm = _rotations(self.axis, thetas).apply(np.broadcast_to(self.arm, (len(np.atleast_1d(thetas)), 3)))
@@ -1007,7 +1024,7 @@ def plan_wipers(grouped, driver_side, source_game=None):
     tris = _glass(grouped)
     if tris is None:
         return None, _refused("no-windscreen")
-    glass = Glass(tris)
+    glass = Glass(tris, _glass(grouped, zone=True))
     try:
         return _plan(grouped, glass, driver_side)
     except Refusal as refusal:

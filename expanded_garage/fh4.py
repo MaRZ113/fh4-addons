@@ -1407,6 +1407,12 @@ def make_models(root, ir, identity, library):
         race_livery_badges(ir, grouped)
 
     chromatic_clear_lenses(root, ir, grouped)
+    # The near exterior windscreen (Xbox 360 sources without an exterior LOD0 glassF): the exterior LOD1 raised to
+    # near, or the cockpit's own LOD0 pane and frit when the cabin stands out of the former and not of the latter
+    # (FM3 POR_CaymanS_06: dash plastic 10.4 mm over the LOD1 frit; fh4_pane). Before every pass that reads the
+    # exterior windscreen: the frit lift, the wiper plan and fit, shell_reference, the wiper ramps.
+    from . import fh4_pane
+    pane_report = fh4_pane.choose_windscreen(grouped, source_game)
     lift_coplanar_frit(grouped)
     lit_lamp_covers(grouped)
     shared_bumper_frames(root, ir, grouped)
@@ -1668,6 +1674,7 @@ def make_models(root, ir, identity, library):
     motion["aero_fit"] = aero_report
     motion["popup_fit"] = popup_report
     motion["wiper_fit"] = wiper_report
+    motion["windscreen"] = pane_report
     motion["lamp_detail"] = lamp_detail_report   # build report only (fh4_source_atlas.textured_lamps)
     popup_keys = {lamp["key"] for lamp in popups.values()} | ({rig["key"] for rig in aero_rigs.values()}
                                                               if motion.get("aero") else set())

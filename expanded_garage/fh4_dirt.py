@@ -285,7 +285,9 @@ def members(exterior, windscreen, wheels, driver_side, wipers=None):
         rig_key = [(k, r["pivot"], r["axis"], r["sweep"], r["reach"], r["channel"], r["edge"],
                     [q for _, q in r["keys"]], [q for _, q in (r.get("blade_keys") or ())])
                    for k, r in sorted((wipers or {}).items())]
-        modules = (__name__, "expanded_garage.fh4_wiper")
+        # The pane (fh4_pane chooses it) and its TEXCOORD2 (fh4_model.glass_channels) are part of it too.
+        from . import fh4_model, fh4_pane, fh4_wiper  # noqa: F401  (their source keys the entry)
+        modules = (__name__, "expanded_garage.fh4_wiper", "expanded_garage.fh4_pane", "expanded_garage.fh4_model")
         out[WIPER] = fh4_cache.cached_bytes(
             "dirt-wiper", modules, (key, driver_side, rig_key),
             lambda: _encode(wiper_rgba(windscreen, driver_side, wipers=rigs), "BC5_UNORM", BC5_FORMAT, 16))
