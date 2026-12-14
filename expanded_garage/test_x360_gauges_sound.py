@@ -92,6 +92,26 @@ class Gauges(unittest.TestCase):
         with self.assertRaises(ValueError):
             gauge_graph([{"input": "tach", "input_min": -1.0, "input_max": 8.0}, *gauges[1:]], "boost")
 
+    def test_each_gauge_keeps_its_own_input_range(self):
+        # SAA_99Turbo_78 (FM4): Fuel 0..1, Boost from -11 psi. The fuel range took the boost minimum from the last
+        # needle of the loop and the graph rejected it: "Invalid fuel gauge range" (fleet05 stage 3, wave-fm4).
+        saved = fh4_motion.needle_pose
+        fh4_motion.needle_pose = lambda cockpit, key: ((0.0, 0.0, 0.0), [(0.0, (0, 0, 0, 1)), (1.0, (0, 0, 1, 0))], {})
+        try:
+            ranges = {"Fuel": [(0.0, 0.0), (1.0, 1.0)], "Speed": [(0.0, 0.0), (160.0, 1.0)],
+                      "Tach": [(0.0, 0.0), (8.0, 1.0)], "Boost": [(-10.999968, 0.0), (15.0, 1.0)]}
+            report = {"unresolved": []}
+            resolved = fh4_motion.resolve_gauges({}, ranges, {}, {}, report)
+        finally:
+            fh4_motion.needle_pose = saved
+        minima = {entry[1]: entry[9] for entry in resolved}
+        self.assertEqual(minima, {"Fuel": 0.0, "Speed": 0.0, "Tach": 0.0, "Boost": -10.999968})
+        gauges = [{"input": entry[4], "input_max": entry[10], **({"input_min": entry[9]} if entry[9] else {})}
+                  for entry in resolved]
+        for kind in ("boost", "popup", "gauge"):
+            wanted = set(gauge_template(kind)[1]["parameters"])
+            gauge_graph([g for g in gauges if g["input"] in wanted], kind)   # no "Invalid fuel gauge range"
+
     def test_fuel_needle_rests_at_full_tank(self):
         half = math.radians(100) / 2
         sweep = [(t / 4, (0.0, 0.0, math.sin(half * t / 4), math.cos(half * t / 4))) for t in range(5)]

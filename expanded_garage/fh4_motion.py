@@ -440,6 +440,25 @@ def rim_center(draws, pivot, axis):
     return tuple(map(float, pivot + center[0] * u + center[1] * v))
 
 
+def resolve_gauges(cockpit, ranges, estimated, reference, report):
+    """[(key, label, clip, bone, parameter, pivot, keys, fit, inherited, min_input, max_input, ticks)] of the
+    source needles with a pose and a calibration; the rest go to report["unresolved"]. Each entry keeps its own
+    input range: carried over from the last needle (Boost, vacuum -11 psi on SAA_99Turbo_78) the fuel range
+    started below zero and the gauge graph rejected it (fleet05 stage 3: wave-fm4 "Invalid fuel gauge range")."""
+    resolved = []
+    for key, label, clip, bone, parameter in GAUGES:
+        try:
+            pivot, keys, fit = needle_pose(cockpit,key)
+            inherited = reference.get("gauges", {}).get(label) if not ranges.get(label) else None
+            source = inherited["ticks"] if inherited else ranges.get(label) or estimated.get(label, [])
+            min_input, max_input, ticks = parameter_range(source, parameter)
+        except ValueError as error:
+            report["unresolved"].append({"role":clip,"reason":str(error)})
+            continue
+        resolved.append((key, label, clip, bone, parameter, pivot, keys, fit, inherited, min_input, max_input, ticks))
+    return resolved
+
+
 def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, aero=None):
     cockpit, exterior = grouped["cockpit"], grouped["exterior"]
     attachments, report, payloads = {}, {"gauges": [], "unresolved": []}, {}
@@ -499,21 +518,11 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, 
     ranges = gauge_ranges(ir)
     estimated = estimated_ticks(ir, ranges)
     reference = ir["sections"]["structure"]["data"].get("gauge_reference", {})
-    resolved = []
-    for key, label, clip, bone, parameter in GAUGES:
-        try:
-            pivot, keys, fit = needle_pose(cockpit,key)
-            inherited = reference.get("gauges", {}).get(label) if not ranges.get(label) else None
-            source = inherited["ticks"] if inherited else ranges.get(label) or estimated.get(label, [])
-            min_input, max_input, ticks = parameter_range(source, parameter)
-        except ValueError as error:
-            report["unresolved"].append({"role":clip,"reason":str(error)})
-            continue
-        resolved.append((key, label, clip, bone, parameter, pivot, keys, fit, inherited, max_input, ticks))
+    resolved = resolve_gauges(cockpit, ranges, estimated, reference, report)
     graph = motion_graph({r[2] for r in resolved}, bool(popups), bool(wipers), bool(aero_rigs),
                          ir.get("vehicle", {}).get("source_game"), boost_needle)
     report["graph"] = graph
-    for key, label, clip, bone, parameter, pivot, keys, fit, inherited, max_input, ticks in resolved:
+    for key, label, clip, bone, parameter, pivot, keys, fit, inherited, min_input, max_input, ticks in resolved:
         attachments[key+"_min"] = Attachment(len(bones),pivot)
         bones.append(Bone(bone,1,pivot))
         if clip not in template_slots(graph):
