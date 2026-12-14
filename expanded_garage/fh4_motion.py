@@ -374,7 +374,8 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, 
     # other cars keep the gauges-only graph. An FM4 active rear wing (fh4_aero.rig_wing: (rigs, conditions)) takes
     # the POR_911TurboS_14 graph (wing, wiperFront, gauges); no source car has both a wing and pop-ups.
     aero_rigs, aero_conditions = aero if aero and aero[0] and not popups else ({}, None)
-    graph = "aero" if aero_rigs else "popup" if popups or wipers else "gauge"
+    # The graph is chosen below by every channel the car drives (fh4-fleet05-review: a working fuel needle went
+    # with the wipers: 115 Xbox 360 cars lost it whenever their wipers stayed parked).
     steering = cockpit.get("steering_wheel") or exterior.get("steering_wheel")
     if steering:
         try:
@@ -412,6 +413,7 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, 
     ranges = gauge_ranges(ir)
     estimated = estimated_ticks(ir, ranges)
     reference = ir["sections"]["structure"]["data"].get("gauge_reference", {})
+    resolved = []
     for key, label, clip, bone, parameter in GAUGES:
         try:
             pivot, keys, fit = needle_pose(cockpit,key)
@@ -421,6 +423,11 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, 
         except ValueError as error:
             report["unresolved"].append({"role":clip,"reason":str(error)})
             continue
+        resolved.append((key, label, clip, bone, parameter, pivot, keys, fit, inherited, max_input, ticks))
+    graph = motion_graph({r[2] for r in resolved}, bool(popups), bool(wipers), bool(aero_rigs),
+                         ir.get("vehicle", {}).get("source_game"))
+    report["graph"] = graph
+    for key, label, clip, bone, parameter, pivot, keys, fit, inherited, max_input, ticks in resolved:
         attachments[key+"_min"] = Attachment(len(bones),pivot)
         bones.append(Bone(bone,1,pivot))
         if clip not in template_slots(graph):
@@ -466,13 +473,18 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, 
             # The blade and its end locators, as MAZ_Miata_94: boneWiperBladeL under the arm, locator_WiperL_inner
             # and _outer under the blade (the same locator names on HON_NSXR_92 and POR_CaymanGTS_15).
             side = rig["side"]
-            centre = np.asarray(rig["blade_centre"])
+            # A blade that pitches on its own (fh4_wiper: it keeps its edge on the curved glass) hangs at the joint
+            # and carries its own model; otherwise the bone marks the blade's centre.
+            centre = np.asarray(rig["joint"] if rig.get("blade_model") else rig["blade_centre"])
             blade = len(bones)
-            bones.append(Bone(f"boneWiperBlade{side}", arm, tuple(map(float, centre - np.asarray(rig["pivot"])))))
+            bones.append(Bone(rig["blade_bone"], arm, tuple(map(float, centre - np.asarray(rig["pivot"])))))
+            if rig.get("blade_model"):
+                attachments[rig["blade_model"]] = Attachment(blade, tuple(map(float, centre)))
             for end, point in zip(("inner", "outer"), rig["blade_ends"]):
                 bones.append(Bone(f"locator_Wiper{side}_{end}", blade, tuple(map(float, np.asarray(point) - centre))))
             report["wipers"][key] = {"bone": rig["bone"], "pivot_m": rig["pivot"],
-                                     "sweep_deg": math.degrees(rig["sweep"])}
+                                     "sweep_deg": math.degrees(rig["sweep"]),
+                                     "blade_bone": rig["blade_bone"] if rig.get("blade_model") else None}
         tracks, scalars = wiper_clip(wipers)
         (bone, pivot, keys), *rest = tracks
         payloads["animations/wiperFront.gr2"] = animation_clip("wiperFront", bone, pivot, keys, tracks=rest,
@@ -526,6 +538,27 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, 
             payloads.pop(gauge["member"])
             report["unresolved"].append({"role":gauge["clip"],"reason":"Gauge cluster lacks a template clip"})
         report["gauges"] = []
-    for role in ("doors","hood","trunk","wipers","driver_ik"):
+    # Driven wipers are no unresolved role; parked ones say why in fh4.py (fh4_wiper.status).
+    for role in ("doors","hood","trunk") + (() if wipers else ("wipers",)) + ("driver_ik",):
         report["unresolved"].append({"role":role,"reason":"Source pivot or runtime controller remains unqualified"})
     return attachments, payloads, report
+
+
+X360_GAMES = ("fm2", "fm3", "fm4", "fh1")
+
+
+def motion_graph(needles, popups, wipers, aero, source_game=None):
+    """The native graph template for the channels a car drives: `needles` (gauge clips with a working needle),
+    pop-ups, wipers, an active wing. The gauge-only graph (tach, speed) lacks fuel; a working fuel needle of an
+    Xbox 360 source takes the MAZ_Miata_94 graph whatever its wipers do (stub wiperFront and headlight clips),
+    so parking the wipers never stills it. EXPANDED_GARAGE_FUEL_GRAPH=wipers: the fleet05 rule (pop-ups or
+    wipers only)."""
+    if aero:
+        return "aero"
+    if popups or wipers:
+        return "popup"
+    fuel = (set(needles) - set(template_slots("gauge"))) & set(template_slots("popup"))
+    if (fuel and str(source_game or "").casefold() in X360_GAMES
+            and os.environ.get("EXPANDED_GARAGE_FUEL_GRAPH") != "wipers"):
+        return "popup"
+    return "gauge"

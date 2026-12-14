@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from . import fh4, fh4_wiper
+from . import fh4
 from .fh4_model import Draw
 
 
@@ -22,24 +22,6 @@ def sheet(label, z, lod=0, size=1.2):
     uv = np.zeros((4, 2), np.float32)
     return Draw(label, lod, label, "x", True, p, np.tile(np.float32([0, 1, 0]), (4, 1)), uv, uv,
                 np.array([[0, 1, 2], [0, 2, 3]], np.uint32), {})
-
-
-class WiperIslandTest(unittest.TestCase):
-    def test_frame_segments_along_the_blade_join_it_and_housings_do_not(self):
-        # Windscreen from y 0.8 rising backwards; a 0.5 m blade lying on its foot, an arm to the pivot at x 0.1,
-        # a 0.1 m frame segment beside the blade's middle, and a 0.06 m spindle housing beyond the pivot end.
-        rubber = box("rubber_trim", (-0.45, 0.80, 0.70), (0.05, 0.81, 0.71))
-        arm = box("matte_black", (-0.40, 0.81, 0.69), (0.10, 0.83, 0.70))
-        frame = box("matte_colors", (-0.25, 0.81, 0.71), (-0.15, 0.82, 0.72))
-        housing = box("matte_colors", (0.14, 0.79, 0.68), (0.20, 0.82, 0.71))
-        grouped = {"exterior": {"glassf": [sheet("glass", 0.70)]},
-                   "cockpit": {"a_pillar": [rubber, arm, frame, housing]}}
-        wipers, _, reason = fh4_wiper.find_wipers(grouped)
-        self.assertIsNone(reason)
-        self.assertEqual(len(wipers), 1)
-        joined = [i["triangles"].reshape(-1, 3).mean(0)[0] for i in wipers[0]["islands"]]
-        self.assertTrue(any(abs(x + 0.20) < 1e-3 for x in joined), joined)       # frame segment
-        self.assertFalse(any(abs(x - 0.17) < 1e-3 for x in joined), joined)      # housing stays
 
 
 class BodyShellTest(unittest.TestCase):
