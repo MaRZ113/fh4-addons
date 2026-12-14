@@ -124,6 +124,13 @@ installed database. diff.json and diff.md; read-only.
 | fleet_db_install.py encrypt + pairs.txt | `fleet_merge package` |
 | hash check after refresh_overlay | `fleet_merge record` |
 
+Dry run (2026-12-14, 91337a5): `fleet_run build --groups apollo-fh1,m20b,cayman,fm3-unique,fleet-ao` READY (16
+cars); plan against the live game with the state-init'ed fleet05 state: m20b, cayman, fm3-unique and fleet-ao
+byte-identical to the installed builds (nothing to ship), apollo-fh1 ships its archive, 3 upgrade-table deltas,
+its own mapping entry and its own mount (the FM4 Apollo untouched); 0 conflicts. package wrapped the database and
+manifest (readback OK) into F:; record without a publish refused all four shared/file checks and left the state
+and the game unchanged.
+
 Not covered yet: the waves have not been rebuilt through `fleet_run build` (pilots and the FH1 Apollo have, see the
 stage-2 report); fleet_db_install.py's ForzaVista CarEventMapping entries (codex/x360-gauges-sound) are not merged
 here; new cars (no mount yet) still go through the package installer.
