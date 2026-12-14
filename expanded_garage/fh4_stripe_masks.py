@@ -38,8 +38,9 @@ PURE_MIN = 24.0             # RMS deviation (stored levels) of a clearly paint-d
 PURE_UNIFORM = 0.12         # 3x3 neighbours of a pure fill texel deviate alike within this share (+6 levels)
 REACH = 8                   # texels: farther from a pure fill texel the spread ramp decides
 MODEL_RESIDUAL = 0.5        # share of a texel's deviation the fill model may leave unexplained
-NOISE_FLOOR = 0.08          # v below this (or above 1 - it) with no edge next to it is DXT noise
-EDGE_NEIGHBOUR = 0.3
+UNEXPLAINED_MIN = 48.0      # RMS deviation the fill model must leave unexplained before the spread ramp decides
+NOISE_FLOOR = 0.5           # a texel on one side of 0.5 whose 8 neighbours all lie farther on that side (no
+EDGE_NEIGHBOUR = 0.3        # neighbour across an edge) is DXT noise: it takes that side's value
 EDGE_WINDOW = 2             # an edge sample integrates the profile over 2 + 1 + 1 + 2 texels
 SATURATED = 0.03
 EDGE_RADIUS = 4.5           # texels of edge samples a local fit uses
@@ -104,11 +105,16 @@ def unmix(alpha, atlases):
     v = np.clip(v, 0, 1)
     # Paint-dependent texels the nearest fill does not explain (another stripe colour, a thin pinstripe with no
     # pure interior) and texels far from any fill: the spread ramp.
-    other = (distance > REACH) | ((size >= PURE_MIN) & (residual > MODEL_RESIDUAL))
+    # (A single atlas's DXT block error is smaller: the CHE_CorvetteGS_10 red atlas leaked 24-32 levels into
+    # whole silver outline blocks, which the ramp made 0.83 paint.)
+    other = (distance > REACH) | ((size >= UNEXPLAINED_MIN) & (residual > MODEL_RESIDUAL))
     v = np.where(other, ramp, v)
     # DXT block noise leaves a few percent of paint in fixed texels (and the converse) away from any edge; an
     # antialiased edge texel always has a neighbour across the edge.
-    high, low = ndimage.maximum_filter(v, 3), ndimage.minimum_filter(v, 3)
+    ring = np.ones((3, 3), bool)
+    ring[1, 1] = False
+    high = ndimage.maximum_filter(v, footprint=ring, mode="nearest")
+    low = ndimage.minimum_filter(v, footprint=ring, mode="nearest")
     v = np.where((v < NOISE_FLOOR) & (high < EDGE_NEIGHBOUR), 0.0, v)
     v = np.where((v > 1 - NOISE_FLOOR) & (low > 1 - EDGE_NEIGHBOUR), 1.0, v)
     # The colour of a mostly transparent texel is unreliable (DXT5 spends its colour block on the opaque part;
