@@ -104,6 +104,62 @@ def shape_rotation(first, after, normal=None):
     return matrix, offset, worst
 
 
+MATCH_POINTS = 512    # largest deduplicated needle matched point to point (Hungarian assignment is cubic)
+
+
+def matched_rotation(first, after, iterations=6):
+    """(matrix, offset, error) of the rigid move turning point set `first` onto `after` when their vertex orders
+    differ: CHE_CorvetteGS_10 speed/tach needles share topology across the poses but not the point order, the
+    index-wise fit missed by 41.5 mm and both needles shipped static (owner, review A). Each distinct point is used
+    once; the start rotations are the principal axes of both sets under every sign choice with det +1; each is
+    refined by a one-to-one assignment (linear_sum_assignment) and Kabsch; the error is the symmetric largest
+    nearest-point distance. Raises like fit_rotation when nothing fits within its tolerance."""
+    from itertools import product
+    from scipy.optimize import linear_sum_assignment
+    from scipy.spatial.distance import cdist
+    a, b = (np.unique(np.round(np.asarray(x, np.float64), 5), axis=0) for x in (first, after))
+    if max(len(a), len(b)) > MATCH_POINTS:
+        raise ValueError(f"Needle too dense to match point to point ({len(a)}/{len(b)} points)")
+    if len(a) < 3 or len(b) < 3:
+        raise ValueError("Needle source has fewer than two independent dimensions")
+    ca, cb = a.mean(0), b.mean(0)
+    va = np.linalg.svd(a - ca, full_matrices=False)[2]
+    vb = np.linalg.svd(b - cb, full_matrices=False)[2]
+    best = None
+    for signs in product((1, -1), repeat=3):
+        matrix = vb.T @ np.diag(signs) @ va
+        if np.linalg.det(matrix) < 0:
+            continue
+        offset = cb - matrix @ ca
+        for _ in range(iterations):
+            x, y = linear_sum_assignment(cdist(a @ matrix.T + offset, b))
+            pa, pb = a[x] - a[x].mean(0), b[y] - b[y].mean(0)
+            u, _, vt = np.linalg.svd(pa.T @ pb)
+            matrix = vt.T @ np.diag([1, 1, np.linalg.det(vt.T @ u.T)]) @ u.T
+            offset = b[y].mean(0) - matrix @ a[x].mean(0)
+        d = cdist(a @ matrix.T + offset, b)
+        worst = float(max(d.min(0).max(), d.min(1).max()))
+        if best is None or worst < best[2]:
+            best = (matrix, offset, worst)
+    if best[2] > max(2e-4, RIGID_SHARE * float(np.ptp(a, axis=0).max())):
+        raise ValueError(f"Needle shapes do not match point to point ({best[2]:.6f} m)")
+    return best
+
+
+def robust_rotation(primary, first, after):
+    """`primary` (the index-wise or the shape fit), else matched_rotation; the first error is kept when both fail.
+    EXPANDED_GARAGE_NEEDLE_MATCH=off: the primary fit only."""
+    try:
+        return primary()
+    except ValueError as error:
+        if os.environ.get("EXPANDED_GARAGE_NEEDLE_MATCH") == "off":
+            raise
+        try:
+            return matched_rotation(first, after)
+        except ValueError:
+            raise error from None
+
+
 def needle_draws(cockpit, label):
     poses = []
     for state in ("min", "mid", "max"):
@@ -162,10 +218,33 @@ def needle_pose(cockpit, label):
     else:
         raise ValueError("Needle poses have incompatible topology")
     if same:
-        fs = [fit_rotation(a, b), fit_rotation(a, c)]
+        fs = [robust_rotation(lambda: fit_rotation(a, x), a, x) for x in (b, c)]
     else:
         plane = np.linalg.svd(np.vstack([x - x.mean(0) for x in (a, b, c)]), full_matrices=False)[2][2]
-        fs = [shape_rotation(a, b, plane), shape_rotation(a, c, plane)]
+        fs = [robust_rotation(lambda: shape_rotation(a, x, plane), a, x) for x in (b, c)]
+    try:
+        return needle_motion(a, fs, poses)
+    except ValueError:
+        # One pose fitted by shape and the other point to point can disagree on the axis (CHE_CorvetteGS_10 fuel):
+        # both point to point, once.
+        if os.environ.get("EXPANDED_GARAGE_NEEDLE_MATCH") == "off":
+            raise
+        try:
+            matched = [matched_rotation(a, x) for x in (b, c)]
+        except ValueError:
+            matched = None
+        if matched is None:
+            raise
+        return needle_motion(a, matched, poses)
+
+
+# Where the mid pose may sit in the sweep and still be read as the dial's half (fleet: 0.42-0.61, CHE_CorvetteGS_10
+# speed 0.706). Beyond it the needle angle runs linearly in the input fraction, the mid pose only fixing the
+# direction (EXPANDED_GARAGE_NEEDLE_MID=pose: always through the mid pose; =linear: always linear).
+MID_POSE_SPREAD = 0.15
+
+
+def needle_motion(a, fs, poses):
     matrix = np.vstack([np.eye(3)-r for r, _, _ in fs])
     shifts = np.concatenate([t for _,t,_ in fs])
     _, singular, vt = np.linalg.svd(matrix,full_matrices=False)
@@ -186,13 +265,20 @@ def needle_pose(cockpit, label):
     mid, end = (signed_angle(r) % math.tau for r,_,_ in fs)
     if not .01 < mid < end < math.tau-.01:
         raise ValueError("Needle sweep is ambiguous")
+    mode = os.environ.get("EXPANDED_GARAGE_NEEDLE_MID", "auto")
+    linear = mode == "linear" or (mode != "pose" and abs(mid / end - .5) > MID_POSE_SPREAD)
     keys = []
     for step in range(17):
         t = step/16
-        angle = (2*t*mid if t <= .5 else mid + (2*t-1)*(end-mid)) * .5
+        if linear:
+            angle = t * end * .5
+        else:
+            angle = (2*t*mid if t <= .5 else mid + (2*t-1)*(end-mid)) * .5
         keys.append((t, (*tuple(map(float,axis*math.sin(angle))),math.cos(angle))))
     return tuple(map(float,pivot)), keys, {"axis": axis.tolist(), "sweep_degrees": math.degrees(end),
-            "mid_degrees": math.degrees(mid), "max_source_fit_error_m": max(e for _,_,e in fs),
+            "mid_degrees": math.degrees(mid), "mid_fraction": mid / end,
+            "sweep_interpolation": "linear" if linear else "through-mid-pose",
+            "max_source_fit_error_m": max(e for _,_,e in fs),
             "source": [d.origin for ds in poses for d in ds]}
 
 
@@ -468,6 +554,41 @@ def resolve_gauges(cockpit, ranges, estimated, reference, report):
     return resolved
 
 
+def diagnostic_gauges(resolved, report):
+    """Diagnostic gauge variants (review A, CHE_CobaltSS_10: speed near zero and boost dead at 92 km/h while the
+    decoded curves turn 76 and 0-274 degrees). Off unless set:
+    EXPANDED_GARAGE_GAUGE_HOLD="speed:90,boost:120": the needle held at that angle on its own pivot and axis, so the
+    visible needle shows whether it is the one bound to the bone;
+    EXPANDED_GARAGE_GAUGE_SWAP="speed,tach": two needles trade their input channels (clip slot, input, range and
+    ticks) and keep their bones, pivots and sweeps: a fault that follows the channel is in the graph, one that stays
+    with the needle is in its binding or LOD."""
+    hold = dict(item.split(":") for item in os.environ.get("EXPANDED_GARAGE_GAUGE_HOLD", "").split(",") if item)
+    swap = [x for x in os.environ.get("EXPANDED_GARAGE_GAUGE_SWAP", "").split(",") if x]
+    out = [list(r) for r in resolved]
+    if hold:
+        for r in out:
+            if r[0] in hold:
+                (_, start), (_, end) = r[6][0], r[6][-1]
+                axis = np.asarray(end[:3], np.float64)
+                axis /= max(np.linalg.norm(axis), 1e-12)
+                half = math.radians(float(hold[r[0]])) / 2
+                r[6] = [(step / 16, (*map(float, axis * math.sin(half + step / 16 * STATIC_GAUGE_TURN / 2)),
+                                     math.cos(half + step / 16 * STATIC_GAUGE_TURN / 2))) for step in range(17)]
+                r[7] = dict(r[7], diagnostic=f"held at {hold[r[0]]} degrees")
+    if len(swap) == 2:
+        rows = [next((r for r in out if r[0] == key), None) for key in swap]
+        if all(rows):
+            first, second = rows
+            # clip (2), parameter (4), inherited (8), min/max input (9, 10), ticks (11) trade places.
+            for i in (2, 4, 8, 9, 10, 11):
+                first[i], second[i] = second[i], first[i]
+            for r in rows:
+                r[7] = dict(r[7], diagnostic=f"input channels swapped {swap}")
+    if hold or swap:
+        report["diagnostic_gauges"] = {"hold": hold, "swap": swap}
+    return [tuple(r) for r in out]
+
+
 def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, aero=None):
     cockpit, exterior = grouped["cockpit"], grouped["exterior"]
     attachments, report, payloads = {}, {"gauges": [], "unresolved": []}, {}
@@ -528,6 +649,7 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, 
     estimated = estimated_ticks(ir, ranges)
     reference = ir["sections"]["structure"]["data"].get("gauge_reference", {})
     resolved = resolve_gauges(cockpit, ranges, estimated, reference, report)
+    resolved = diagnostic_gauges(resolved, report)
     graph = motion_graph({r[2] for r in resolved}, bool(popups), bool(wipers), bool(aero_rigs),
                          ir.get("vehicle", {}).get("source_game"), boost_needle)
     report["graph"] = graph

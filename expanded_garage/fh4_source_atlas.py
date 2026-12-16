@@ -242,6 +242,9 @@ class Textures:
                                       else self.coverage(suffix)) if len(others) >= 2 else
                                      tone_weight(base, TONES[tone_key(self.ir)]) if tone_key(self.ir) in TONES
                                      else None)
+                if (self.decoded[key] is not None
+                        and os.environ.get("EXPANDED_GARAGE_STRIPE_BORDER") == "stripe"):
+                    self.decoded[key] = stripe_border_to_vary(base, self.decoded[key])
         return self.decoded[key]
 
     def coverage(self, suffix):
@@ -1626,4 +1629,21 @@ def paint_area_parameters(root, ir, alias, grouped, parameters, views=None):
                 block = fh4_mtpr.patch(block, {"CH1DiffColTextureSwitchBool": 0,
                                                "DiffuseColorGroupColorParam": colours[name]}, version)
                 out.setdefault((kind, component.casefold()), {})[key] = (version, block)
+    return out
+
+
+STRIPE_BORDER_TEXELS = 6 / 2048   # the white keyline of a stripe lies this close to it (share of the texture size)
+
+
+def stripe_border_to_vary(base, weight):
+    """Diagnostic (review A, CHE_CorvetteGS_10: a white keyline traces the stripe and stayed over a custom paint;
+    all 229 and 86 white fixed samples lie within 6 texels of the stripe at 2048): white fixed texels within
+    STRIPE_BORDER_TEXELS of the varying fill join it, so the keyline goes with the stripe. Independent emblems
+    farther off stay fixed. EXPANDED_GARAGE_STRIPE_BORDER=stripe only."""
+    from scipy.ndimage import distance_transform_edt
+    reach = STRIPE_BORDER_TEXELS * max(weight.shape)
+    near = distance_transform_edt(weight < .5) <= reach
+    white = (base[..., :3].min(axis=2) > 190) & (base[..., 3] > 127) & (weight < .5)
+    out = np.array(weight, dtype=np.float32, copy=True)
+    out[near & white] = 1.0
     return out

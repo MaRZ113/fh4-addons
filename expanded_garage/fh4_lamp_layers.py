@@ -10,33 +10,40 @@ AMBER = "detail_glass_amber"
 REFLECTOR = "textured_reflector"
 
 
+def _cuts(left, right):
+    """Whether an edge of each `left` triangle crosses the interior of the paired `right` triangle."""
+    origin = right[:, 0]
+    ab, ac = right[:, 1] - origin, right[:, 2] - origin
+    hit = np.zeros(len(left), dtype=bool)
+    for edge in range(3):
+        start = left[:, edge]
+        direction = left[:, (edge + 1) % 3] - start
+        cross = np.cross(direction, ac)
+        determinant = np.sum(ab * cross, axis=1)
+        valid = np.abs(determinant) > 1e-14
+        scale = np.divide(1.0, determinant, out=np.zeros_like(determinant), where=valid)
+        delta = start - origin
+        u = np.sum(delta * cross, axis=1) * scale
+        q = np.cross(delta, ab)
+        v = np.sum(direction * q, axis=1) * scale
+        t = np.sum(ac * q, axis=1) * scale
+        margin = 1e-4
+        hit |= valid & (t > margin) & (t < 1 - margin) & (u > margin) & (v > margin) & (u + v < 1 - margin)
+    return hit
+
+
+def paired_crossings(first, second):
+    """Whether triangle first[k] crosses second[k], pair by pair (no cartesian product)."""
+    if not len(first):
+        return np.zeros(0, dtype=bool)
+    return _cuts(first, second) | _cuts(second, first)
+
+
 def crossings(first, second):
     """Indices of triangle pairs with an edge crossing the interior of the other face."""
     i, j = np.nonzero(np.all((first.min(1)[:, None] < second.max(1)) &
                              (first.max(1)[:, None] > second.min(1)), axis=2))
-    a, b = first[i], second[j]
-
-    def cuts(left, right):
-        origin = right[:, 0]
-        ab, ac = right[:, 1] - origin, right[:, 2] - origin
-        hit = np.zeros(len(left), dtype=bool)
-        for edge in range(3):
-            start = left[:, edge]
-            direction = left[:, (edge + 1) % 3] - start
-            cross = np.cross(direction, ac)
-            determinant = np.sum(ab * cross, axis=1)
-            valid = np.abs(determinant) > 1e-14
-            scale = np.divide(1.0, determinant, out=np.zeros_like(determinant), where=valid)
-            delta = start - origin
-            u = np.sum(delta * cross, axis=1) * scale
-            q = np.cross(delta, ab)
-            v = np.sum(direction * q, axis=1) * scale
-            t = np.sum(ac * q, axis=1) * scale
-            margin = 1e-4
-            hit |= valid & (t > margin) & (t < 1 - margin) & (u > margin) & (v > margin) & (u + v < 1 - margin)
-        return hit
-
-    hit = cuts(a, b) | cuts(b, a)
+    hit = paired_crossings(first[i], second[j])
     return i[hit], j[hit]
 
 

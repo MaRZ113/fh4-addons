@@ -946,6 +946,11 @@ def surface_samples(draws, low, high, step=BODY_SHELL_STEP_M):
 CABIN_DECALS = ("badge", "emblem")
 CABIN_DECAL_REACH_M = 0.002     # a cabin decal point to the exterior decal surface
 CABIN_DECAL_SHARE = 0.8         # area share of an island on the exterior decal to move the island
+# Along the cabin decal's own normal, the exterior decal may lie this deep (in front or behind) and this far aside:
+# HON_HPDRallyFit_10 a_pillar badge sits 1.3-3.4 mm (-X) and 5.5-7.3 mm (+X) under bodylivery race_livery_badge,
+# beyond CABIN_DECAL_REACH_M, and the right sticker still showed twice (owner, review A).
+CABIN_DECAL_DEPTH_M = 0.008
+CABIN_DECAL_ASIDE_M = 0.0015
 
 
 def cabin_badge_split(draws, decals):
@@ -983,6 +988,20 @@ def cabin_badge_split(draws, decals):
         found = nearest < len(points)
         facing = np.einsum("ikj,ij->ik", normals[np.where(found, nearest, 0)], np.repeat(n, 4, axis=0))
         ok = (found & (facing > BODY_SHELL_FACING)).any(axis=1).reshape(-1, 4).all(axis=1)
+        if os.environ.get("EXPANDED_GARAGE_CABIN_DECAL_DEPTH") != "off":
+            # The same sticker a few millimetres deeper: an exterior sample on the probe's normal line, within
+            # CABIN_DECAL_DEPTH_M along it and CABIN_DECAL_ASIDE_M off it, facing the same way.
+            normal4 = np.repeat(n, 4, axis=0)
+            hits = np.zeros(len(probes), bool)
+            for row, near in enumerate(tree.query_ball_point(probes, r=CABIN_DECAL_DEPTH_M + CABIN_DECAL_ASIDE_M)):
+                if not near:
+                    continue
+                rel = points[near] - probes[row]
+                depth = rel @ normal4[row]
+                aside = np.linalg.norm(rel - depth[:, None] * normal4[row], axis=1)
+                hits[row] = ((aside <= CABIN_DECAL_ASIDE_M) & (np.abs(depth) <= CABIN_DECAL_DEPTH_M)
+                             & (normals[near] @ normal4[row] > BODY_SHELL_FACING)).any()
+            ok |= hits.reshape(-1, 4).all(axis=1)
         island = welded_sections(d)
         hit = np.zeros(len(t), bool)
         for label in np.unique(island):
@@ -1510,6 +1529,11 @@ def make_models(root, ir, identity, library):
             for key, draws in grouped["exterior"].items():
                 finest = min(d.lod for d in draws)
                 draws += [replace(d, lod=0, name=d.name + "_near") for d in draws if d.lod == finest]
+    # The collision hull is taken from the authored exterior, frozen here before any cosmetic move (lamp lift,
+    # decal and badge lifts, frit lift): a cosmetic fault cannot reach the physics (Saab 99 Turbo collision X -353 m,
+    # review A P0). Every part with the LOD it was authored at, in the FH4 frame.
+    physics_exterior = {component: [(d.lod, d.positions.copy()) for d in draws]
+                        for component, draws in grouped["exterior"].items()}
     from . import fh4_popup
     popups, popup_report = fh4_popup.rig_popups(grouped)
     # Not on race-livery cars: their body atlas is the livery, whose black areas went with a repaint only when
@@ -1641,14 +1665,18 @@ def make_models(root, ir, identity, library):
     # (29 of 264 lens triangles) and pierced it, the glass broke into triangles (owner, fix04). Every translucent
     # layer of a lamp moves out along its normals, the layers keep their order. EXPANDED_GARAGE_LAMP_LIFT=0: off.
     lift = float(os.environ.get("EXPANDED_GARAGE_LAMP_LIFT", LAMP_GLASS_LIFT_M))
+    lamp_lift_report = {}
     if lift:
         lamps = defaultdict(list)
         for key, draws in grouped["exterior"].items():
             m = re.match(r"glass([lr])(hl|tl)$|(head|tail)light([lr])$", key.casefold())
             if m:
                 lamps[m.group(1) or m.group(4), m.group(2) or m.group(3)[0] + "l"].append(draws)
-        for parts in lamps.values():
-            lift_lamp_glass(parts, lift)
+        for name, parts in sorted(lamps.items()):
+            lamp_report = []
+            lift_lamp_glass(parts, lift, lamp_report)
+            if lamp_report:
+                lamp_lift_report["".join(name)] = lamp_report
     # Translucent layers of a lamp housing (taillightL detail_glass_clear/red) under its cover glass (glassLTL):
     # as two models FH4 sorted them by distance, and with the cover first the inner lens failed the depth test, so
     # its ribbed texture came and went with the camera angle (owner: FM3 Cayman, 550 GTS). The housing's
@@ -1847,6 +1875,7 @@ def make_models(root, ir, identity, library):
         raise ValueError("Driver anchors need the steering spindle bone: "
                          + ("; ".join(reasons) or "no steering_wheel geometry"))
     driver_rig = fh4_driver_rig.add_driver_bones(bones, driver_side, grips=steering_grips(bones, grouped))
+    driver_rig["lamp_lift"] = lamp_lift_report
     skel = f"scene/{aliases}_skeleton.modelbin"
     payloads = {skel: fh4_model.rig_model(bones), **animation_payloads}
     models, references = [], {}
@@ -2181,11 +2210,21 @@ def make_models(root, ir, identity, library):
                     "role": "exterior", "component": component, "source": mati, "member": library_member,
                     "category": MaterialUse.FIDELITY.value, "drive_resolved": True,
                     "fidelity": "native_plate_model", "trial_compatibility": "native_shared_binding"}
+    from . import fh4_geometry_guard
+    physics_geometry = [p for component, draws in physics_exterior.items() if component.casefold() not in nonstock
+                        for lod, p in draws if lod == min(x for x, _ in draws)]
+    physics_box = fh4_geometry_guard.extent(physics_geometry)
+    # Every shipped vertex, all LODs, against the authored stock body: a part far outside it is a broken move, and
+    # the build stops here rather than writing bounds, a collision hull or an archive around it.
+    faults = fh4_geometry_guard.scene_extent_faults(
+        physics_box, [(f"{kind}/{component}/{d.name}", d.positions) for kind in ("exterior", "cockpit")
+                      for component, draws in grouped[kind].items() for d in draws])
+    if faults:
+        raise ValueError("Geometry outside the authored body: " + "; ".join(faults[:8]))
     surface_geometry = [d.positions for component, draws in grouped["exterior"].items()
                         if component.casefold() not in nonstock
                         for d in draws if d.lod == min(x.lod for x in draws)]
-    bounds = (np.min([p.min(axis=0) for p in surface_geometry], axis=0),
-              np.max([p.max(axis=0) for p in surface_geometry], axis=0))
+    bounds = fh4_geometry_guard.extent(surface_geometry)
     payloads[f"{aliases}.carbin"] = carbin(identity, bones, skel, models, bounds, contract.groups(models),
                                           {m.member: modelbin_box(payloads[m.member]) for m in models},
                                           {m.member: modelbin_materials(payloads[m.member]) for m in models})
@@ -2244,7 +2283,31 @@ def make_models(root, ir, identity, library):
         # Backfire flames at the FM4 tail pipes, not at the donor's (EXPANDED_GARAGE_EXHAUST_LOCATORS=donor).
         if os.environ.get("EXPANDED_GARAGE_EXHAUST_LOCATORS") != "donor":
             tips = systems.exhaust_tips(stock_exterior)
-            extra, driver_rig["exhaust"] = systems.exhaust_locators(extra, tips)
+            upgrades = None
+            # A race rear bumper with tail pipes of its own (M20b bumperRrace; the stock `exhaust` then belongs to
+            # the stock bumper, fh4_scene_contract): the flames came out of the stock pipe's place, 22 cm inboard
+            # and 15 cm under the race outlets (owner, review A). Each bumper gets its own locators, bound to its
+            # upgrade row as native cars bind theirs; only the fitted bumper's are active.
+            # EXPANDED_GARAGE_RACE_EXHAUST_LOCATORS=off: the stock tips for every bumper.
+            rear = [p for p in contract.parts if p.family.table == "List_UpgradeCarBodyRearBumper"]
+            stock_rear = next((p for p in rear if p.stock), None)
+            race_rear = next((p for p in rear if "bumperrrace" in p.components), None)
+            if (tips and contract.race_pipes and stock_rear and race_rear
+                    and os.environ.get("EXPANDED_GARAGE_RACE_EXHAUST_LOCATORS") != "off"):
+                # The inner and outer skins of one pipe are separate islands (M20b: 2 outlets 3.6 cm apart along
+                # Z at one X/Y): outlets closer than EXHAUST_SPLIT_M across the car are one, at their rearmost point.
+                race_tips = []
+                for outlet in sorted(tuple(pipe[3]) for pipe in contract.race_pipes):
+                    if race_tips and abs(outlet[0] - race_tips[-1][0]) <= systems.EXHAUST_SPLIT_M:
+                        last = race_tips.pop()
+                        outlet = ((last[0] + outlet[0]) / 2, (last[1] + outlet[1]) / 2, min(last[2], outlet[2]))
+                    race_tips.append(outlet)
+                upgrades = ([systems.bumper_upgrade(stock_rear.level, stock_rear.native_key, stock_rear.native_key)]
+                            * len(tips) + [systems.bumper_upgrade(race_rear.level, race_rear.native_key,
+                                                                  stock_rear.native_key)] * len(race_tips))
+                driver_rig["exhaust_race_tips_m"] = race_tips
+                tips = tips + race_tips
+            extra, driver_rig["exhaust"] = systems.exhaust_locators(extra, tips, upgrades)
             driver_rig["exhaust_tips_m"] = tips
         lid_parts = [(component.casefold(), d) for component, draws in [*stock_exterior.items(), *grouped["cockpit"].items()]
                      if component.casefold().startswith(("hood", "body")) for d in draws
@@ -2297,12 +2360,16 @@ def make_models(root, ir, identity, library):
     analysis = {
         "mechanical": fh4_physics.stock_mechanical(rows),
         "collision_spheres": fh4_physics.maxdata_spheres(ir["sections"]["structure"]["data"]),
-        "convex_envelope": fh4_physics.hull_envelope(np.concatenate(surface_geometry)),
+        "convex_envelope": fh4_physics.hull_envelope(np.concatenate(physics_geometry)),
         "convex_envelope_frame": "FH4 frame, meters; approximate support envelope of selected exterior geometry",
         "source": sorted({d.origin["asset"] for ds in grouped["exterior"].values() for d in ds}),
     }
     payloads["physicsdefinition.bin"], analysis["native_collision"] = systems.build_collision(
         analysis["convex_envelope"]["vertices_m"])
+    collision = np.concatenate([c for _, c in systems.read_collision(payloads["physicsdefinition.bin"])[1]])
+    if faults := fh4_geometry_guard.scene_extent_faults(physics_box, [("collision", collision)],
+                                                        fh4_geometry_guard.COLLISION_MARGIN_M):
+        raise ValueError("Collision hull outside the authored body: " + "; ".join(faults))
     gr2, rig_report = native_rig.compile(aliases, bones, grouped["exterior"].keys() | grouped["cockpit"].keys(), seat)
     rig_report["motion_contract"] = motion
     if animation_payloads:
@@ -2434,76 +2501,167 @@ COVER_ISLAND_SHARE = 0.2
 HEAD_COVER_ISLAND_SHARE = 0.5
 LAMP_GLASS_LIFT_M = 0.002
 LAMP_LAYER_GAP_M = 0.0003      # what a locally separated translucent layer clears the other by
+# The most a separated layer moves beyond the plain lift (review A: a start value, fitted on GT2/GT3 RS/Cayman R/NSX).
+LAMP_LAYER_EXTRA_M = 0.0005
 
 
-def lift_lamp_glass(parts, lift):
+def lift_lamp_glass(parts, lift, report=None):
     """Move the translucent layers of one lamp (its housing and cover models, `parts`: their draw lists) `lift` m
-    out along their normals, then separate the translucent triangle pairs that cross after the move, locally
-    (separate_lamp_layers).
+    out along their normals; with EXPANDED_GARAGE_LAMP_LAYER_SEPARATE=bounded, then separate the translucent triangle
+    pairs that cross after the move and did not cross in the source, locally and by at most LAMP_LAYER_EXTRA_M.
 
     Lifted along its own normals each layer can cross the next: POR_997GT2_08 taillightL detail_glass_red and
-    detail_glass_clear never cross in the source and crossed in 39 triangle pairs after the 2 mm lift, the lens
-    overlapped itself as the camera turned (owner, fixes16). A shared smoothed direction field kept those apart but
-    drove the lens edges into the reflector (59 -> 233 pairs), so only the crossing triangles move.
-    EXPANDED_GARAGE_LAMP_LAYER_SEPARATE=off: the plain lift, as before."""
+    detail_glass_clear never cross in the source and crossed in 39 triangle pairs after the 2 mm lift (owner,
+    fixes16). The fixes16 separation pushed vertices over the unbounded plane of the other face, pair after pair, with
+    no limit: the Saab 99 Turbo head lamp glass left for Y -4015 m and took the collision hull with it, the NSX amber
+    lens rose 35 mm out of its section (owner, review A P0). The plain lift is the default again; every result is
+    checked island by island against the plain lift (fh4_geometry_guard) and a failing island goes back whole.
+    `report` (a list) receives what moved and what was reverted."""
     glass = [(p, i) for p, draws in enumerate(parts) for i, d in enumerate(draws) if d.transparent and len(d.positions)]
     if not glass:
         return
+    from . import fh4_geometry_guard as guard
     flat = {k: parts[k[0]][k[1]] for k in glass}
     unit = {k: d.normals / (np.linalg.norm(d.normals, axis=1, keepdims=True) + 1e-12) for k, d in flat.items()}
-    moved = {k: flat[k].positions.astype(np.float64) + unit[k] * lift for k in glass}
-    if os.environ.get("EXPANDED_GARAGE_LAMP_LAYER_SEPARATE") != "off":
+    source = {k: flat[k].positions.astype(np.float64) for k in glass}
+    if os.environ.get("EXPANDED_GARAGE_LAMP_SEAM_LIFT") != "off":
+        unit = seam_directions(flat, unit, source)
+    plain = {k: source[k] + unit[k] * lift for k in glass}
+    moved = {k: plain[k].copy() for k in glass}
+    if os.environ.get("EXPANDED_GARAGE_LAMP_LAYER_SEPARATE", "off") == "bounded":
         for lod in sorted({d.lod for d in flat.values()}):
             chosen = [k for k in glass if flat[k].lod == lod]
-            separate_lamp_layers(flat, {k: moved[k] for k in chosen}, unit, lift)
+            summary = separate_lamp_layers(flat, {k: moved[k] for k in chosen}, unit, lift)
+            if report is not None:
+                report.append({"lod": lod, **summary})
+    for k in glass:
+        # The plain lift is the reference: a separated island may stand at most LAMP_LAYER_EXTRA_M off it.
+        faults = guard.island_faults(plain[k], moved[k], flat[k].indices, LAMP_LAYER_EXTRA_M + 1e-6)
+        if faults:
+            moved[k] = guard.revert_islands(plain[k], moved[k], flat[k].indices, faults, positions=source[k])
+            if report is not None:
+                report.append({"draw": flat[k].name, "reverted_islands": len(faults),
+                               "reasons": sorted(set(faults.values()))})
     for p, i in glass:
         parts[p][i] = replace(parts[p][i], positions=np.asarray(moved[p, i], dtype=np.float32))
 
 
-def separate_lamp_layers(draws, moved, unit, lift=LAMP_GLASS_LIFT_M, passes=6):
-    """Resolve crossings between translucent layers after the lift: first the triangles of a crossing pair take
-    the other layer's local lift (both then move alike there, as in the source where they did not cross); pairs
-    the source already crossed have the outer triangle's corners pushed out over the inner face
-    (fh4_lamp_layers.crossings). Only triangles in a crossing pair move."""
-    from . import fh4_lamp_layers
-    order = list(moved)
-    source = {k: moved[k] - unit[k] * lift for k in order}
-    tris = {k: draws[k].indices.reshape(-1, 3) for k in order}
+def seam_directions(flat, unit, source, precision=1e-5):
+    """Lift directions with the vertices that two or more translucent layers of one LOD share (to `precision`, 10 um)
+    moving along the mean of their normals, every other vertex along its own: the layers stay joined at a seam."""
+    out = dict(unit)
+    for lod in sorted({d.lod for d in flat.values()}):
+        keys = sorted(k for k in flat if flat[k].lod == lod)
+        if len(keys) < 2:
+            continue
+        stacked = np.concatenate([source[k] for k in keys])
+        normals = np.concatenate([unit[k] for k in keys])
+        owner = np.concatenate([np.full(len(source[k]), n) for n, k in enumerate(keys)])
+        _, weld = np.unique(np.round(stacked / precision).astype(np.int64), axis=0, return_inverse=True)
+        weld = weld.reshape(-1)
+        layers = np.zeros((weld.max() + 1, len(keys)), bool)
+        layers[weld, owner] = True
+        shared = layers.sum(axis=1) > 1
+        mean = np.zeros((weld.max() + 1, 3))
+        np.add.at(mean, weld, normals)
+        mean /= np.linalg.norm(mean, axis=1, keepdims=True) + 1e-12
+        blended = np.where(shared[weld][:, None], mean[weld], normals)
+        start = 0
+        for k in keys:
+            out[k] = blended[start:start + len(source[k])]
+            start += len(source[k])
+    return out
 
-    def pairs():
-        for a_index, a in enumerate(order):
-            for b in order[a_index + 1:]:
-                i, j = fh4_lamp_layers.crossings(moved[a][tris[a]], moved[b][tris[b]])
+
+def separate_lamp_layers(draws, moved, unit, lift=LAMP_GLASS_LIFT_M, passes=4, extra=LAMP_LAYER_EXTRA_M):
+    """Separate translucent layers that cross after the lift and did not cross in the source, in place in `moved`.
+
+    Only crossing pairs i[k], j[k] are looked at, each against its own partner (fh4_lamp_layers.paired_crossings),
+    never every chosen face against every other. Per pass, from one snapshot: the outer triangle of a pair (by the
+    source offset along the inner face's normal) has those corners that project inside the inner face and lie under
+    it moved out along their normals to LAMP_LAYER_GAP_M over it; the corrections are aggregated once per welded
+    vertex (its UV duplicates move alike), by the largest, and no vertex moves more than `extra` beyond the plain
+    lift. Independent of the order of the draws. If the layers end up crossing more than after the plain lift, the
+    plain lift is restored for this LOD."""
+    from . import fh4_geometry_guard as guard
+    from . import fh4_lamp_layers
+    keys = sorted(moved)
+    plain = {k: moved[k].copy() for k in keys}
+    source = {k: moved[k] - unit[k] * lift for k in keys}
+    tris = {k: draws[k].indices.reshape(-1, 3) for k in keys}
+    weld = {k: guard.weld_keys(source[k]) for k in keys}
+    # The welded vertex moves along its duplicates' mean normal, by one amount: no crack opens at a hard edge.
+    direction = {}
+    for k in keys:
+        mean = np.zeros((weld[k].max() + 1, 3))
+        np.add.at(mean, weld[k], unit[k])
+        direction[k] = mean / (np.linalg.norm(mean, axis=1, keepdims=True) + 1e-12)
+    shift = {k: np.zeros(weld[k].max() + 1) for k in keys}
+
+    def fresh_pairs(state):
+        for n, a in enumerate(keys):
+            for b in keys[n + 1:]:
+                i, j = fh4_lamp_layers.crossings(state[a][tris[a]], state[b][tris[b]])
                 if len(i):
-                    yield a, b, i, j
-    for step in range(passes):
+                    authored = fh4_lamp_layers.paired_crossings(source[a][tris[a][i]], source[b][tris[b][j]])
+                    if (~authored).any():
+                        yield a, b, i[~authored], j[~authored]
+
+    def count(state):
+        return sum(len(i) for _, _, i, _ in fresh_pairs(state))
+    before = count(plain)
+    for _ in range(passes):
+        snapshot = {k: moved[k].copy() for k in keys}
+        need = {k: np.zeros(len(moved[k])) for k in keys}
         found = False
-        for a, b, i, j in list(pairs()):
+        for a, b, i, j in fresh_pairs(snapshot):
             found = True
-            authored = fh4_lamp_layers.crossings(source[a][tris[a][i]], source[b][tris[b][j]])
-            fresh = np.ones(len(i), bool)
-            fresh[np.unique(authored[0])] = False
-            if fresh.any() and step < passes // 2:
-                # The layer with fewer crossing triangles copies the other's displacement there.
-                (x, rows), (y, other) = sorted(((a, i[fresh]), (b, j[fresh])), key=lambda t: len(np.unique(t[1])))
-                shift = (moved[y] - source[y])[tris[y][other]].mean(axis=1)
-                for row, d in zip(rows, shift):
-                    moved[x][tris[x][row]] = source[x][tris[x][row]] + d
-                continue
-            na = unit[a][tris[a][i]].mean(axis=1)
-            offset = np.einsum("nc,nc->n", moved[a][tris[a][i]].mean(axis=1) - moved[b][tris[b][j]].mean(axis=1), na)
-            outer, inner, rows, other = (a, b, i, j) if np.median(offset) >= 0 else (b, a, j, i)
-            for row, o in zip(rows, other):
-                face = moved[inner][tris[inner][o]]
-                plane_n = np.cross(face[1] - face[0], face[2] - face[0])
-                plane_n /= np.linalg.norm(plane_n) + 1e-12
-                plane_n *= np.sign(unit[outer][tris[outer][row]].mean(axis=0) @ plane_n + 1e-12)
-                for v in tris[outer][row]:
-                    side = (moved[outer][v] - face[0]) @ plane_n
-                    if side < LAMP_LAYER_GAP_M:
-                        moved[outer][v] = moved[outer][v] + unit[outer][v] * (LAMP_LAYER_GAP_M - side)
+            sa, sb = source[a][tris[a][i]], source[b][tris[b][j]]
+            # Symmetric in a and b: the pair's mean normal, so the draw order cannot pick the outer layer.
+            nab = unit[a][tris[a][i]].mean(axis=1) + unit[b][tris[b][j]].mean(axis=1)
+            a_outer = np.einsum("nc,nc->n", sa.mean(axis=1) - sb.mean(axis=1), nab) > 0
+            for outer, inner, rows, others, flag in ((a, b, i, j, a_outer), (b, a, j, i, ~a_outer)):
+                if not flag.any():
+                    continue
+                face = snapshot[inner][tris[inner][others[flag]]]
+                e1, e2 = face[:, 1] - face[:, 0], face[:, 2] - face[:, 0]
+                plane = np.cross(e1, e2)
+                plane /= np.linalg.norm(plane, axis=1, keepdims=True) + 1e-12
+                facing = np.sign(np.einsum("nc,nc->n", unit[inner][tris[inner][others[flag]]].mean(axis=1), plane) + 1e-12)
+                plane *= facing[:, None]
+                d00, d01, d11 = (e1 * e1).sum(1), (e1 * e2).sum(1), (e2 * e2).sum(1)
+                den = np.maximum(d00 * d11 - d01 * d01, 1e-24)
+                for corner in range(3):
+                    v = tris[outer][rows[flag], corner]
+                    q = snapshot[outer][v] - face[:, 0]
+                    side = np.einsum("nc,nc->n", q, plane)
+                    flat_q = q - side[:, None] * plane
+                    d20, d21 = (flat_q * e1).sum(1), (flat_q * e2).sum(1)
+                    bu = (d11 * d20 - d01 * d21) / den
+                    bv = (d00 * d21 - d01 * d20) / den
+                    inside = (bu >= -1e-3) & (bv >= -1e-3) & (bu + bv <= 1 + 1e-3)
+                    # Along the vertex's own normal, how far until it clears the plane by the gap.
+                    along = np.einsum("nc,nc->n", unit[outer][v], plane)
+                    step = np.where(along > 0.2, (LAMP_LAYER_GAP_M - side) / np.maximum(along, 0.2), 0.0)
+                    take = inside & (side < LAMP_LAYER_GAP_M) & (step > 0)
+                    np.maximum.at(need[outer], v[take], step[take])
         if not found:
-            return
+            break
+        for k in keys:
+            if not need[k].any():
+                continue
+            # One correction per welded vertex, applied to all its duplicates.
+            per_weld = np.zeros(len(shift[k]))
+            np.maximum.at(per_weld, weld[k], need[k])
+            shift[k] = np.clip(shift[k] + per_weld, 0.0, extra)
+            moved[k][:] = plain[k] + (direction[k] * shift[k][:, None])[weld[k]]
+    after = count(moved)
+    if after > before:
+        for k in keys:
+            moved[k][:] = plain[k]
+        after = before
+    return {"fresh_crossings_plain": int(before), "fresh_crossings_separated": int(after),
+            "moved_vertices": int(sum((np.abs(moved[k] - plain[k]).max(axis=1) > 0).sum() for k in keys))}
 
 
 def lenses_under(draw, lenses, reach, near=0.0015):

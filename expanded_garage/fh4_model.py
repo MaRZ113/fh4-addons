@@ -226,6 +226,10 @@ def lamp_parameters(name, library_path, *, source_game=None):
     function, color = LAMP_FUNCTIONS[technique]
     if source_game == "fh1":
         function, color = FH1_LAMP_FUNCTIONS.get(technique, (function, color))
+        # Diagnostic (review A, TZ3 rear side marker): EXPANDED_GARAGE_FH1_SIDE_MARKER_FUNCTION=70 leaves the FH1
+        # `taillightst` marker unlit (70: no light function) to tell its emission from the tail lamps'.
+        if technique == "taillightst" and os.environ.get("EXPANDED_GARAGE_FH1_SIDE_MARKER_FUNCTION"):
+            function = int(os.environ["EXPANDED_GARAGE_FH1_SIDE_MARKER_FUNCTION"])
     values = {hashes["function"]: function, hashes["color"]: color, hashes["light_map"]: 0}
     if source_game == "fh1" and technique in {"indicator_left", "indicator_right"}:
         # The metal path has zero diffuse. Colour the existing signal surface in its diffuse path.
@@ -499,6 +503,47 @@ def uv_density(positions, uv, indices):
     return float(np.sqrt(area / surface)) if surface > 1e-12 else 0.0
 
 
+# A glass UV1 whose local stretch (ratio of the singular values of the UV derivative per face, area-weighted median)
+# passes this is not a usable detail unwrap: AUD_TT_07 glassF median 6.6, p95 20.5, max 43 (frost and cracks ran in
+# streaks across the windscreen; owner, review A); the fleet's other panes 1.0-1.2.
+GLASS_UV1_STRETCH = 3.0
+
+
+def uv_stretch(positions, uv, indices):
+    """Area-weighted median of the per-face anisotropy of `uv` over `positions` (1 = conformal)."""
+    p = np.asarray(positions, np.float64)[indices]
+    t = np.asarray(uv, np.float64)[indices]
+    e = p[:, 1:] - p[:, :1]
+    normal = np.cross(e[:, 0], e[:, 1])
+    area = np.linalg.norm(normal, axis=1)
+    good = area > 1e-10
+    if not good.any():
+        return 1.0
+    # A 2D frame per face, then the 2x2 Jacobian from that frame to UV.
+    x = e[good, 0] / np.linalg.norm(e[good, 0], axis=1, keepdims=True)
+    y = np.cross(normal[good] / area[good, None], x)
+    local = np.stack([np.einsum("nkc,nc->nk", e[good], x), np.einsum("nkc,nc->nk", e[good], y)], axis=2)
+    duv = t[good, 1:] - t[good, :1]
+    jac = np.linalg.solve(local, duv)
+    sv = np.linalg.svd(jac, compute_uv=False)
+    ratio = sv[:, 0] / np.maximum(sv[:, 1], 1e-12)
+    order = np.argsort(ratio)
+    weight = np.cumsum(area[good][order])
+    return float(ratio[order][np.searchsorted(weight, weight[-1] / 2)])
+
+
+def principal_detail(positions):
+    """TEXCOORD1 as the pane projected on its two principal axes, GLASS_DETAIL_DENSITY units per metre. Each axis
+    points to the vehicle's positive side of its largest component, so both camera copies and every LOD of one pane
+    get the same orientation; the origin is the projected minimum."""
+    p = np.asarray(positions, np.float64)
+    centre = p.mean(axis=0)
+    axes = np.linalg.svd(p - centre, full_matrices=False)[2][:2]
+    axes *= np.sign(axes[np.arange(2), np.argmax(np.abs(axes), axis=1)])[:, None]
+    planar = p @ axes.T
+    return (planar - planar.min(axis=0)) * GLASS_DETAIL_DENSITY
+
+
 def glass_channels(positions, uv1, indices=None):
     """TEXCOORD1-3 for translucent panes and lenses. Native glass fills them (ACU_RSXTypeS_02 windscreen:
     TEXCOORD1 a metric-scale unwrap 2.0 x 2.7 units across the pane, TEXCOORD2 the pane in 0..1,
@@ -517,6 +562,11 @@ def glass_channels(positions, uv1, indices=None):
             density = uv_density(positions, uv1, indices)
             if density > 2 * GLASS_DETAIL_DENSITY:
                 detail = (uv1 - uv1.min(axis=0)) * (GLASS_DETAIL_DENSITY / density)
+            # A stretched unwrap is replaced by the pane's principal projection (EXPANDED_GARAGE_GLASS_UV1=stretched
+            # keeps it).
+            if (os.environ.get("EXPANDED_GARAGE_GLASS_UV1") != "stretched"
+                    and uv_stretch(positions, uv1, indices) > GLASS_UV1_STRETCH):
+                detail = principal_detail(positions)
     else:
         detail = planar * GLASS_DETAIL_DENSITY
     return [detail, 0.03 + unit * 0.94, 0.3 + unit * 0.2]

@@ -67,7 +67,11 @@ def exhaust_pipes(draws):
             across = np.hypot(n[:, 0], n[:, 1]) >= 0.4
             directions = np.unique(np.floor((np.arctan2(n[across, 1], n[across, 0]) + np.pi) / (np.pi / 4)).astype(int) % 8)
             if max(extent[0], extent[1]) <= 0.2 and extent[2] >= 0.02 and len(directions) >= 6:
-                found.append((d.name, int((island == label).sum()), p.mean(axis=0).round(3).tolist()))
+                # The outlet: the centre of the pipe's rearmost 2 cm (its open cut), at its rearmost point.
+                rear = p[p[:, 2] < p[:, 2].min() + 0.02]
+                outlet = [float((rear[:, 0].min() + rear[:, 0].max()) / 2),
+                          float((rear[:, 1].min() + rear[:, 1].max()) / 2), float(p[:, 2].min())]
+                found.append((d.name, int((island == label).sum()), p.mean(axis=0).round(3).tolist(), outlet))
     return found
 
 

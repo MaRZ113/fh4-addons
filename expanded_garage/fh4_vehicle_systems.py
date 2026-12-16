@@ -285,9 +285,17 @@ def exhaust_tips(components):
     return sorted(tips)
 
 
-def exhaust_locators(extra, tips):
+def bumper_upgrade(level, part_id, stock_id):
+    """Native UpgradeInfo of a locator that exists with one rear bumper only (ALF_155_92, AUD_RS3_11 and 31 more:
+    carLocator_Exhaust_NNN under PartType RearBumper, the bumper row's Id and level, the stock row as parent)."""
+    return {"IsUpgradable": "1", "PartType": "RearBumper", "UpgradeLevel": str(level), "PartId": str(part_id),
+            "ParentUpgradeId": str(stock_id)}
+
+
+def exhaust_locators(extra, tips, upgrades=None):
     """`extra` (transferred donor locators) with the donor exhaust locators replaced by one per FM4 tip, keeping
-    the donor's rearward frame; Audio_Exhaust moves to the first tip. Unchanged when no tip was found."""
+    the donor's rearward frame; Audio_Exhaust moves to the first tip. Unchanged when no tip was found.
+    `upgrades`: an UpgradeInfo per tip (bumper_upgrade) instead of the donor's, for tips of one bumper only."""
     donor = [item for item in extra if item["name"].startswith("carLocator_Exhaust_")]
     if not tips or not donor:
         return extra, []
@@ -297,7 +305,7 @@ def exhaust_locators(extra, tips):
         if item["name"] == "Audio_Exhaust":
             item["matrix"] = list(item["matrix"][:12]) + list(tips[0]) + [1.0]
     added = [{"name": EXHAUST_LOCATOR.format(i + 1), "matrix": list(frame[:12]) + list(tip) + [1.0],
-              "upgrade": dict(upgrade)} for i, tip in enumerate(tips)]
+              "upgrade": dict(upgrades[i] if upgrades else upgrade)} for i, tip in enumerate(tips)]
     return kept + added, [item["name"] for item in added]
 
 

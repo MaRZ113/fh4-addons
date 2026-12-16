@@ -418,14 +418,57 @@ def plate_models(cars_folder, draws, *, require_recess=False):
     # plate height times the tilt difference as well.
     tilt = abs(np.arctan(slope) - np.arctan(DONOR_SLOPE[recess["kind"]]))
     target = np.asarray(recess["centre"]) + normal * (STANDOFF_M + np.sin(tilt) * SIZES[recess["kind"]][1] / 2)
+    # Diagnostic plate drop (review A, AST_DB9_05 sits high in its recess): EXPANDED_GARAGE_PLATE_DROP_M.
+    target = target - np.array([0.0, float(os.environ.get("EXPANDED_GARAGE_PLATE_DROP_M", "0")), 0.0])
     delta = target - base_centre(sources[plate])
     payloads = {FOLDER + stem + ".modelbin": translate(data, delta) for stem, data in sources.items()}
     receipt = {"generated": True, "donor": car, "kind": recess["kind"], "recess_centre_m": recess["centre"],
                "recess_slope": slope, "flatness_rms_m": recess["rms"], "shift_m": delta.tolist(),
                "models": sorted(payloads)}
+    # Opt-in (=on): measured along Z the donor lamp stands 5-45 mm off a panel on most cars (ACU_NSX_97 32 mm,
+    # CHE_CorvetteGS_10 26 mm) that the owner did not report, so the seat is a per-car trial until checked in game.
+    if os.environ.get("EXPANDED_GARAGE_PLATE_LAMP_SEAT") == "on":
+        seat = lamp_seat(payloads[FOLDER + lamp + ".modelbin"], draws)
+        receipt["lamp_seat"] = seat
+        if seat.get("shift_z_m"):
+            payloads[FOLDER + lamp + ".modelbin"] = translate(sources[lamp], delta + np.array([0, 0, seat["shift_z_m"]]))
     if recess.get("source_plate_lamp"):
         receipt["source_plate_lamp"] = True
     return payloads, receipt
+
+
+LAMP_SEAT_MAX_M = 0.04     # the farthest a plate lamp moves onto the panel above the plate
+LAMP_SEAT_CLEAR_M = 0.001
+
+
+def lamp_seat(lamp_data, draws):
+    """{"shift_z_m": dz, ...}: how far the donor plate lamp moves along the car (Z) so the top of its housing meets
+    the panel it hangs from. The lamp moved with the plate by one delta and stood off its panel: AUD_TT_04
+    PlateLightEU_a 25-29 mm behind the trunk lip (owner, review A). Measured from the housing's top band along Z to
+    the stock surfaces; no move when they disagree or the panel is farther than LAMP_SEAT_MAX_M."""
+    from .fh4_archive_guard import mesh_positions
+    points = np.concatenate([p for _, lod, p in mesh_positions(lamp_data) if lod & 1 and len(p)])
+    top = points[points[:, 1] > points[:, 1].max() - 0.001]
+    triangles = np.concatenate([d.positions[d.indices].astype(np.float64) for d in draws if len(d.indices)])
+    a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
+    e, f = b - a, c - a
+    n = np.cross(e, f)
+    good = np.abs(n[:, 2]) > 1e-11
+    gaps = []
+    for v in top:
+        u = np.cross(v - a, f)[:, 2] / np.where(good, n[:, 2], 1)
+        w = np.cross(e, v - a)[:, 2] / np.where(good, n[:, 2], 1)
+        take = good & (u >= -1e-6) & (w >= -1e-6) & (u + w <= 1 + 1e-6)
+        off = (a + e * u[:, None] + f * w[:, None] - v)[take, 2]
+        if len(off):
+            gaps.append(float(off[np.argmin(np.abs(off))]))
+    if len(gaps) < max(3, len(top) // 2):
+        return {"reason": "no panel along the car over the lamp top", "samples": len(gaps)}
+    gaps = np.asarray(gaps)
+    median = float(np.median(gaps))
+    if np.ptp(gaps) > 0.02 or abs(median) > LAMP_SEAT_MAX_M or median <= LAMP_SEAT_CLEAR_M:
+        return {"reason": "panel gap out of range or inconsistent", "gap_m": [float(gaps.min()), median, float(gaps.max())]}
+    return {"shift_z_m": median - LAMP_SEAT_CLEAR_M, "gap_m": [float(gaps.min()), median, float(gaps.max())]}
 
 
 def plate_draws(grouped_exterior, nonstock):
