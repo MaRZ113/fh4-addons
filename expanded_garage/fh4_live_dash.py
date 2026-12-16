@@ -175,18 +175,49 @@ def gear_plateaus(scene, renders, samples=281):
     return list(zip(names, centres)) if names else None
 
 
+def keyed_gears(scene):
+    """Read authored 100 ms R/N/forward stops, including a last-frame-only highlight.
+
+    TT has one forward indicator. Cayenne has six and also lights D over all
+    forward gears. In both, the last key has no plateau to detect from frames.
+    Require the complete run of highlight onsets before interpreting the slide.
+    """
+    d, n = scene.dash, scene.gears
+    slides = d.slides.get(scene.gear, ())
+    if [s["name"] for s in slides] != ["Master Slide", "PROGRESS"]:
+        return None
+    slide = slides[1]
+    duration = slide.get("dur")
+    if not 1 <= n <= 12 or duration != 100 * (n + 1) or slide.get("start", 0):
+        return None
+    onsets = set()
+    for entry in slide["entries"]:
+        for _, index in entry["tracks"]:
+            track = d.bgf["tracks"][index]
+            if track["prop"] != 26329877:  # Anark opacity
+                continue
+            onset = next((k[0] for k in track["keys"] if k[1] >= 99), None)
+            if onset is not None:
+                onsets.add(onset)
+    if onsets != set(range(0, duration + 1, 100)):
+        return None
+    return [(g, (g + 1) / (n + 1)) for g in range(-1, n + 1)]
+
+
 def gear_pictures(scene, base):
     """[(gear, left, top, RGBA crop)] of a gear-picture meter (METER_GEAR: LAM_Gallardo_05 lights the gear in a
     1-6 strip), and `base` with that strip unlit. Each gear is rendered; the per-pixel minimum over the gears is
     the unlit strip, a gear's picture is what it lights above that. The base frame showed gear 1 lit for good
-    (owner, fix03). N and R are not in the scene data: nothing is lit."""
+    (owner, fix03). Keep N and R where the scene supplies them."""
     if scene.gear is None or os.environ.get("EXPANDED_GARAGE_LIVE_GEAR") == "off":
         return []
-    renders = []
-    for gear in range(1, scene.gears + 1):
-        scene.state(gear=str(gear))
-        renders.append(scene.render())
-    plateaus = gear_plateaus(scene, renders)
+    plateaus = keyed_gears(scene)
+    if not plateaus:
+        renders = []
+        for gear in range(1, scene.gears + 1):
+            scene.state(gear=str(gear))
+            renders.append(scene.render())
+        plateaus = gear_plateaus(scene, renders)
     if plateaus:
         # The symbols of the PROGRESS slide (AST_Vanquish_01: R, N, 1-6 on 8 steps of a dot-matrix with fades) at
         # their own steps; (gear - 1) / (n - 1) of the scene reader read one gear back and had no R (owner, fix04).
@@ -301,7 +332,8 @@ def page(alias, scene, units=unit_flags(())):
 
     image("Dash_Base", base, 0, 0)
     summary = {"texts": {}, "meters": {}}
-    min_gear, max_gear = (-1, scene.gears) if gears else (0, 8)
+    # A single drive indicator stays on for every forward gear.
+    min_gear, max_gear = (-1, 8 if scene.gears == 1 else scene.gears) if gears else (0, 8)
     if gears:
         # Native AnalogGear = (gear - MinGear) / (MaxGear - MinGear): R, N, 1..n on equal slices (ARM_GurkhaFF_14).
         span = max_gear - min_gear
@@ -311,7 +343,7 @@ def page(alias, scene, units=unit_flags(())):
             image(name, crop, left, top)
             images[-1] = images[-1].replace("/>", ' Opacity="0"/>')
             centre = (gear - min_gear) / span
-            lo, hi = centre - 0.5 / span, (1.0 if gear == max_gear else centre + 0.5 / span)
+            lo, hi = centre - 0.5 / span, (1.0 if gear == scene.gears else centre + 0.5 / span)
             animations.append(f'\t\t\t<DoubleAnimationUsingKeyFrames Storyboard.TargetProperty="(UIElement.Opacity)" '
                               f'Storyboard.TargetName="{name}">{_window(lo, hi)}\n\t\t\t</DoubleAnimationUsingKeyFrames>')
         boards.append('\t\t<Storyboard x:Key="Gear Pictures">\n' + "\n".join(animations) + "\n\t\t</Storyboard>")

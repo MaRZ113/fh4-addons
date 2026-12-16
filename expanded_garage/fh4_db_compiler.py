@@ -491,7 +491,7 @@ def compile_vehicle(graph, vehicle, locale, tires, dynamics, buckets, families, 
         own_motor = insert("Data_Motor", car_id, motor, {"MediaName": alias, "TorqueCurveFullThrottleID": curve_key.value},
                            "Own FM4-derived electric motor", (engine_config, curve_key))
         owners["motorid"] = own_motor
-    contract = NativeCarSceneContract(vehicle.ir, body_id)
+    contract = NativeCarSceneContract(vehicle.ir, body_id, vehicle.root)
     variant_tables = {family.table for family in FAMILIES}
     variant_keys = {(part.family.table, part.source_key) for part in contract.parts}
     modelled_keys = {(part.family.table, part.source_key) for part in contract.parts if part.components}

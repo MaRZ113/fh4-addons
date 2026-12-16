@@ -324,7 +324,16 @@ def parameter_remap(ticks, label):
     max_input = ticks[-1][0]*factor
     values = [(round(v*factor/max_input*65535),round(p*65535)) for v,p in ticks]
     if values[0][0] > 0:
-        values.insert(0,(0,values[0][1]))
+        # A sparse dial may omit its rest mark: CHE_CobaltSS_10 reads 40 mph at 25 % of the sweep and 90 mph at 56 %,
+        # 1000 RPM at 12.5 % and 4000 RPM at 49.5 %. Holding the first measured pose below it froze the needles at
+        # 40 mph and 1000 RPM (owner, fixes16). Speed and tach run on along the dial's first interval to zero
+        # (0.2 % on both Cobalt dials), clamped to the sweep; fuel and the others hold as before.
+        # EXPANDED_GARAGE_GAUGE_ZERO=hold: as before.
+        first = values[0][1]
+        if label in ("speed", "tach") and os.environ.get("EXPANDED_GARAGE_GAUGE_ZERO") != "hold":
+            (x0, y0), (x1, y1) = values[0], values[1]
+            first = round(min(max(y0 - (y1 - y0) / (x1 - x0) * x0, 0), y0)) if x1 > x0 else y0
+        values.insert(0, (0, first))
     return max_input, values
 
 

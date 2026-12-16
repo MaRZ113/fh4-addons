@@ -33,6 +33,17 @@ LIVERY_DIFFUSE = 0xBCAB0B74
 LIVERY_MASK = 0xDDB62493
 LENS_TINT = 0x1925d9bf  # gls_colored tint colour (library red 0.305, 0.003, 0.001)
 LENS_TINT_PEAK = 0.305
+# Native amber lenses (gls_colored ls_amber/ls_colored over 649 MatIs of the stock cars) peak at 1.0, median
+# (1.0, 0.223, 0.0); the library red 0.305 made FM amber lenses ~3x darker than stock and the indicator behind
+# them read as dark glass (owner, fixes16: TZ3, Virage, Cayman R, Saab 99, NSX '05).
+# EXPANDED_GARAGE_AMBER_LENS_PEAK=0.305: as before.
+AMBER_LENS_TINT_PEAK = float(os.environ.get("EXPANDED_GARAGE_AMBER_LENS_PEAK", "1.0"))
+
+
+def lens_peak(label):
+    """Linear peak of a tinted lens's transmission: native amber for amber lenses, the library red otherwise."""
+    from .fh4_material_contract import canonical
+    return AMBER_LENS_TINT_PEAK if canonical(label.casefold()) == "detail_glass_amber" else LENS_TINT_PEAK
 STICKER_GLOSS = 0.9
 RIM_LAYER_GLOSS = 0.5   # the layer's own sheen over the painted rim
 GRILLE_SOURCES = {"grille1": "/shared/grille1_alpha.xds", "grille2": "/shared/grille2_alpha.xds",
@@ -274,7 +285,11 @@ class Textures:
         from .fh4_presentation import swatch_bc7
         image = pixels.copy()
         mask = None
-        if role == "opac":
+        if role == "opac_art":
+            # Coverage is linear. A middle grey read from an sRGB map only
+            # covers ~21%, eroding the fine strokes on FM2 sponsor decals.
+            mask = pixels[..., 3].astype(np.float32) / 255
+        elif role == "opac":
             image[..., :3] = pixels[..., 3:4]
         elif role in ("opac_vary", "opac_fixed"):
             weight = self.vary_weight(suffix)
@@ -587,7 +602,7 @@ def lens_tints(grouped, textures):
                 if weight > 0 and total.max() > 1e-6:
                     colour = total / weight
                     tints[(kind, component.casefold(), label)] = tuple(float(round(c, 4)) for c in
-                                                                      colour * (LENS_TINT_PEAK / colour.max()))
+                                                                      colour * (lens_peak(label) / colour.max()))
     return tints
 
 
@@ -1004,8 +1019,10 @@ def parameters(root, ir, alias, library, grouped):
             split = textures.varying(suffix) is not None
             if split and not fh4_stripe_masks.legacy():
                 diffuse = textures.swatch(suffix, "art")
-            out[key] = badge_parameters(library, diffuse, textures.swatch(
-                suffix, "opac_fixed" if split else "opac"), STICKER_GLOSS)
+            mask_role = "opac_fixed" if split else "opac"
+            if not split and ir["vehicle"]["source_game"] == "fm2" and not fh4_stripe_masks.legacy():
+                mask_role = "opac_art"
+            out[key] = badge_parameters(library, diffuse, textures.swatch(suffix, mask_role), STICKER_GLOSS)
         elif library_member == EXTERIOR_STICKER:
             out[key] = badge_parameters(library, diffuse, textures.swatch(suffix, "opac"), STICKER_GLOSS)
         elif library_member == COCKPIT_ATLAS_MATERIAL:
@@ -1213,6 +1230,52 @@ def _lamp_texels(draw, pixels, samples=6):
                   np.clip((points[:, 0] * width).astype(int), 0, width - 1), :3]
 
 
+THIN_LAMP_TEXELS = 40      # a textured lamp section this many texels tall (or wide) or less is a strip
+THIN_LAMP_ASPECT = 8       # ... and this many times longer than it is tall
+
+
+def smooth_thin_lamps(pixels, strips, others):
+    """`pixels` with each thin lamp strip's texel rectangle low-passed (median 3, then Gaussian 1 texel), its mean
+    colour kept; texels another draw samples are left alone.
+
+    The POR_CaymanS_06 trunk stop (8 triangles, 640 x 32 texels of lights_LOD0) is a photo with block noise and
+    fine ribs: at its size on screen it shimmered (owner, fixes16). EXPANDED_GARAGE_THIN_LAMP_FILTER=off: as before."""
+    from scipy import ndimage
+    if not strips or os.environ.get("EXPANDED_GARAGE_THIN_LAMP_FILTER") == "off":
+        return pixels
+    height, width = pixels.shape[:2]
+    used = np.zeros((height, width), bool)
+    for draw in others:
+        uv = _lamp_uv(draw) % 1
+        used[np.clip((uv[:, 1] * height).astype(int), 0, height - 1),
+             np.clip((uv[:, 0] * width).astype(int), 0, width - 1)] = True
+    out = pixels.copy()
+    for draw in strips:
+        uv = draw.uv0[draw.indices.ravel()] % 1
+        x0, x1 = int(uv[:, 0].min() * width), int(np.ceil(uv[:, 0].max() * width))
+        y0, y1 = int(uv[:, 1].min() * height), int(np.ceil(uv[:, 1].max() * height))
+        block = pixels[y0:y1, x0:x1, :3].astype(np.float32)
+        smooth = ndimage.gaussian_filter(ndimage.median_filter(block, size=(3, 3, 1)), sigma=(1, 1, 0))
+        smooth += block.mean(axis=(0, 1)) - smooth.mean(axis=(0, 1))
+        free = ~used[y0:y1, x0:x1]
+        target = out[y0:y1, x0:x1, :3]
+        target[free] = np.round(np.clip(smooth, 0, 255))[free].astype(np.uint8)
+    return out
+
+
+def _lamp_uv(draw, samples=6):
+    steps = [(i / samples, j / samples) for i in range(samples + 1) for j in range(samples + 1 - i)]
+    uv = draw.uv0[draw.indices]
+    return np.concatenate([uv[:, 0] * (1 - a - b) + uv[:, 1] * a + uv[:, 2] * b for a, b in steps])
+
+
+def thin_lamp_strip(draw, pixels):
+    height, width = pixels.shape[:2]
+    uv = draw.uv0[draw.indices.ravel()] % 1
+    w, h = np.ptp(uv[:, 0]) * width, np.ptp(uv[:, 1]) * height
+    return min(w, h) <= THIN_LAMP_TEXELS and max(w, h) >= THIN_LAMP_ASPECT * max(min(w, h), 1)
+
+
 def textured_lamps(root, ir, alias, grouped, car_parameters, library):
     """Rear lamp faces with the FM4 lamp atlas as their surface (lbk_ch1_custom), in place of one flat colour.
 
@@ -1249,6 +1312,23 @@ def textured_lamps(root, ir, alias, grouped, car_parameters, library):
     red_covered = red_lens_components(grouped, textures)
     version = tuple(version)
     surfaces, payloads, out = {}, {}, {}
+    # Thin textured strips are smoothed in the surface and glow they bake from (smooth_thin_lamps); the spread that
+    # decides whether a face is textured still reads the source texels.
+    source_atlases = dict(atlases)
+    for far in (False, True):
+        if atlases[far] is None:
+            continue
+        lamp_draws = [(component, d) for component, draws in grouped.get("exterior", {}).items() for d in draws
+                      if (d.lod > 0) == far and len(d.indices)]
+        strips = [d for _, d in lamp_draws if not d.transparent and d.target_material.lower() == fh4_model.LAMP_MATERIAL
+                  and fh4_model.LAMP_FUNCTIONS.get(canonical(d.source_material), (None,))[0] in LAMP_DETAIL_FUNCTIONS
+                  and float(d.positions[:, 2].mean()) < 0 and thin_lamp_strip(d, atlases[far])]
+        others = [d for component, d in lamp_draws if not any(d is x for x in strips)
+                  and (atlas_source(d.source_material.casefold(), "exterior", component) == "lights"
+                       or d.target_material.lower() == fh4_model.LAMP_MATERIAL)]
+        atlases[far] = smooth_thin_lamps(atlases[far], strips, others)
+        report.setdefault("thin_strips", []).extend(
+            {"far": far, "label": d.source_material, "triangles": len(d.indices)} for d in strips)
     for component, draws in grouped.get("exterior", {}).items():
         chosen = {}
         for index, draw in enumerate(draws):
@@ -1260,7 +1340,7 @@ def textured_lamps(root, ir, alias, grouped, car_parameters, library):
             chosen.setdefault((draw.source_material, draw.lod > 0), []).append(index)
         for (label, far), indices in sorted(chosen.items()):
             pixels = atlases[far]
-            texels = np.concatenate([_lamp_texels(draws[i], pixels) for i in indices]).astype(np.float64)
+            texels = np.concatenate([_lamp_texels(draws[i], source_atlases[far]) for i in indices]).astype(np.float64)
             spread = float(texels.std(axis=0).max())
             entry = {"component": component, "label": label, "far": far, "spread": round(spread, 2),
                      "triangles": int(sum(len(draws[i].indices) for i in indices))}
@@ -1388,7 +1468,7 @@ def textured_lenses(root, ir, alias, grouped, library):
         means[role, far] = ((np.concatenate(parts) / 255) ** 2.2).mean(axis=0)
         linear = (np.concatenate(parts) / 255) ** 2.2
         scales[role, far] = (CLEAR_LENS_PEAK / max(float(np.percentile(linear.max(axis=1), 90)), 1e-3) if clear else
-                             LENS_TINT_PEAK / max(float(linear.mean(axis=0).max()), 1e-3))
+                             lens_peak(role) / max(float(linear.mean(axis=0).max()), 1e-3))
     for component, draws, label, far, indices, texels, entry in groups:
         pixels = atlases[far]
         scale = scales[canonical_role(label), far]
@@ -1449,6 +1529,62 @@ PAINT_AREA_TEXEL = 250    # sRGB, each channel
 # Other texels a component may sample and still take the paint colour: near black (POR_CaymanS_06 a_pillar: the
 # white housings beside 21/21/21 trim), indistinguishable from FM3's PaintColor 0.
 PAINT_AREA_DARK = 40
+
+
+EMPTY_ATLAS_SHARE = 0.95   # samples of a part that must agree for empty_atlas_parameters
+
+
+def _atlas_samples(draws, pixels, samples=4):
+    """RGBA texels under the triangles of `draws` (barycentric grid, corners pulled 10% inward)."""
+    height, width = pixels.shape[:2]
+    steps = [(i / samples, j / samples) for i in range(samples + 1) for j in range(samples + 1 - i)]
+    out = []
+    for d in draws:
+        uv = d.uv0[d.indices] % 1
+        mid = uv.mean(axis=1, keepdims=True)
+        uv = mid + 0.9 * (uv - mid)
+        points = np.concatenate([uv[:, 0] * (1 - a - b) + uv[:, 1] * a + uv[:, 2] * b for a, b in steps])
+        out.append(pixels[np.clip((points[:, 1] * height).astype(int), 0, height - 1),
+                          np.clip((points[:, 0] * width).astype(int), 0, width - 1)])
+    return np.concatenate(out) if out else np.zeros((0, 4), np.uint8)
+
+
+def empty_atlas_parameters(root, ir, alias, grouped, parameters, views):
+    """{(kind, component): {(label, member): (version, MTPR)}}: wiper parts whose LOD0 body-atlas texels are the
+    empty white (255/255/255, alpha 0) while the far atlas holds an opaque dark colour at the same UVs, as that
+    far colour with the texture branch off, on the near LOD only.
+
+    FM4 ACU_NSX_97 wiperl/wiperr plastic2 sample 255/255/255/0 on nodamage_LOD0 and 2/4/2/255 on nodamage at every
+    vertex: the arms and blades read white in FH4 (owner, fixes16). `views`: {wiper model: the part it is drawn as}.
+    Other parts and the rest of plastic2 keep the atlas. EXPANDED_GARAGE_WIPER_EMPTY_ATLAS=atlas: as before."""
+    if not views or os.environ.get("EXPANDED_GARAGE_WIPER_EMPTY_ATLAS") == "atlas":
+        return {}
+    textures = Textures(root, ir, alias)
+    out = {}
+    for kind, components in grouped.items():
+        for component, draws in components.items():
+            if component not in views:
+                continue
+            for label, member in {(d.source_material, d.target_material) for d in draws if d.lod == 0}:
+                key = (label, member)
+                source = atlas_source(label, kind, views[component])
+                if key not in parameters or source != "body" or member != EXTERIOR_ATLAS_PLASTIC + ".materialbin":
+                    continue
+                near, far = (textures.pixels(s) for s in ATLASES[source])
+                chosen = [d for d in draws if d.source_material == label and d.lod == 0 and len(d.indices)]
+                if near is None or far is None or not chosen:
+                    continue
+                a, b = _atlas_samples(chosen, near), _atlas_samples(chosen, far)
+                empty = (a[:, 3] < 16) & np.all(a[:, :3] >= PAINT_AREA_TEXEL - 10, axis=1)
+                dark = (b[:, 3] > 240) & (b[:, :3].max(axis=1) <= 64)
+                if empty.mean() < EMPTY_ATLAS_SHARE or dark.mean() < EMPTY_ATLAS_SHARE:
+                    continue
+                colour = srgb_to_linear(np.median(b[dark, :3], axis=0) / 255)
+                version, block = parameters[key]
+                block = fh4_mtpr.patch(block, {"CH1DiffColTextureSwitchBool": 0,
+                                               "DiffuseColorGroupColorParam": (*map(float, colour), 1.0)}, version)
+                out.setdefault((kind, component.casefold()), {})[key] = (version, block)
+    return out
 
 
 def paint_area_parameters(root, ir, alias, grouped, parameters, views=None):

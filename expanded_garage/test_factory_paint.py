@@ -3,6 +3,47 @@ import unittest
 from . import fh4_paint
 
 
+class FleetPaintRegressionTests(unittest.TestCase):
+    def test_unpigmented_chrome_is_never_a_red_match(self):
+        for stem in ("chromesatin", "chrometrim", "chromemirror"):
+            self.assertFalse(fh4_paint.paint(f"carcolors/{stem}.materialbin"))
+        self.assertTrue(fh4_paint.paint("carcolors/chromeorangemet.materialbin"))
+        member = fh4_paint.nearest_material((196, 0, 11), False, set(fh4_paint.palette()))
+        red, green, blue = fh4_paint.palette()[member]["rgb"]
+        self.assertGreater(red, max(green, blue) + 90)
+
+    def test_fm4_exceptions_follow_sequence_not_the_shared_atlas(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from . import fh1_effects, fh4_db_compiler
+        ir = {"vehicle": {"source_game": "fm4"}}
+        panels = {"body": [SimpleNamespace(source_material="stripe_badge")]}
+        rows = [{"record": {"Sequence": i, "HasStripe": bool(rgb), "ColorStripe": rgb}}
+                for i, rgb in ((3, 0), (2, 0xffffff), (1, 0x2b3889))]
+        with patch.object(fh4_db_compiler, "Source") as source:
+            source.return_value.raw_records.return_value = rows
+            self.assertEqual(fh1_effects.authored_stripes(None, ir, panels),
+                             {1: (43, 56, 137), 2: (255, 255, 255)})
+            self.assertEqual(fh1_effects.stripe_atlases(None, ir), [])
+            source.return_value.raw_records.assert_called_once()
+            ir["vehicle"]["source_game"] = "fm2"
+            self.assertIsNone(fh1_effects.authored_stripes(None, ir, panels))
+
+    def test_fm2_keeps_the_entire_fixed_art_alpha(self):
+        import numpy as np
+        from . import fh4, fh4_source_atlas, fh4_stripe_masks
+        ir = {"vehicle": {"source_game": "fm2", "media_name": "test_fixed_art"}}
+        self.assertIsNone(fh4.single_atlas_tone(None, ir, {}))
+        images = fh4_source_atlas.Textures(None, ir, "test_fixed_art")
+        pixels = np.zeros((8, 8, 4), np.uint8)
+        pixels[2:6, 2:6, 3] = 128
+        images.decoded["/nodamage.xds"] = pixels
+        images.swatch("/nodamage.xds", "opac_art")
+        _, _, fmt, chain = fh4_stripe_masks.read_swatch(next(iter(images.payloads.values())))
+        self.assertEqual(fmt, 3)
+        np.testing.assert_array_equal(chain[0], pixels[..., 3])
+
+
 class RelativePaintScaleTests(unittest.TestCase):
     def setUp(self):
         self.available = set(fh4_paint.palette())

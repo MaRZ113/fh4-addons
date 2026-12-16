@@ -257,6 +257,10 @@ def surface_binding(label, component_kind="", component=""):
     def bind(member, purpose=MaterialUse.VISIBILITY, alpha=False, fidelity="shared_base", resolved=True,
              compatibility="native_shared_binding"):
         return SurfaceBinding(member+".materialbin", purpose, alpha, resolved, fidelity, compatibility)
+    if component_kind == "brake" and name.startswith("rotor_"):
+        from .fh4_rotor import MEMBERS
+        if "brakes/" + name + ".materialbin" in MEMBERS.values():
+            return bind("brakes/" + name, MaterialUse.RUNTIME, fidelity="native_rotor")
     if atlas_source(label, component_kind, component) == "cabin_badge":
         # FM4 cabin `badge` (base x env, no normal map) reads as a raised outline: the RUF horn-pad logo is
         # the pad colour with a light rim (owner, visual-53: a solid grey decal with the opaque atlas shader).

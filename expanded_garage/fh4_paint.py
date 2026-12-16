@@ -35,7 +35,10 @@ def finish(member):
 
 
 PAINT_FOLDERS = ("carcolors/", "carcolors_pbc/")
-NOT_PAINT = ("carbon", "liver", "matt")
+# Untinted chrome presets have no PAINT_COLOR. Their palette RGB can be the
+# other tone of a car (chromesatin and chrometrim both claim 188/1/18).
+# ChromeOrangeMet and ChromeSilverMet are real pigmented paints.
+NOT_PAINT = ("carbon", "liver", "matt", "chromesatin.", "chrometrim.", "chromemirror.")
 
 
 def paint(member):

@@ -348,7 +348,10 @@ def pack_streams(draw):
     source_detail = os.environ.get("EXPANDED_GARAGE_DETAIL_UV") == "source" or glass or decal
     detail = draw.uv1 if source_detail else detail_uv(p, n, draw.uv1, draw.target_material)
     channels = [draw.uv0, detail]
-    if glass:
+    if draw.target_material.casefold().startswith("brakes/rotor_"):
+        # Native rotor shader samples RotorGlow through TEXCOORD3, independently of livery settings.
+        channels = [draw.uv0, draw.uv1, draw.uv2 if draw.uv2 is not None else np.zeros_like(draw.uv0), draw.uv0]
+    elif glass:
         # Glass-family shaders (also the opaque blackglass frit) read wiper/dirt masks through TEXCOORD2-3:
         # the pane in 0..1 and a small atlas window. The livery atlas there smeared dirt over the frit and
         # made it look matte (owner, visual-35).

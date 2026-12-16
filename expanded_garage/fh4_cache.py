@@ -5,7 +5,9 @@ A key is the SHA-256 of the step name, the source text of the modules that compu
 its entries by itself; the output is byte-identical to an uncached run.
 
 Location: EXPANDED_GARAGE_CACHE (a directory), default %LOCALAPPDATA%/expanded-garage/cache (or
-~/.cache/expanded-garage). EXPANDED_GARAGE_CACHE=off disables it.
+~/.cache/expanded-garage). EXPANDED_GARAGE_CACHE=off disables it. EXPANDED_GARAGE_CACHE_FALLBACK lists further
+directories (os.pathsep-separated) that are only read: a probe or fix build reuses a warm fleet cache without
+writing into it.
 """
 
 import hashlib
@@ -25,6 +27,11 @@ def directory():
         return Path(setting)
     base = os.environ.get("LOCALAPPDATA")
     return (Path(base) if base else Path.home() / ".cache") / "expanded-garage" / "cache"
+
+
+def fallbacks():
+    setting = os.environ.get("EXPANDED_GARAGE_CACHE_FALLBACK", "")
+    return [Path(p) for p in setting.split(os.pathsep) if p]
 
 
 @lru_cache(maxsize=None)
@@ -65,9 +72,13 @@ def cached_bytes(step, modules, inputs, compute):
     root = directory()
     if root is None:
         return compute()
-    path = root / step / (key(step, modules, *inputs) + ".bin")
+    name = key(step, modules, *inputs) + ".bin"
+    path = root / step / name
     if path.is_file():
         return path.read_bytes()
+    for other in fallbacks():
+        if (other / step / name).is_file():
+            return (other / step / name).read_bytes()
     data = bytes(compute())
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(f".{os.getpid()}.tmp")

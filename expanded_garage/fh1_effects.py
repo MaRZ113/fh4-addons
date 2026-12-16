@@ -8,9 +8,10 @@ from . import fh4_cache, fh4_dirt, fh4_source_atlas
 
 
 def stripe_rows(root, ir):
-    """FH1 Combo_Colors_Exceptions rows with HasStripe=1 from the source GameDB snapshot ({} elsewhere).
+    """FH1 or FM4 Combo_Colors_Exceptions rows with HasStripe=1 from the source GameDB snapshot ({} elsewhere).
     EXPANDED_GARAGE_FH1_STRIPES=estimate: none (texel estimate as before)."""
-    if ir["vehicle"]["source_game"] != "fh1" or os.environ.get("EXPANDED_GARAGE_FH1_STRIPES") == "estimate":
+    game = ir["vehicle"]["source_game"]
+    if game not in ("fh1", "fm4") or os.environ.get(f"EXPANDED_GARAGE_{game.upper()}_STRIPES") == "estimate":
         return {}
     from .fh4_db_compiler import Source
     source = Source(root, ir)
@@ -20,6 +21,8 @@ def stripe_rows(root, ir):
 
 def stripe_atlases(root, ir):
     """Atlas stems (nodamageblack, ...) of the colours that carry an FH1 stripe."""
+    if ir["vehicle"]["source_game"] != "fh1":
+        return []  # Only FH1 merges variant alpha into the base mask.
     striped = stripe_rows(root, ir)
     colors = ir["sections"]["physics"]["data"]["tables"].get("Combo_Colors", [])
     stems = {str(c["record"].get("BaseTexture") or "").casefold().rsplit(".", 1)[0]
@@ -28,7 +31,7 @@ def stripe_atlases(root, ir):
 
 
 def authored_stripes(root, ir, exterior):
-    """{Sequence: sRGB} of the FH1 authored stripe colours, when the car has stripe overlays to show them; None when
+    """{Sequence: sRGB} of the authored stripe colours, when the car has stripe overlays to show them; None when
     the source has no stripe table (other games, or EXPANDED_GARAGE_FH1_STRIPES=estimate)."""
     striped = stripe_rows(root, ir)
     if not striped:

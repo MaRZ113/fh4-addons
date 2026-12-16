@@ -179,6 +179,18 @@ class WiperPlanTest(unittest.TestCase):
         self.assertAlmostEqual(float(ramps[0, 0, rig["channel"]]), 0.0, places=3)
         self.assertAlmostEqual(float(ramps[0, 1, rig["channel"]]), 0.5, places=2)
 
+    def test_pitched_tracks_use_native_granny_lookup_order(self):
+        from .fh4_granny_animation import animation_clip, verify_clip_tracks
+        rigs, _ = self.rig(grouped_of(wiper(-0.6) + wiper(-0.05)))
+        for rig in rigs.values():
+            rig.update(blade_model="blade", joint=rig["blade_centre"], blade_keys=rig["keys"])
+        tracks, scalars = fh4_wiper.clip(rigs)
+        blob = animation_clip("wiperFront", *tracks[0], tracks=tracks[1:], scalars=scalars,
+                              duration=fh4_wiper.WIPER_CLIP_SECONDS)
+        actual = verify_clip_tracks(blob, "wiperFront", cycle=True)
+        self.assertEqual([name for name, _ in actual],
+                         ["boneWiperBladeL", "boneWiperBladeR", "boneWiperL", "boneWiperR"])
+
     def test_clip_carries_every_arm_and_the_scalar(self):
         g = grouped_of(wiper(-0.6) + wiper(-0.05))
         rigs, _ = self.rig(g)

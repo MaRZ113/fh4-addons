@@ -45,8 +45,50 @@ class Part:
     label: int
 
 
+def exhaust_pipes(draws):
+    """Islands of chrome LOD0 `draws` shaped as a tail pipe: a tube along the car's length (X and Y extents within
+    0.2 m, Z extent at least 2 cm) whose normals turn all round it (6 of 8 directions among those at least 0.4
+    across Z; the M20b race tips, flared and cut at an angle, have 37 and 59 % within 53 degrees of across).
+    Chrome mouldings are strips facing one or two ways and fail."""
+    import numpy as np
+    from .fh4 import welded_sections
+    found = []
+    for d in draws:
+        if d.lod != 0 or d.source_material.casefold() != "chrome" or not len(d.indices):
+            continue
+        island = welded_sections(d)
+        tri = d.indices.reshape(-1, 3)
+        for label in np.unique(island):
+            vertices = np.unique(tri[island == label])
+            p = d.positions[vertices].astype(np.float64)
+            n = d.normals[vertices].astype(np.float64)
+            n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+            extent = np.ptp(p, axis=0)
+            across = np.hypot(n[:, 0], n[:, 1]) >= 0.4
+            directions = np.unique(np.floor((np.arctan2(n[across, 1], n[across, 0]) + np.pi) / (np.pi / 4)).astype(int) % 8)
+            if max(extent[0], extent[1]) <= 0.2 and extent[2] >= 0.02 and len(directions) >= 6:
+                found.append((d.name, int((island == label).sum()), p.mean(axis=0).round(3).tolist()))
+    return found
+
+
+def race_bumper_pipes(root, ir, component="bumperrrace"):
+    """exhaust_pipes of the source's race rear bumper (its exterior LOD0 draws), [] without geometry."""
+    if root is None:
+        return []
+    from .fh4 import load_draws
+    out = []
+    for source in ir["sections"]["geometry"]["data"]["models"]:
+        if not source["role"].startswith("exterior") or not any(
+                c["name"].casefold() == component for c in source["components"]):
+            continue
+        draws = [d for section, d in load_draws(root, source, source_game=ir["vehicle"]["source_game"])
+                 if section.casefold() == component]
+        out += exhaust_pipes(draws)
+    return out
+
+
 class NativeCarSceneContract:
-    def __init__(self, ir, body_id):
+    def __init__(self, ir, body_id, root=None):
         self.parts = []
         self.unresolved = []
         self.reserved_components = set()
@@ -55,6 +97,22 @@ class NativeCarSceneContract:
         exterior = {c["name"].casefold() for m in models if m["role"].startswith("exterior")
                     for c in m["components"] if any(0 <= d["lod"] <= 5 for d in c["draws"])}
         tables = ir["sections"]["physics"]["data"]["tables"]
+        # Single unlettered stock tips are shared by every rear bumper (508 of 585 FM4 stock `exhaust` tips have no
+        # bumper of their own). SUB_ImprezaTommyKairaM20b_98's race bumper carries its own pipes (bumperRrace: a
+        # 112-triangle chrome tube at x -0.56..-0.42 m, the stock tip at -0.40..-0.31): the stock tip stayed under
+        # it, a second exhaust (owner, fixes16). With a race bumper whose chrome holds a tail-pipe tube
+        # (exhaust_pipes: geometry, not a triangle count, so chrome mouldings do not count) the stock bumper owns
+        # the unlettered tips. EXPANDED_GARAGE_RACE_PIPES=off: shared as before.
+        bumper_rows = tables.get(REAR_BUMPER, ())
+        self.race_pipes = []
+        # Component ownership is unique, so this holds only where the stock and the race bumper are the only rows.
+        race_rows = [x for x in bumper_rows if str(x["record"].get("PartsStringId")) == "54"]
+        if ("exhaust" in exterior and "bumperrrace" in exterior and len(bumper_rows) == 2 and len(race_rows) == 1
+                and any(x["record"]["IsStock"] for x in bumper_rows)
+                and not any(n.startswith("exhaust") and n != "exhaust" for n in exterior)
+                and os.environ.get("EXPANDED_GARAGE_RACE_PIPES") != "off"):
+            self.race_pipes = race_bumper_pipes(root, ir)
+        replaces_exhaust = bool(self.race_pipes)
         for family in FAMILIES:
             candidates = {prefix + suffix for prefix in family.prefixes
                           for suffix in (*"abcdefghijklmnopqrstuvwxyz", "race")}
@@ -88,6 +146,8 @@ class NativeCarSceneContract:
                     # bumperRe: 508 of 585 stock `a` tips and 74 of 84 others have their bumper); drawn always,
                     # the variant tips doubled the stock ones (owner, 2026-12-08).
                     tips = tuple(prefix + suffix for prefix in EXHAUST_PREFIXES if prefix + suffix in exterior)
+                    if replaces_exhaust and row["IsStock"]:
+                        tips += ("exhaust",)
                     components += tips
                     self.reserved_components.update(tips)
                 if not components and not row["IsStock"]:

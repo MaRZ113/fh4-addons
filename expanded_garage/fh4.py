@@ -943,6 +943,111 @@ def surface_samples(draws, low, high, step=BODY_SHELL_STEP_M):
     return np.concatenate(points), np.concatenate(normals)
 
 
+CABIN_DECALS = ("badge", "emblem")
+CABIN_DECAL_REACH_M = 0.002     # a cabin decal point to the exterior decal surface
+CABIN_DECAL_SHARE = 0.8         # area share of an island on the exterior decal to move the island
+
+
+def cabin_badge_split(draws, decals):
+    """(copies, rest): whole islands of a cockpit part's translucent decals (badge, emblem) that repeat exterior
+    decals, apart from the others. A triangle lies on the exterior when its centre and three inner points are within
+    CABIN_DECAL_REACH_M of an exterior decal facing the same way; an island moves when CABIN_DECAL_SHARE of its area
+    does, else it stays whole (a sticker is never cut).
+
+    HON_HPDRallyFit_10 a_pillar `badge` repeats bodylivery race_livery_badge (62 crossing pairs, 247 centres within
+    2 mm) and its `emblem` 52 of 52 exterior emblem triangles: the right-hand sticker showed twice in the showroom
+    (owner, fixes16). A centre test alone claimed 419 of 453 badge triangles. EXPANDED_GARAGE_CABIN_DECALS=off."""
+    from scipy.spatial import cKDTree
+    if os.environ.get("EXPANDED_GARAGE_CABIN_DECALS") == "off" or not decals:
+        return [], draws
+    candidates = [d for d in draws if d.lod == 0 and d.source_material.casefold() in CABIN_DECALS and len(d.indices)]
+    if not candidates:
+        return [], draws
+    p = np.concatenate([d.positions for d in candidates])
+    points, normals = surface_samples(decals, p.min(0) - .01, p.max(0) + .01, step=.001)
+    if not len(points):
+        return [], draws
+    tree = cKDTree(points)
+    shell, rest = [], []
+    for d in draws:
+        if not any(d is c for c in candidates):
+            rest.append(d)
+            continue
+        t = d.positions[d.indices].astype(np.float64)
+        n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        area = np.linalg.norm(n, axis=1)
+        n = n / np.maximum(area, 1e-12)[:, None]
+        centre = t.mean(1)
+        probes = np.stack([centre] + [(centre + t[:, k]) / 2 for k in range(3)], axis=1).reshape(-1, 3)
+        distance, nearest = tree.query(probes, k=min(16, len(points)), distance_upper_bound=CABIN_DECAL_REACH_M)
+        found = nearest < len(points)
+        facing = np.einsum("ikj,ij->ik", normals[np.where(found, nearest, 0)], np.repeat(n, 4, axis=0))
+        ok = (found & (facing > BODY_SHELL_FACING)).any(axis=1).reshape(-1, 4).all(axis=1)
+        island = welded_sections(d)
+        hit = np.zeros(len(t), bool)
+        for label in np.unique(island):
+            member = island == label
+            if area[member & ok].sum() >= CABIN_DECAL_SHARE * max(area[member].sum(), 1e-12):
+                hit |= member
+        for group, mask in ((shell, hit), (rest, ~hit)):
+            if mask.any():
+                group.append(subset_draw(d, mask))
+    return shell, rest
+
+
+EXACT_COPY_M = 0.0003   # vertex to vertex of an exterior triangle repeating a cabin one (quantisation included)
+
+
+def exact_copies(tri, normal, reference):
+    """Bool per triangle of `tri` (n, 3, 3): every corner within EXACT_COPY_M of a corner of one `reference`
+    triangle and each of those corners matched, in any order, facing the same way.
+
+    The sampled test left exact repeats in the cabin copy: CHE_CamaroZ28_69 a_pillar 5 body and 2 chrome
+    triangles over the hood stripe (they showed through a custom paint, owner fixes16), ALF_ZagatoTZ3Stradale_12
+    14 body, 24 plastic2, 11 frame, HON_HPDRallyFit_10 28 body and 25 plastic2. EXPANDED_GARAGE_SHELL_EXACT=off."""
+    from scipy.spatial import cKDTree
+    out = np.zeros(len(tri), bool)
+    if not len(reference) or not len(tri) or os.environ.get("EXPANDED_GARAGE_SHELL_EXACT") == "off":
+        return out
+    centres = reference.mean(axis=1)
+    rn = np.cross(reference[:, 1] - reference[:, 0], reference[:, 2] - reference[:, 0])
+    rn /= np.maximum(np.linalg.norm(rn, axis=1, keepdims=True), 1e-12)
+    k = min(8, len(centres))
+    dist, near = cKDTree(centres).query(tri.mean(axis=1), k=k, distance_upper_bound=4 * EXACT_COPY_M)
+    near = near.reshape(len(tri), -1)
+    for column in range(near.shape[1]):
+        j = near[:, column]
+        valid = j < len(centres)
+        if not valid.any():
+            continue
+        rows = np.nonzero(valid)[0]
+        ref = reference[j[rows]]
+        d = np.linalg.norm(tri[rows][:, :, None] - ref[:, None], axis=3)            # (m, 3, 3)
+        match = (d.min(axis=2) < EXACT_COPY_M).all(axis=1) & (d.min(axis=1) < EXACT_COPY_M).all(axis=1)
+        facing = np.einsum("nc,nc->n", normal[rows], rn[j[rows]]) > BODY_SHELL_FACING
+        out[rows] |= match & facing
+    return out
+
+
+FRIT_LABELS = ("black_glass", "frit")
+
+
+def frit_crossings(tri, frit):
+    """Bool per cabin triangle crossing an exterior windscreen frit triangle (fh4_lamp_layers.crossings).
+
+    ALF_ZagatoTZ3Stradale_12 a_pillar black runs through glassF black_glass in 40 triangle pairs: dark triangles on
+    the pillar from outside (owner, fixes16). Only the crossing triangles go to the cabin-only copy; the rest of
+    the inner trim stays. EXPANDED_GARAGE_SHELL_FRIT_CROSSING=off."""
+    from . import fh4_lamp_layers
+    out = np.zeros(len(tri), bool)
+    if not len(frit) or not len(tri) or os.environ.get("EXPANDED_GARAGE_SHELL_FRIT_CROSSING") == "off":
+        return out
+    for start in range(0, len(tri), 200):
+        i, _ = fh4_lamp_layers.crossings(tri[start:start + 200], frit)
+        out[start + np.unique(i)] = True
+    return out
+
+
 def body_shell_split(draws, reference, window=False):
     """(coinciding, rest): the opaque LOD0 triangles of a cockpit part lying on an exterior surface that faces the
     same way, apart from the others. A triangle coincides when its centroid and three inner points (halfway to
@@ -971,6 +1076,24 @@ def body_shell_split(draws, reference, window=False):
             points, normals = surface_samples(chosen, low, high)
             trees[material] = (cKDTree(points), normals, len(points)) if len(points) else None
         return trees[material]
+    cached = []
+
+    def reference_triangles():
+        if not cached:
+            chosen = [d.positions[d.indices].astype(np.float64) for d in reference if len(d.indices)]
+            ref = np.concatenate(chosen) if chosen else np.zeros((0, 3, 3))
+            keep = np.all((ref.max(1) >= low) & (ref.min(1) <= high), axis=1)
+            cached.append(ref[keep])
+        return cached[0]
+    frits = []
+
+    def frit_triangles():
+        if not frits:
+            chosen = [d.positions[d.indices].astype(np.float64) for d in reference
+                      if len(d.indices) and d.source_material.casefold().startswith(FRIT_LABELS)]
+            ref = np.concatenate(chosen) if chosen else np.zeros((0, 3, 3))
+            frits.append(ref[np.all((ref.max(1) >= low) & (ref.min(1) <= high), axis=1)])
+        return frits[0]
     shell, rest = [], []
     for draw in draws:
         if draw.lod != 0 or draw.transparent:
@@ -996,6 +1119,9 @@ def body_shell_split(draws, reference, window=False):
         facing = np.einsum("ikj,ij->ik", normals[np.where(found, nearest, 0)], np.repeat(normal, 4, axis=0))
         ok = (found & (facing >= BODY_SHELL_FACING)).any(axis=1).reshape(-1, 4)
         ok = ok[:, 0] if window else ok.all(axis=1)
+        if not window:
+            ok |= exact_copies(tri, normal, reference_triangles())
+            ok |= frit_crossings(tri, frit_triangles())
         hit = ok & (area > 1e-12)
         for part, mask in ((shell, hit), (rest, ~hit)):
             sub = _subset(draw, mask)
@@ -1343,7 +1469,7 @@ def make_models(root, ir, identity, library):
     authored = {corner: points[p].meters for p, corner in systems.CORNER_IDS.items() if p in points}
     bones, corners = WheelTransformCompiler().compile(rows,authored)
     native_rig = NativeRuntimeRigCompiler()
-    contract = NativeCarSceneContract(ir, identity["body_id"])
+    contract = NativeCarSceneContract(ir, identity["body_id"], root)
     geometry = ir["sections"]["geometry"]["data"]
     car_parameters, texture_payloads = gauge_texture_parameters(root, ir, identity["media_name"], library)
     lamp_parameters, lamp_payloads = lamp_texture_parameters(root, ir, identity["media_name"], library)
@@ -1406,6 +1532,27 @@ def make_models(root, ir, identity, library):
                 if kind == "exterior" or key.casefold().startswith(cabin_parts):
                     draws.extend(atlas_stripe_overlays(root, ir, draws, min_share=min_share))
         race_livery_badges(ir, grouped)
+
+    # FM2 words on bumpers are ordinary `badge` decals, not liveryBadge: SEA_5_CupraGT_05 bumperRa's 8 triangles
+    # cross body_2 (10 pairs) and the livery shell (21): the lettering sank into the bumper (owner, fixes16). A badge
+    # that crosses its part's paint shells is lifted off them as the race decals are (decal_clearance); badges that
+    # clear them are left where they are. EXPANDED_GARAGE_FM2_BADGE_LIFT=off: none.
+    if source_game == "fm2" and os.environ.get("EXPANDED_GARAGE_FM2_BADGE_LIFT") != "off":
+        from . import fh4_lamp_layers
+        for key, draws in grouped["exterior"].items():
+            if not key.casefold().startswith("bumper"):
+                continue
+            for i, d in enumerate(draws):
+                if d.source_material.casefold() != "badge" or not len(d.indices):
+                    continue
+                shells = [b for b in draws if b.lod == d.lod and b.source_material.casefold() in ("body", "body_2")]
+                tri = d.positions[d.indices].astype(np.float64)
+                if not shells or not any(len(fh4_lamp_layers.crossings(tri, b.positions[b.indices].astype(np.float64))[0])
+                                         for b in shells):
+                    continue
+                n = d.normals / np.maximum(np.linalg.norm(d.normals, axis=1, keepdims=True), 1e-9)
+                lift = LIVERY_BADGE_LIFT_M + decal_clearance(d, n, shells)
+                draws[i] = replace(d, positions=(d.positions + lift * n).astype(np.float32))
 
     chromatic_clear_lenses(root, ir, grouped)
     # The near exterior windscreen (Xbox 360 sources without an exterior LOD0 glassF): the exterior LOD1 raised to
@@ -1495,11 +1642,13 @@ def make_models(root, ir, identity, library):
     # layer of a lamp moves out along its normals, the layers keep their order. EXPANDED_GARAGE_LAMP_LIFT=0: off.
     lift = float(os.environ.get("EXPANDED_GARAGE_LAMP_LIFT", LAMP_GLASS_LIFT_M))
     if lift:
+        lamps = defaultdict(list)
         for key, draws in grouped["exterior"].items():
-            if re.match(r"glass[lr](hl|tl)$|(head|tail)light[lr]$", key.casefold()):
-                draws[:] = [replace(d, positions=np.asarray(d.positions + d.normals / (np.linalg.norm(
-                    d.normals, axis=1, keepdims=True) + 1e-12) * lift, dtype=np.float32)) if d.transparent else d
-                            for d in draws]
+            m = re.match(r"glass([lr])(hl|tl)$|(head|tail)light([lr])$", key.casefold())
+            if m:
+                lamps[m.group(1) or m.group(4), m.group(2) or m.group(3)[0] + "l"].append(draws)
+        for parts in lamps.values():
+            lift_lamp_glass(parts, lift)
     # Translucent layers of a lamp housing (taillightL detail_glass_clear/red) under its cover glass (glassLTL):
     # as two models FH4 sorted them by distance, and with the cover first the inner lens failed the depth test, so
     # its ribbed texture came and went with the camera angle (owner: FM3 Cayman, 550 GTS). The housing's
@@ -1668,6 +1817,13 @@ def make_models(root, ir, identity, library):
     for part, entries in paint_area.items():
         component_parameters.setdefault(part, {}).update(entries)
     wiper_report["paint_area"] = sorted("/".join(part) for part in paint_area)
+    # FM4 wiper parts on the empty white of the LOD0 atlas (ACU_NSX_97): the far atlas's dark colour.
+    empty_atlas = fh4_source_atlas.empty_atlas_parameters(
+        root, ir, identity["media_name"], grouped, car_parameters,
+        {k: v["view_key"] for k, v in wiper_models.items()})
+    for part, entries in empty_atlas.items():
+        component_parameters.setdefault(part, {}).update(entries)
+    wiper_report["empty_atlas"] = sorted("/".join(part) for part in empty_atlas)
     # FM4 active rear wings (CarAnimationEvents.xml RearWing) on the native active-aero graph.
     from . import fh4_aero
     aero_rigs, aero_conditions, aero_report = fh4_aero.rig_wing(root, ir, grouped)
@@ -1764,6 +1920,9 @@ def make_models(root, ir, identity, library):
                                       and os.environ.get("EXPANDED_GARAGE_BRAKE_TURN") == "off")
                     if not unturned_right:
                         draws, ao_paths[kind,key] = fh4_running_ao.part(aliases,key,role,draws,ao_payloads)
+            if kind == "brake" and role == "rotor" and os.environ.get("EXPANDED_GARAGE_ROTOR_HEAT") != "off":
+                from .fh4_rotor import thermal_faces
+                draws = thermal_faces(draws, key[-2:].upper(), rows, subset_draw)
             if attachment:
                 bone, translation, rotation = attachment.index, attachment.point, attachment.rotation
                 axes = fh4_model.transform(translation,rotation)[:3,:3]
@@ -1881,6 +2040,14 @@ def make_models(root, ir, identity, library):
                         # Window models too: the cabin windscreen's outward frit repeats the exterior's (glassFint
                         # over glassF, otherwise triangulated; .scratch/fh4-cayman-autoshow-audit).
                         shell, draws = body_shell_split(draws, shell_reference, window_part(key))
+                        if key.casefold() == "a_pillar":
+                            decals = [d for v in grouped["exterior"].values() for d in v
+                                      if d.lod == 0 and (d.source_material == RACE_LIVERY_BADGE
+                                                         or d.source_material.casefold() in CABIN_DECALS)]
+                            copies, draws = cabin_badge_split(draws, decals)
+                            shell.extend(copies)
+                            if copies:
+                                wiper_report.setdefault("cabin_decals", {})[key] = sum(len(d.indices) for d in copies)
                         if shell:
                             body_shell[key] = sum(len(d.indices) for d in shell)
                             # What the cabin copy keeps of its own (the POR_CaymanS_06 a_pillar wiper housings).
@@ -1917,7 +2084,11 @@ def make_models(root, ir, identity, library):
                 # and the POR_997GT3RS_07 GT3 RS side stripe vanished on every colour (owner, fix-08).
                 # EXPANDED_GARAGE_FACTORY_STRIPES=fh1: FH1 only, as before.
                 from .fh1_effects import factory_stripes
-                stripes = factory_stripes(root, ir, aliases, grouped["exterior"], colors, strict=False) or None
+                # A single atlas can supply the same mask for distinct secondary paints.
+                # BUG_Veyron_09 has eight authored stripes. Its atlas only shows red.
+                stripes = fh1_effects.authored_stripes(root, ir, grouped["exterior"])
+                if stripes is None:
+                    stripes = factory_stripes(root, ir, aliases, grouped["exterior"], colors, strict=False) or None
             # Race liveries: each colour's slot 2 names exterior_misc/carpaint_livery (KOE_CCGT_08, PEU_207Super2000_07);
             # without it the livery models never drew, in Autoshow or the garage (owner, livery-03).
             livery = race_livery(ir, root) and os.environ.get("EXPANDED_GARAGE_LIVERY_SLOT") != "off"
@@ -2262,6 +2433,77 @@ COVER_ISLAND_SHARE = 0.2
 # broke into reflecting triangles (owner, fix04).
 HEAD_COVER_ISLAND_SHARE = 0.5
 LAMP_GLASS_LIFT_M = 0.002
+LAMP_LAYER_GAP_M = 0.0003      # what a locally separated translucent layer clears the other by
+
+
+def lift_lamp_glass(parts, lift):
+    """Move the translucent layers of one lamp (its housing and cover models, `parts`: their draw lists) `lift` m
+    out along their normals, then separate the translucent triangle pairs that cross after the move, locally
+    (separate_lamp_layers).
+
+    Lifted along its own normals each layer can cross the next: POR_997GT2_08 taillightL detail_glass_red and
+    detail_glass_clear never cross in the source and crossed in 39 triangle pairs after the 2 mm lift, the lens
+    overlapped itself as the camera turned (owner, fixes16). A shared smoothed direction field kept those apart but
+    drove the lens edges into the reflector (59 -> 233 pairs), so only the crossing triangles move.
+    EXPANDED_GARAGE_LAMP_LAYER_SEPARATE=off: the plain lift, as before."""
+    glass = [(p, i) for p, draws in enumerate(parts) for i, d in enumerate(draws) if d.transparent and len(d.positions)]
+    if not glass:
+        return
+    flat = {k: parts[k[0]][k[1]] for k in glass}
+    unit = {k: d.normals / (np.linalg.norm(d.normals, axis=1, keepdims=True) + 1e-12) for k, d in flat.items()}
+    moved = {k: flat[k].positions.astype(np.float64) + unit[k] * lift for k in glass}
+    if os.environ.get("EXPANDED_GARAGE_LAMP_LAYER_SEPARATE") != "off":
+        for lod in sorted({d.lod for d in flat.values()}):
+            chosen = [k for k in glass if flat[k].lod == lod]
+            separate_lamp_layers(flat, {k: moved[k] for k in chosen}, unit, lift)
+    for p, i in glass:
+        parts[p][i] = replace(parts[p][i], positions=np.asarray(moved[p, i], dtype=np.float32))
+
+
+def separate_lamp_layers(draws, moved, unit, lift=LAMP_GLASS_LIFT_M, passes=6):
+    """Resolve crossings between translucent layers after the lift: first the triangles of a crossing pair take
+    the other layer's local lift (both then move alike there, as in the source where they did not cross); pairs
+    the source already crossed have the outer triangle's corners pushed out over the inner face
+    (fh4_lamp_layers.crossings). Only triangles in a crossing pair move."""
+    from . import fh4_lamp_layers
+    order = list(moved)
+    source = {k: moved[k] - unit[k] * lift for k in order}
+    tris = {k: draws[k].indices.reshape(-1, 3) for k in order}
+
+    def pairs():
+        for a_index, a in enumerate(order):
+            for b in order[a_index + 1:]:
+                i, j = fh4_lamp_layers.crossings(moved[a][tris[a]], moved[b][tris[b]])
+                if len(i):
+                    yield a, b, i, j
+    for step in range(passes):
+        found = False
+        for a, b, i, j in list(pairs()):
+            found = True
+            authored = fh4_lamp_layers.crossings(source[a][tris[a][i]], source[b][tris[b][j]])
+            fresh = np.ones(len(i), bool)
+            fresh[np.unique(authored[0])] = False
+            if fresh.any() and step < passes // 2:
+                # The layer with fewer crossing triangles copies the other's displacement there.
+                (x, rows), (y, other) = sorted(((a, i[fresh]), (b, j[fresh])), key=lambda t: len(np.unique(t[1])))
+                shift = (moved[y] - source[y])[tris[y][other]].mean(axis=1)
+                for row, d in zip(rows, shift):
+                    moved[x][tris[x][row]] = source[x][tris[x][row]] + d
+                continue
+            na = unit[a][tris[a][i]].mean(axis=1)
+            offset = np.einsum("nc,nc->n", moved[a][tris[a][i]].mean(axis=1) - moved[b][tris[b][j]].mean(axis=1), na)
+            outer, inner, rows, other = (a, b, i, j) if np.median(offset) >= 0 else (b, a, j, i)
+            for row, o in zip(rows, other):
+                face = moved[inner][tris[inner][o]]
+                plane_n = np.cross(face[1] - face[0], face[2] - face[0])
+                plane_n /= np.linalg.norm(plane_n) + 1e-12
+                plane_n *= np.sign(unit[outer][tris[outer][row]].mean(axis=0) @ plane_n + 1e-12)
+                for v in tris[outer][row]:
+                    side = (moved[outer][v] - face[0]) @ plane_n
+                    if side < LAMP_LAYER_GAP_M:
+                        moved[outer][v] = moved[outer][v] + unit[outer][v] * (LAMP_LAYER_GAP_M - side)
+        if not found:
+            return
 
 
 def lenses_under(draw, lenses, reach, near=0.0015):
@@ -2780,14 +3022,60 @@ def split_turn_lamps(grouped, source_game):
 
 AMBER_LENS_REACH_M = 0.03     # reflector triangle centre to the nearest amber lens triangle centre
 AMBER_LENS_DEPTH_M = 0.004    # how far in front of the lens plane a reflector centre may still lie
+AMBER_SECTION_SHARE = 0.9     # area share of a connected reflector section behind the lens to light all of it
+AMBER_MIRROR_M = 0.005        # mirrored section centre to its counterpart on the other side
+
+
+def welded_sections(draw, step=1e-4):
+    """Connected-section label per triangle: triangles sharing a vertex position (welded to `step` m)."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    _, vertex = np.unique(np.round(draw.positions / step).astype(np.int64), axis=0, return_inverse=True)
+    vertex = vertex.ravel()
+    tri = vertex[draw.indices.reshape(-1, 3)]
+    n, m = len(tri), int(vertex.max()) + 1
+    graph = coo_matrix((np.ones(tri.size), (np.repeat(np.arange(n), 3), tri.ravel() + n)), shape=(n + m, n + m))
+    return connected_components(graph, directed=False)[1][:n]
+
+
+def whole_sections(grouped, picked):
+    """Keep only whole connected reflector sections behind the lens, mirrored on the other side.
+
+    The per-triangle test cut lit triangles out of large smooth reflectors: TOY_Prius_11 130 of 4059 taillight
+    triangles from three sections of 125, 1259 and 2316, BUG_Veyron_09 61 of a 72-triangle repeater, ACU_ForzaNSX_05
+    60 of 393; the cut edges showed as dark triangles with the lamp off (owner, fixes16)."""
+    sections = []
+    for (kind, key, i), hit in picked.items():
+        d = grouped[kind][key][i]
+        label = welded_sections(d)
+        tris = d.positions[d.indices.reshape(-1, 3)].astype(np.float64)
+        area = np.linalg.norm(np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]), axis=1) / 2
+        for section in np.unique(label[hit]):
+            mask = label == section
+            if area[mask & hit].sum() >= AMBER_SECTION_SHARE * max(area[mask].sum(), 1e-12):
+                sections.append(((kind, key, i), mask, d.lod, int(mask.sum()), tris[mask].mean(axis=(0, 1))))
+    out = {}
+    for index, mask, lod, count, centre in sections:
+        mirrored = centre * (-1.0, 1.0, 1.0)
+        if any(l == lod and c == count and np.linalg.norm(x - mirrored) < AMBER_MIRROR_M
+               for _, _, l, c, x in sections):
+            out[index] = out.get(index, np.zeros(len(mask), bool)) | mask
+    # A far LOD alone (ACU_ForzaNSX_05 LOD4-5 caps) would light the indicator only from a distance.
+    near = {(kind, key) for kind, key, i in out if grouped[kind][key][i].lod == 0}
+    return {k: v for k, v in out.items() if grouped[k[0]][k[1]][k[2]].lod == 0 or k[:2] in near}
 
 
 def amber_lens_reflectors(grouped):
     """{(kind, component, draw index): bool per triangle} of `reflector`/`textured_reflector` draws whose
     triangles lie behind an FM `detail_glass_amber` lens of the same LOD. FM2/FM3/FM4 have no turn-lamp technique:
     the indicator is the reflector seen through an amber lens and never lit (115 FM4, 33 FM3, 35 FM2 cars). Native
-    FH4 indicators are lit reflectors with light function 21/20."""
+    FH4 indicators are lit reflectors with light function 21/20.
+    EXPANDED_GARAGE_TURN_INFERRED: strict (default) whole mirrored sections only (whole_sections); off: none, the
+    reflectors keep their material; triangles: every triangle that passes, as before fixes16."""
     from scipy.spatial import cKDTree
+    mode = os.environ.get("EXPANDED_GARAGE_TURN_INFERRED", "strict")
+    if mode == "off":
+        return {}
     lenses = {}
     for kind in ("exterior", "cockpit"):
         for draws in grouped[kind].values():
@@ -2815,7 +3103,7 @@ def amber_lens_reflectors(grouped):
                     hit = (dist < AMBER_LENS_REACH_M) & (depth < AMBER_LENS_DEPTH_M)
                     if hit.any():
                         out[(kind, key, i)] = hit
-    return out
+    return out if mode == "triangles" else whole_sections(grouped, out)
 
 
 def drop_covered_wheel_faces(draws):
@@ -3077,7 +3365,9 @@ def single_atlas_tone(root, ir, grouped):
     EXPANDED_GARAGE_SINGLE_ATLAS_TONE=off: fixed art as in fix14."""
     from . import fh4_source_atlas
     game = ir.get("vehicle", {}).get("source_game")
-    if (game == "fh1" or race_livery(ir, root) or os.environ.get("EXPANDED_GARAGE_SINGLE_ATLAS_TONE") == "off"
+    # FM2 has only nodamage.xds. Splitting off its dominant colour removes it
+    # from the near fixed decal without a corresponding LOD0 stripe or slot 2.
+    if (game in ("fh1", "fm2") or race_livery(ir, root) or os.environ.get("EXPANDED_GARAGE_SINGLE_ATLAS_TONE") == "off"
             or len(fh4_source_atlas.combination_stems(ir)) >= 3):
         return None
     textures = stripe_textures(root, ir)
@@ -3158,6 +3448,9 @@ def atlas_stripe_overlays(root, ir, draws, cache={}, min_share=None):
             rows, cols = footprint_texels(d, alpha.shape)
             hit = (alpha[rows, cols] > 16).any(axis=1)
             full = (alpha[rows, cols] > 16).all(axis=1)
+            if game == "fm2" and not fh4_stripe_masks.legacy():
+                # Sparse samples miss isolated strokes on a large bumper face.
+                hit |= footprint_max(d, alpha) > 16
         if not hit.any() or (not race and hit.mean() < threshold):
             continue
         suffix_atlas = "/nodamage_lod0.xds" if d.lod == 0 else "/nodamage.xds"
@@ -3198,16 +3491,22 @@ def atlas_stripe_overlays(root, ir, draws, cache={}, min_share=None):
                 changing = vary[rows, cols]
                 parts = [(label, hit & (opaque & changing).any(axis=1), "_stripe"),
                          (STRIPE_ART, hit & (opaque & ~changing).any(axis=1), "_art")]
+        # Diagnostic A/B (CHE_CorvetteGS_10 outline left on a custom paint, owner fixes16): EXPANDED_GARAGE_STRIPE_LAYERS
+        # =stripe keeps only the paint-dependent layer, =art only the fixed art; default both.
+        layers = os.environ.get("EXPANDED_GARAGE_STRIPE_LAYERS", "both")
         for part_label, part_hit, suffix in parts:
-            if not part_hit.any():
+            if not part_hit.any() or len(parts) > 1 and layers != "both" and suffix != "_" + layers:
                 continue
             tri = d.indices[part_hit]
             used, remap = np.unique(tri, return_inverse=True)
             normals = d.normals[used] / np.maximum(np.linalg.norm(d.normals[used], axis=1, keepdims=True), 1e-9)
             binding = bind_surface(part_label, "exterior", "body")
+            # Keep the outline above the fill. Their antialiased boundary
+            # shares triangles, so placing both at 1 mm makes them coplanar.
+            offset = STRIPE_OFFSET_M + (0.0002 if part_label == STRIPE_ART and len(parts) > 1 else 0.0)
             out.append(replace(d, name=d.name + suffix, source_material=part_label,
                                target_material=binding.member, transparent=binding.transparent,
-                               positions=np.asarray(d.positions[used] + normals * STRIPE_OFFSET_M, dtype=np.float32),
+                               positions=np.asarray(d.positions[used] + normals * offset, dtype=np.float32),
                                normals=d.normals[used], uv0=d.uv0[used], uv1=d.uv1[used],
                                indices=remap.reshape(-1, 3).astype(d.indices.dtype),
                                **({"color": d.color[used]} if getattr(d, "color", None) is not None else {})))

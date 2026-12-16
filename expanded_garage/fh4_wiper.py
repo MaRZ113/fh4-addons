@@ -1333,6 +1333,11 @@ def clip(rigs):
             local = tuple(float(j - p) for j, p in zip(rig["joint"], rig["pivot"]))
             tracks.append((rig["blade_bone"], local, [(float(t), tuple(q)) for t, q in rig["blade_keys"]]))
     scalars = [("wiperNormalizedPosition", WIPER_TRACK_KEY, [(float(t), float(p)) for t, p in zip(times, position)])]
+    # Every native wiperFront.gr2 (737 of 737) lists its transform tracks in ordinal name order (AUD_RS3_11
+    # boneWiperBladeL, boneWiperBladeR, boneWiperL, boneWiperR; AMC_JavelinAMX_71 boneWiperR before
+    # bone_wiperBlade_001), independently of the skeleton; ours went arm, blade, arm, blade and one wiper moved
+    # (owner, fixes16: 7 driven cars). Sorted case-sensitively, as the native files are.
+    tracks.sort(key=lambda track: track[0])
     return tracks, scalars
 
 

@@ -83,6 +83,12 @@ def locator_guid(alias, name):
         uuid.uuid5(uuid.NAMESPACE_URL, f"urn:fh4-expanded-garage:locator:{alias.casefold()}:{name}"))
 
 
+def wheel_basis(part):
+    """Rows of a synthesized wheel frame. Cinematic dollies look outboard."""
+    side = {"LF": -1, "LR": -1, "RF": 1, "RR": 1}[CORNER_IDS[part]]
+    return (0, 0, -side, 0, 1, 0, side, 0, 0)
+
+
 def locator_xml(alias, points, extra=()):
     """Authored hardpoints first, then transferred donor locators (name, matrix, upgrade)."""
     root = ET.Element("CarLocators", Version="2")
@@ -91,6 +97,9 @@ def locator_xml(alias, points, extra=()):
         rest = list(IDENTITY)
         if part in (2, 3):
             rest[0] = rest[10] = -1.0
+        if part in CORNER_IDS:
+            for i, value in zip((0, 1, 2, 4, 5, 6, 8, 9, 10), wheel_basis(part), strict=True):
+                rest[i] = value
         rest[12:15] = point.meters
         entries.append(("carLocator_" + point.name, rest, None))
     entries += [(item["name"], item["matrix"], item["upgrade"]) for item in extra]

@@ -94,7 +94,7 @@ def granny_container(main, types, root_type, tag):
 # Pop-up lamps and wipers likewise: MAZ_Miata_94, HON_NSXR_92 and POR_CaymanGTS_15 hang boneHeadlightL/R under
 # root_boneHeadlightL/R and boneWiperL/R under root_boneWipers, the subtrees their graphs sample. Ours hung on
 # root and never moved (owner, fix10: pop-ups closed in every mode, wipers idle in rain).
-GROUP_BONES = {"root_boneGauges": ("boneFuel", "boneSpeed", "boneTach", "boneTemp"),
+GROUP_BONES = {"root_boneGauges": ("boneBoost", "boneFuel", "boneSpeed", "boneTach", "boneTemp"),
                "root_boneHeadlightL": ("boneHeadlightL",), "root_boneHeadlightR": ("boneHeadlightR",),
                "root_boneWipers": ("boneWiperL", "boneWiperR")}
 # Groups whose members are named by prefix: the active wing's parts (fh4_aero: boneWing_<part>). The native

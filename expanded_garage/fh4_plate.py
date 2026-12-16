@@ -128,6 +128,52 @@ def rear_plate_lamps(draws, rear_z):
     return lamps
 
 
+def boxed_recess(xs, ys, depth):
+    """Check the side walls and upper lip explicitly when the bumper won on smoothness."""
+    best = None
+    for kind, (width, height) in SIZES.items():
+        half = width / 2
+        core = np.abs(xs) < half - .015
+        # A short US pocket below a chrome bumper can have a rolled bottom edge.
+        for y in ys[(ys >= MIN_PLATE_Y) & (ys < .85)]:
+            middle = np.abs(ys - y - (.023 if kind == 'US' else 0)) <= height * (.23 if kind == 'US' else .30)
+            panel = depth[middle][:, core]
+            if not np.isfinite(panel).all():
+                continue
+            line = np.median(panel, axis=1)
+            slope, z = np.polyfit(ys[middle] - y, line, 1)
+            if abs(slope) > MAX_SLOPE or np.max(np.abs(line - z - slope * (ys[middle]-y))) > .006:
+                continue
+            # A smooth bumper is not a recess. Both shoulders must project beyond the inner surface.
+            col = np.median(panel, axis=0)
+            if np.ptp(col) > .022:
+                continue
+            steps = []
+            for side in (1, -1):
+                band = (side * xs >= half) & (side * xs < half + .07)
+                wall = np.median(depth[middle][:, band], axis=0)
+                steps.append(np.median(col) - np.min(wall) if len(wall) else 0)
+            if min(steps) < .007 or max(steps) > .085:
+                continue
+            top = (ys - y >= height*.46) & (ys - y <= height*.84)
+            if not top.any():
+                continue
+            lip = z + slope*(ys[top]-y) - np.median(depth[top][:, core], axis=1)
+            if not .018 < lip.max() < .115:
+                continue
+            # Require the donor footprint to clear the lip and the lower bumper.
+            full = np.abs(ys-y) < height*.5
+            gap = z + slope*(ys[full]-y)[:,None] - depth[full][:,core]
+            if gap.max() > .010:
+                continue
+            score = (kind == "US", abs(float(ys[top][np.argmax(lip)] - y - height*.63)), -min(steps))
+            if best is None or score < best[0]:
+                best = (score, dict(kind=kind, centre=(0.,float(y),float(z)), slope=float(slope),
+                                    rms=float(np.std(line - slope*(ys[middle]-y))), size_m=(width,height),
+                                    recess_depth_m=float(min(steps))))
+    return best[1] if best else None
+
+
 def search_recess(draws, curved):
     """{'kind', 'centre' (x, y, z), 'slope' dz/dy, 'rms', 'size_m', 'recess_depth_m'} of the plate recess, or None.
 
@@ -271,6 +317,10 @@ def search_recess(draws, curved):
         # flattest plate-sized flat that ends on its own on every side and is not proud of the body wins, the
         # bumper plate pad (0.33 x 0.15 m; owner, 2026-12-08).
         best = framed
+    if curved and (not best or best[0][0] >= 2):
+        pocket = boxed_recess(xs, ys, depth)
+        if pocket is not None:
+            return ((1, pocket["rms"]), pocket)
     return best
 
 
