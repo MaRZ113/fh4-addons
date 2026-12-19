@@ -1087,6 +1087,41 @@ def parameters(root, ir, alias, library, grouped):
 
 
 
+FRAME_LABELS = {"misc", "matte_colors", "frame"}
+# Quadrants of UV0 (U < 0.5, V < 0.5), (U > 0.5, V < 0.5), (U < 0.5, V > 0.5), (U > 0.5, V > 0.5).
+FRAME_COLOURS = {"exterior": ((200, 200, 200), (200, 0, 0), (200, 120, 0), (200, 200, 0)),
+                 "cockpit": ((0, 0, 0), (0, 0, 200), (0, 200, 200), (0, 200, 0))}
+
+
+def frame_quadrants(alias, grouped, car_parameters):
+    """Diagnostic EXPANDED_GARAGE_DIAG_FRAME=quadrants: the window frame, pillar and mirror base surfaces of the
+    exterior and of its cabin copies on two different four-colour pictures. The colour on screen says which copy is
+    drawn and which quadrant its shader reads; the Cobalt frame samples U 0.55-0.67, V 0.39-0.40: red outside,
+    blue on the cabin copy, yellow or green if V is upside down. Returns (per-component parameters, payloads)."""
+    from .fh4 import lamp_glow_path
+    from .fh4_presentation import swatch_bc7
+    member = EXTERIOR_ATLAS_PLASTIC + ".materialbin"
+    out, payloads = {}, {}
+    for kind, colours in FRAME_COLOURS.items():
+        image = np.full((256, 256, 4), 255, np.uint8)
+        for i, colour in enumerate(colours):
+            image[128 * (i // 2):128 * (i // 2) + 128, 128 * (i % 2):128 * (i % 2) + 128, :3] = colour
+        path_member, path = lamp_glow_path(alias, f"diag_{kind}")
+        payloads[path_member] = swatch_bc7(Path(path_member).stem, 256, 256, image.tobytes())
+        for component, draws in grouped[kind].items():
+            if kind == "cockpit" and not component.casefold().startswith(("a_pillar", "mirror")):
+                continue
+            for d in draws:
+                if d.source_material.casefold() not in FRAME_LABELS or d.target_material != member:
+                    continue
+                for name in (d.source_material, far_name(d.source_material)):
+                    entry = car_parameters.get((name, member))
+                    if entry:
+                        out.setdefault((kind, component.casefold()), {})[name, member] = (
+                            entry[0], fh4_mtpr.set_textures(entry[1], {DIFFUSE: path}, tuple(entry[0])))
+    return out, payloads
+
+
 def uncovered_lamps(root, ir, alias, grouped, car_parameters):
     """{(kind, component): {(lamp MatI, lights_smooth_ch1): (version, MTPR)}}: red FM4 lamps no red lens covers
     take the lamp atlas colour on the diffuse path when off.

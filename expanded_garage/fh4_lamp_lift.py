@@ -100,26 +100,30 @@ def common_offset(glass, others, direction, limit, crossed):
     return best, costs
 
 
-def covered_share(samples, normal, tris, reach, tilts=(0.0, 0.35)):
-    """Smallest share of `samples` (n, 3) over or under a triangle of `tris` within `reach`, seen along `normal` and
+def view_samples(tris):
+    """Points of `tris` and the surface each stands for: every triangle's centre and three points towards its
+    corners. By surface, not by triangle: the rim of a lens is hundreds of slivers (HON_IntegraR_00)."""
+    area = np.linalg.norm(np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]), axis=1) / 2
+    corners = np.array([[1, 1, 1], [2.1, .45, .45], [.45, 2.1, .45], [.45, .45, 2.1]]) / 3
+    return np.einsum("kv,nvc->knc", corners, tris).reshape(-1, 3), np.tile(area / 4, 4)
+
+
+def covered_samples(samples, normal, tris, reach, tilts=(0.0, 0.35)):
+    """Which `samples` lie over or under a triangle of `tris` within `reach` from every view: along `normal` and
     tilted to four sides of it by each angle (radians)."""
-    if not len(samples):
-        return 1.0
+    out = np.full(len(samples), bool(len(tris)))
     if not len(tris):
-        return 0.0
+        return out
     normal = normal / np.linalg.norm(normal)
     u = np.cross(normal, np.eye(3)[np.argmin(np.abs(normal))])
     u /= np.linalg.norm(u)
     v = np.cross(normal, u)
-    worst = 1.0
     for tilt in tilts:
         for side in ((u, -u, v, -v) if tilt else (u,)):
             direction = np.cos(tilt) * normal + np.sin(tilt) * side
-            hit = np.zeros(len(samples), bool)
             for start in range(0, len(samples), 128):
                 p = samples[start:start + 128]
                 k, m = len(p), len(tris)
                 t = ray_offsets(np.repeat(p, m, axis=0), direction, np.tile(tris, (k, 1, 1))).reshape(k, m)
-                hit[start:start + 128] = (np.abs(np.nan_to_num(t, nan=np.inf)) <= reach).any(axis=1)
-            worst = min(worst, float(hit.mean()))
-    return worst
+                out[start:start + 128] &= (np.abs(np.nan_to_num(t, nan=np.inf)) <= reach).any(axis=1)
+    return out

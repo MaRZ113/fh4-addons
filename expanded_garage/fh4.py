@@ -1787,6 +1787,11 @@ def make_models(root, ir, identity, library):
         component_parameters.setdefault(part, {}).update(entries)
     texture_payloads.update(lens_payloads)
     lamp_detail_report["lenses"] = lens_report["lenses"]
+    if os.environ.get("EXPANDED_GARAGE_DIAG_FRAME") == "quadrants":
+        frame_entries, frame_payloads = fh4_source_atlas.frame_quadrants(identity["media_name"], grouped, car_parameters)
+        for part, entries in frame_entries.items():
+            component_parameters.setdefault(part, {}).update(entries)
+        texture_payloads.update(frame_payloads)
     if source_game == "fm4" and os.environ.get("EXPANDED_GARAGE_SOURCE_FINISH") == "on":
         settings = fh4_source_atlas.finish_settings(root,ir)
         car_parameters = {key:(version,fh4_source_atlas.source_finish(block,version,*key,settings))
@@ -2881,15 +2886,18 @@ def uncovered_lamp_glass(draw, draws, reach=0.012, under=(), islands=False, near
         if not covered.any():
             return draw
     if lens_cover and os.environ.get("EXPANDED_GARAGE_COINCIDENT_LENS_COVERAGE") != "off":
-        # A cover's copy of a lens goes only if the housing's layers, as they will ship, cover the same view from
-        # straight ahead and 20 degrees to each side of it: a torn housing lens leaves the copy.
-        from .fh4_lamp_lift import covered_share, outward
+        # A cover's copy of a lens goes where the housing's layers show in its place, from straight ahead and 20
+        # degrees to each side: whole only if they cover nearly all of it. An island went whole when 20 % of it lay
+        # on the housing's lens, and with it 60 % of the HON_IntegraR_00 glassRTL red lens that nothing replaces.
+        from .fh4_lamp_lift import covered_samples, outward, view_samples
         gone = draw.indices[covered]
-        tris = draw.positions[gone].astype(np.float64)
-        samples = np.concatenate([tris.mean(axis=1), (tris * np.array([0.8, 0.1, 0.1])[None, :, None]).sum(axis=1)])
+        samples, weights = view_samples(draw.positions[gone].astype(np.float64))
         direction = outward(draw.positions.astype(np.float64), draw.normals.astype(np.float64), gone)
-        if covered_share(samples, direction, lens, 4 * reach) < COINCIDENT_LENS_COVERAGE:
-            return draw
+        seen = covered_samples(samples, direction, lens, 4 * reach)
+        if weights[seen].sum() < COINCIDENT_LENS_COVERAGE * weights.sum():
+            covered[np.flatnonzero(covered)[~seen.reshape(4, -1).all(axis=0)]] = False
+            if not covered.any():
+                return draw
     keep = draw.indices[~covered]
     if not len(keep):
         return None
@@ -3330,7 +3338,8 @@ def seen_through(points, lens, directions):
 
 
 BODY_LAMP_STEPS_M = (0.0, 0.00025, 0.0005, 0.00075, 0.001)
-BODY_LAMP_MARGIN_M = 0.0001     # stays clear with this much more or less: the body packs to about 0.07 mm
+BODY_LAMP_MARGIN_M = 0.0001     # stays clear with this much more or less
+BODY_LAMP_GRID_M = 0.00007      # what the packed body's vertices round to (2.3 m over 16 bits)
 BODY_LAMP_REGION_M = 0.06       # around the amber lens: the layers of that lamp section
 
 
@@ -3410,27 +3419,30 @@ def separate_body_lamp_layers(exterior, report=None):
 
                 def crossed(group, out, inward):
                     # The first layer moves by `out` (lens) or `inward` (reflector), relative to the second.
-                    return [int(paired_crossings(a + direction * (lens_part * out + back_part * inward), b).sum())
-                            for (a, b), lens_part, back_part in group]
-                before = crossed(layers, 0.0, 0.0)
-                beside = crossed(around, 0.0, 0.0)
+                    # Both rounded as the packed body is, on two phases of the grid: layers the source joins edge to
+                    # edge cross only there.
+                    found = []
+                    for (a, b), lens_part, back_part in group:
+                        a = a + direction * (lens_part * out + back_part * inward)
+                        found.append(max(int(paired_crossings(*(
+                            (np.rint(x / BODY_LAMP_GRID_M - phase) + phase) * BODY_LAMP_GRID_M for x in (a, b))).sum())
+                            for phase in (0.0, 0.5)) if len(a) else 0)
+                    return found
+                def worst_of(group, out, inward):
+                    # Layers the source draws in contact cross once the body is packed: with the margin either way.
+                    return [max(c) for c in zip(*(crossed(group, out + m, inward + m) for m in
+                                                  (-BODY_LAMP_MARGIN_M, 0.0, BODY_LAMP_MARGIN_M)))]
+                before, beside = worst_of(layers, 0.0, 0.0), worst_of(around, 0.0, 0.0)
                 if not sum(before):
                     continue
-                best = None
+                best = sum(before), 0.0, 0.0, 0.0
                 for out in BODY_LAMP_STEPS_M:
                     for inward in BODY_LAMP_STEPS_M if len(reflector) else (0.0,):
-                        worst = 0
-                        for m in ((0.0,) if not out and not inward else (-BODY_LAMP_MARGIN_M, 0.0, BODY_LAMP_MARGIN_M)):
-                            a, b = out + m if out else 0.0, inward + m if inward else 0.0
-                            if any(n > o for n, o in zip(crossed(around, a, b), beside)):
-                                worst = None
-                                break
-                            worst = max(worst, sum(crossed(layers, a, b)))
-                        if worst is not None and (best is None or (worst, out + inward) < best[:2]):
-                            best = (worst, out + inward, out, inward)
+                        left = sum(worst_of(layers, out, inward))
+                        if (left, out + inward) < best[:2] and not any(
+                                n > o for n, o in zip(worst_of(around, out, inward), beside)):
+                            best = left, out + inward, out, inward
                 worst, _, out, inward = best
-                if worst >= sum(before):
-                    out = inward = 0.0
                 if report is not None:
                     report.append({"component": key, "lod": lod, "side": "left" if sign < 0 else "right",
                                    "crossings": before, "left_over": worst, "lens_out_mm": out * 1000,

@@ -85,13 +85,16 @@ class LampLift(unittest.TestCase):
         d = fh4_lamp_lift.outward(shell.positions.astype(float), shell.normals.astype(float), shell.indices)
         np.testing.assert_allclose(d, (0, 0, -1), atol=1e-6)
 
-    def test_copy_stays_when_the_housing_lens_is_torn(self):
+    def test_copy_goes_only_where_the_housing_lens_shows(self):
         copy = draw(sheet([-2.001] * 21))
-        whole = draw(sheet([-2.0] * 21))
-        torn = fh4.subset_draw(whole, np.arange(len(whole.indices)) % 4 < 2)
+        whole = draw(sheet([-2.0] * 21, -0.02, 0.006, 0.06) - (0, 0.02, 0))
         args = dict(reach=fh4.COINCIDENT_LENS_M, islands=True, near=0.0, lens_cover=True)
         self.assertIsNone(fh4.uncovered_lamp_glass(copy, [], under=[whole], **args))
-        self.assertIs(fh4.uncovered_lamp_glass(copy, [], under=[torn], **args), copy)
+        half = fh4.subset_draw(whole, whole.positions[whole.indices].mean(axis=1)[:, 0] < 0.04)
+        left = fh4.uncovered_lamp_glass(copy, [], under=[half], **args)
+        self.assertTrue(0 < len(left.indices) < len(copy.indices))
+        both = np.concatenate([left.positions[left.indices], half.positions[half.indices]])
+        self.assertEqual(gaps(both), 0)
 
 
 class TurnSignals(unittest.TestCase):

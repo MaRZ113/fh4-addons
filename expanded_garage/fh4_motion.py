@@ -720,8 +720,9 @@ def marker_cube(draw, centre, size=GAUGE_MARKER_M):
         normals += [normal / np.linalg.norm(normal)] * 4
         indices += [(n, n + 1, n + 2), (n, n + 2, n + 3)]
     flat = np.zeros((len(positions), 2), np.float32)
+    from .fh4_material_contract import surface_binding
     return replace(draw, name=draw.name + "|marker", source_material="chrome",
-                   target_material="exterior_metal/chrome.materialbin", transparent=False,
+                   target_material=surface_binding("chrome", "cockpit", "speed_min").member, transparent=False,
                    positions=np.asarray(positions, np.float32), normals=np.asarray(normals, np.float32), uv0=flat,
                    uv1=flat.copy(), uv2=None, color=None, indices=np.asarray(indices, draw.indices.dtype))
 

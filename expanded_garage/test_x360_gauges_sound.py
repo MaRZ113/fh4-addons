@@ -1,8 +1,10 @@
 """Turn-lamp sides, boost and fuel needles, unshaded needles, EV and ForzaVista sound (codex/x360-gauges-sound)."""
 
 import math
+import os
 import struct
 import unittest
+from unittest import mock
 
 import numpy as np
 
