@@ -174,9 +174,18 @@ def borrowed_dash_screens(native):
 
 
 def cayman_speed_pose(native_pose):
+    """The FM3 common-axis speed fit (POR_CaymanS_06), with the shared solver for the poses it refuses: it needs the
+    same vertices in all three, and every other FM3 speed needle (CHE_Cobalt_05, MIT_LancerEvoXGSRGameStation_08,
+    AUD_ForzaR8V10_10, POR_997GT2_08) was left on the root bone beside an empty boneSpeed."""
     def solve(cockpit, label):
         if label != 'speed':
             return native_pose(cockpit, label)
+        try:
+            return common_axis(cockpit, label)
+        except (ValueError, KeyError):
+            return native_pose(cockpit, label)
+
+    def common_axis(cockpit, label):
         draws = [[d for d in cockpit[f'speed_{phase}'] if d.source_material.lower() == 'gauge_needle' and d.lod == 0]
                  for phase in ('min', 'mid', 'max')]
         if not draws[0] or any(len(ds) != len(draws[0]) or any(

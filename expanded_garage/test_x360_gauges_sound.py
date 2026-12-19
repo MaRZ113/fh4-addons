@@ -52,7 +52,9 @@ class TurnLamps(unittest.TestCase):
                   for x in (-0.597, 0.597)]
         elsewhere = panel("reflector", 0.3, target="exterior_misc/reflector.materialbin")
         grouped = {"exterior": {"taillight": [*lens, *behind, elsewhere]}, "cockpit": {}}
-        fh4.split_turn_lamps(grouped, "fm4")
+        # Opt-in since fixes18: by default the reflector keeps its material (test_fixes18.TurnSignals).
+        with mock.patch.dict(os.environ, {"EXPANDED_GARAGE_TURN_INFERRED": "strict"}):
+            fh4.split_turn_lamps(grouped, "fm4")
         draws = grouped["exterior"]["taillight"]
         sides = {d.source_material: d for d in draws if d.source_material.startswith("turn_light")}
         self.assertEqual(set(sides), {"turn_light_left", "turn_light_right"})

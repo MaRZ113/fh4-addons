@@ -219,7 +219,21 @@ def gauge_template(kind="gauge"):
     return base64.b64decode(record["gsf"]), record
 
 
-def gauge_graph(gauges, kind="gauge"):
+def swap_inputs(data, first, second):
+    """Exchange the names of two graph parameters in the string table (8-byte slots): the nodes that read one now
+    read the other, with every clip, track and bone as it was."""
+    slots = []
+    for name in (first, second):
+        key = name.encode() + b"\0"
+        found = [m for m in range(0, len(data) - 7, 4) if data[m:m + len(key)] == key and data[m - 1:m] == b"\0"]
+        if len(found) != 1 or len(name) > 7 or any(data[found[0] + len(key):found[0] + 8]):
+            raise ValueError(f"Gauge graph parameter name {name} is not a single 8-byte string")
+        slots.append(found[0])
+    for slot, name in zip(slots, (second, first)):
+        data[slot:slot + 8] = name.encode().ljust(8, b"\0")
+
+
+def gauge_graph(gauges, kind="gauge", swap=()):
     """Native analog-gauge graph with the car's input ranges.
 
     Native graphs drive gauges only inside LODSelect (InRace_Focus / Autovista states chosen from the
@@ -230,6 +244,10 @@ def gauge_graph(gauges, kind="gauge"):
     out = bytearray(data)
     ranges = {g["input"]: (float(g.get("input_min", 0.0)), float(g["input_max"]))
               for g in gauges if g["input"] in record["parameters"]}
+    if swap:
+        # Diagnostic: the node of one needle fed by the other input, at that input's own range.
+        swap_inputs(out, *swap)
+        ranges[swap[0]], ranges[swap[1]] = ranges[swap[1]], ranges[swap[0]]
     if set(ranges) != set(record["parameters"]):
         raise ValueError(f"Gauge graph template animates {sorted(record['parameters'])}, not {sorted(ranges)}")
     for name, offsets in record["parameters"].items():

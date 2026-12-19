@@ -1,6 +1,6 @@
 """Recover source-owned rigid motion and separate rendered parts from pose samples."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 import os
 
@@ -160,6 +160,81 @@ def robust_rotation(primary, first, after):
             raise error from None
 
 
+PARTIAL_MATCH_M = 0.00065    # mutual nearest points of two poses taken as the same needle point
+PARTIAL_MIN_POINTS = 8
+PARTIAL_SHARE = 0.9          # of the sparser pose's points that must find their counterpart
+PARTIAL_SPAN = 0.8           # of the shorter pose's length the matched points must cover
+PARTIAL_ERROR_M = 3e-4
+
+
+def partial_rotation(first, after, normal):
+    """(matrix, offset, error) turning needle `first` onto `after` when one pose lacks points of the other.
+
+    FM3 saves the speed needle with other points per pose (POR_997GT2_08 16/12/16 distinct points): no one-to-one
+    assignment exists and the nearest-point fits missed by 7.3 mm, so the needle shipped on the root bone. Each end
+    of `after` is tried as the end of `first` (the needle's long axis in the dial plane), refined on mutual nearest
+    points within PARTIAL_MATCH_M (Kabsch, no reflection). The matched points must cover PARTIAL_SHARE of the sparser
+    pose and PARTIAL_SPAN of the shorter one. Two directions that both fit are refused: a needle symmetric end to end has
+    no readable direction."""
+    from scipy.spatial.distance import cdist
+    a, b = (np.unique(np.round(np.asarray(x, np.float64), 5), axis=0) for x in (first, after))
+    if min(len(a), len(b)) < PARTIAL_MIN_POINTS or max(len(a), len(b)) > MATCH_POINTS:
+        raise ValueError(f"Too few or too many needle points for a partial match ({len(a)}/{len(b)})")
+    normal = np.asarray(normal, np.float64) / np.linalg.norm(normal)
+
+    def ends(p):
+        v = np.linalg.svd(p - p.mean(0), full_matrices=False)[2][0]
+        v = v - normal * (v @ normal)
+        v /= max(np.linalg.norm(v), 1e-12)
+        order = np.argsort(p @ v)
+        return [(v, p[order[:4]].mean(0)), (-v, p[order[-4:]].mean(0))]
+    along = ends(a)[0][0]
+    # A pose may lack a whole end of the needle (POR_997GT2_08 mid: no tail), so the shorter one sets the length.
+    length = min(float(np.ptp(a @ along)), float(np.ptp(b @ ends(b)[0][0])))
+    found = []
+    va, ta = ends(a)[0]
+    vb_tb = ends(a)[1]
+    for (vs, ts) in ((va, ta), vb_tb):
+        for vt_, tt in ends(b):
+            angle = math.atan2(np.cross(vs, vt_) @ normal, vs @ vt_)
+            k = np.array([[0, -normal[2], normal[1]], [normal[2], 0, -normal[0]], [-normal[1], normal[0], 0]])
+            matrix = np.eye(3) + math.sin(angle) * k + (1 - math.cos(angle)) * (k @ k)
+            offset = tt - matrix @ ts
+            pairs = None
+            for _ in range(12):
+                d = cdist(a @ matrix.T + offset, b)
+                i = np.arange(len(a))
+                j = d.argmin(1)
+                mutual = (d.argmin(0)[j] == i) & (d[i, j] < (0.003 if pairs is None else PARTIAL_MATCH_M))
+                if mutual.sum() < 4:
+                    pairs = None
+                    break
+                x, y = i[mutual], j[mutual]
+                if np.linalg.matrix_rank(a[x] - a[x].mean(0), tol=1e-5) < 2:
+                    pairs = None
+                    break
+                u, _, vt = np.linalg.svd((a[x] - a[x].mean(0)).T @ (b[y] - b[y].mean(0)))
+                matrix = vt.T @ np.diag([1, 1, np.linalg.det(vt.T @ u.T)]) @ u.T
+                offset = b[y].mean(0) - matrix @ a[x].mean(0)
+                if pairs is not None and np.array_equal(pairs[0], x) and np.array_equal(pairs[1], y):
+                    break
+                pairs = x, y
+            if pairs is None:
+                continue
+            x, y = pairs
+            error = float(np.linalg.norm(a[x] @ matrix.T + offset - b[y], axis=1).max())
+            if (len(x) >= max(PARTIAL_MIN_POINTS, PARTIAL_SHARE * min(len(a), len(b)))
+                    and np.ptp(a[x] @ along) >= PARTIAL_SPAN * length and error <= PARTIAL_ERROR_M):
+                found.append((matrix, offset, error))
+    if not found:
+        raise ValueError("Needle poses share too few points")
+    best = min(found, key=lambda f: f[2])
+    for matrix, _, _ in found:
+        if np.trace(matrix.T @ best[0]) < 1 + 2 * math.cos(math.radians(5)):
+            raise ValueError("Needle direction is ambiguous: both ends fit")
+    return best
+
+
 def needle_draws(cockpit, label):
     poses = []
     for state in ("min", "mid", "max"):
@@ -192,6 +267,44 @@ def body_draws(cockpit, label):
 
 
 def needle_pose(cockpit, label):
+    """The needle's pivot, sweep keys and fit from its min/mid/max poses; the poses matched on the points they share
+    (partial_rotation) when the fits over whole poses refuse them. EXPANDED_GARAGE_NEEDLE_PARTIAL=off: never."""
+    try:
+        return whole_needle_pose(cockpit, label)
+    except ValueError as error:
+        if os.environ.get("EXPANDED_GARAGE_NEEDLE_PARTIAL") == "off" or str(error).startswith("Missing"):
+            raise
+        try:
+            return partial_needle_pose(cockpit, label)
+        except ValueError as partial:
+            raise ValueError(f"{error}; partial: {partial}") from None
+
+
+def partial_needle_pose(cockpit, label):
+    poses = needle_draws(cockpit, label)
+    a, b, c = (np.unique(np.round(np.concatenate([d.positions for d in ds]).astype(np.float64), 5), axis=0)
+               for ds in poses)
+    plane = np.linalg.svd(np.vstack([x - x.mean(0) for x in (a, b, c)]), full_matrices=False)[2][2]
+    fits = [partial_rotation(a, x, plane) for x in (b, c)]
+    pivot, keys, report = needle_motion(a, fits, poses)
+    # One axis and pivot for both poses: what the clip will play, read back on the points both poses have.
+    from scipy.spatial import cKDTree
+    axis, centre, worst = np.asarray(report["axis"]), np.asarray(pivot), 0.0
+    for x, degrees in ((b, report["mid_degrees"]), (c, report["sweep_degrees"])):
+        t = math.radians(degrees)
+        r = a - centre
+        turned = (r * math.cos(t) + np.cross(axis, r) * math.sin(t) + np.outer(r @ axis, axis) * (1 - math.cos(t))
+                  + centre)
+        sparse, dense = (x, turned) if len(x) <= len(turned) else (turned, x)
+        distance = np.sort(cKDTree(dense).query(sparse)[0])
+        worst = max(worst, float(distance[max(0, math.ceil(PARTIAL_SHARE * len(distance)) - 1)]))
+    if worst > max(5e-4, RIGID_SHARE * float(np.ptp(a, axis=0).max()) / 2):
+        raise ValueError(f"Partial needle fit fails its common axis ({worst:.6f} m)")
+    return pivot, keys, dict(report, pose_match="partial", common_axis_error_m=worst,
+                             pose_points=[len(a), len(b), len(c)])
+
+
+def whole_needle_pose(cockpit, label):
     poses = needle_draws(cockpit, label)
     a, b, c = poses
     mismatch = not (len(a) == len(b) == len(c)) or any(
@@ -589,6 +702,62 @@ def diagnostic_gauges(resolved, report):
     return [tuple(r) for r in out]
 
 
+GAUGE_MARKER_M = 0.012
+
+
+def marker_cube(draw, centre, size=GAUGE_MARKER_M):
+    """A bright chrome cube beside `draw` (same LOD), so a photo shows which build and which needle it is."""
+    corners = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], np.float64) * size / 2
+    faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    positions, normals, indices = [], [], []
+    for face in faces:
+        quad = corners[list(face)]
+        normal = np.cross(quad[1] - quad[0], quad[2] - quad[0])
+        if normal @ quad.mean(axis=0) < 0:
+            quad, normal = quad[::-1], -normal
+        n = len(positions)
+        positions += list(quad + centre)
+        normals += [normal / np.linalg.norm(normal)] * 4
+        indices += [(n, n + 1, n + 2), (n, n + 2, n + 3)]
+    flat = np.zeros((len(positions), 2), np.float32)
+    return replace(draw, name=draw.name + "|marker", source_material="chrome",
+                   target_material="exterior_metal/chrome.materialbin", transparent=False,
+                   positions=np.asarray(positions, np.float32), normals=np.asarray(normals, np.float32), uv0=flat,
+                   uv1=flat.copy(), uv2=None, color=None, indices=np.asarray(indices, draw.indices.dtype))
+
+
+def bake_gauges(cockpit, resolved, report):
+    """Diagnostic EXPANDED_GARAGE_GAUGE_BAKE="speed:90,boost:120": the needle's own vertices and normals turned about
+    its pivot and axis, a still clip, a chrome cube on its tip and another on the pivot's dial 5 cm above it (the
+    build marker, in the needle's model). A needle that does not show the angle is not the one the game draws."""
+    bake = dict(item.split(":") for item in os.environ.get("EXPANDED_GARAGE_GAUGE_BAKE", "").split(",") if item)
+    out = [list(r) for r in resolved]
+    for r in out:
+        if r[0] not in bake:
+            continue
+        axis, pivot, t = np.asarray(r[7]["axis"]), np.asarray(r[5]), math.radians(float(bake[r[0]]))
+        draws = cockpit[r[0] + "_min"]
+
+        def turn(v):
+            return v * math.cos(t) + np.cross(axis, v) * math.sin(t) + np.outer(v @ axis, axis) * (1 - math.cos(t))
+        needle = [i for i, d in enumerate(draws) if "needle" in d.source_material.casefold()]
+        markers = []
+        for i in needle:
+            d = draws[i]
+            p = turn(d.positions.astype(np.float64) - pivot) + pivot
+            draws[i] = replace(d, positions=p.astype(np.float32),
+                               normals=turn(d.normals.astype(np.float64)).astype(np.float32))
+            tip = p[np.linalg.norm(p - pivot, axis=1).argmax()]
+            markers += [marker_cube(d, tip), marker_cube(d, pivot + (0.0, 0.05, 0.0))]
+        draws.extend(markers)
+        r[6] = [(k / 16, (*map(float, axis * math.sin(k / 16 * STATIC_GAUGE_TURN / 2)),
+                          math.cos(k / 16 * STATIC_GAUGE_TURN / 2))) for k in range(17)]
+        r[7] = dict(r[7], diagnostic=f"baked at {bake[r[0]]} degrees")
+    if bake:
+        report["baked_gauges"] = bake
+    return [tuple(r) for r in out]
+
+
 def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, aero=None):
     cockpit, exterior = grouped["cockpit"], grouped["exterior"]
     attachments, report, payloads = {}, {"gauges": [], "unresolved": []}, {}
@@ -649,10 +818,19 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, 
     estimated = estimated_ticks(ir, ranges)
     reference = ir["sections"]["structure"]["data"].get("gauge_reference", {})
     resolved = resolve_gauges(cockpit, ranges, estimated, reference, report)
-    resolved = diagnostic_gauges(resolved, report)
+    resolved = bake_gauges(cockpit, diagnostic_gauges(resolved, report), report)
     graph = motion_graph({r[2] for r in resolved}, bool(popups), bool(wipers), bool(aero_rigs),
                          ir.get("vehicle", {}).get("source_game"), boost_needle)
+    if os.environ.get("EXPANDED_GARAGE_GAUGE_GRAPH"):
+        # Diagnostic: the same needles and clips on another native graph (popup: its speed needle works in game).
+        graph = report["graph_forced"] = os.environ["EXPANDED_GARAGE_GAUGE_GRAPH"]
     report["graph"] = graph
+    bound = {r[0] for r in resolved}
+    # A needle in the source that takes no bone stays on the root: said per needle, never an empty slot counted as one.
+    report["unbound_needles"] = [
+        {"needle": key, "reason": next((u["reason"] for u in report["unresolved"] if u["role"] == clip), "")}
+        for key, _, clip, _, _ in GAUGES if key not in bound and any(
+            "needle" in d.source_material.casefold() for d in cockpit.get(key + "_min", ()))]
     for key, label, clip, bone, parameter, pivot, keys, fit, inherited, min_input, max_input, ticks in resolved:
         attachments[key+"_min"] = Attachment(len(bones),pivot)
         bones.append(Bone(bone,1,pivot))
@@ -763,7 +941,8 @@ def compile_motion(alias, ir, bones, points, grouped, popups=None, wipers=None, 
             from .fh4_granny_animation import aero_graph
             payloads[f"animations/{alias}.gsf"] = aero_graph(report["gauges"], *aero_conditions[:2])
         else:
-            payloads[f"animations/{alias}.gsf"] = gauge_graph(report["gauges"], graph)
+            payloads[f"animations/{alias}.gsf"] = gauge_graph(
+                report["gauges"], graph, [x for x in os.environ.get("EXPANDED_GARAGE_GAUGE_INPUT_SWAP", "").split(",") if x])
     elif report["gauges"]:
         # The native graph template needs every one of its clips; partial clusters stay at rest.
         for gauge in report["gauges"]:

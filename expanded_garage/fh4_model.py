@@ -304,6 +304,18 @@ class Draw:
     origin: dict
     uv2: object = None    # TEXCOORD2: the model's AO unwrap (fh4_part_ao.unwrap), None without an AO map
     color: object = None  # COLOR0 per vertex (N, 4) uint8 (fh4_dirt.vertex_colors); None: the material's median
+    signal: object = None  # Signal of a turn lamp (fh4.split_turn_lamps), None for everything else
+
+
+@dataclass(frozen=True)
+class Signal:
+    """What a turn-lamp draw is, apart from how it looks at rest."""
+    side: str             # left, right
+    function: int         # FH4 light function: 21 left, 20 right
+    origin: str           # explicit: the source technique is a lamp; inferred: a reflector behind an amber lens
+    rest_label: str       # source technique, material and transparency of the surface with the lamp off
+    rest_target: str
+    rest_transparent: bool
 
 
 def pack_streams(draw):

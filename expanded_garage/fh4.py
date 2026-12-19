@@ -1588,7 +1588,10 @@ def make_models(root, ir, identity, library):
     lift_coplanar_frit(grouped)
     lit_lamp_covers(grouped)
     shared_bumper_frames(root, ir, grouped)
-    split_turn_lamps(grouped, ir["vehicle"]["source_game"])
+    signal_report = []
+    split_turn_lamps(grouped, ir["vehicle"]["source_game"], signal_report)
+    amber_report = []
+    separate_body_lamp_layers(grouped["exterior"], amber_report)
     for draws in grouped["wheel"].values():
         drop_covered_wheel_faces(draws)
         draws.extend(rim_layer_overlays(root, ir, draws))
@@ -1672,9 +1675,10 @@ def make_models(root, ir, identity, library):
             m = re.match(r"glass([lr])(hl|tl)$|(head|tail)light([lr])$", key.casefold())
             if m:
                 lamps[m.group(1) or m.group(4), m.group(2) or m.group(3)[0] + "l"].append(draws)
+        around = [d for draws in grouped["exterior"].values() for d in draws]
         for name, parts in sorted(lamps.items()):
             lamp_report = []
-            lift_lamp_glass(parts, lift, lamp_report)
+            lift_lamp_glass(parts, lift, lamp_report, around)
             if lamp_report:
                 lamp_lift_report["".join(name)] = lamp_report
     # Translucent layers of a lamp housing (taillightL detail_glass_clear/red) under its cover glass (glassLTL):
@@ -1686,6 +1690,11 @@ def make_models(root, ir, identity, library):
     # right tail lamps lit unlike (owner, fleet-ao-12), and the Cayman ribs still vanished. =joined restores it.
     if os.environ.get("EXPANDED_GARAGE_LAMP_GLASS_MODEL") == "joined":
         joined_lamp_glass(grouped["exterior"])
+    # Diagnostic, front lamps whose lenses are body draws (both Cobalts: the round section's orange goes with the
+    # camera): =joined draws them in the glassLHL/RHL model ahead of the clear cover; =uncovered keeps them in the
+    # body and leaves the cover out, to tell the sorting from the lens itself.
+    if os.environ.get("EXPANDED_GARAGE_BODY_LENS_MODEL") in ("joined", "uncovered"):
+        body_head_lenses(grouped["exterior"], os.environ["EXPANDED_GARAGE_BODY_LENS_MODEL"])
     if source_game == "fm4" and os.environ.get("EXPANDED_GARAGE_FM4_LAMP_CLEARANCE") == "on":
         from . import fh4_lamp_layers
 
@@ -1867,6 +1876,7 @@ def make_models(root, ir, identity, library):
             entry.update(status=motion["wiper_status"]["status"], reason=motion["wiper_status"]["reason"]
                          or entry["reason"])
     motion["windscreen"] = pane_report
+    motion["turn_signals"], motion["body_lamp_layers"] = signal_report, amber_report
     motion["lamp_detail"] = lamp_detail_report   # build report only (fh4_source_atlas.textured_lamps)
     popup_keys = {lamp["key"] for lamp in popups.values()} | ({rig["key"] for rig in aero_rigs.values()}
                                                               if motion.get("aero") else set())
@@ -2420,6 +2430,39 @@ def joined_lamp_glass(exterior):
     return moved
 
 
+def body_head_lenses(exterior, mode):
+    """The body's front lamp lenses into the head lamp covers' models, inner first (`joined`), or the covers left out
+    (`uncovered`)."""
+    keys = {k.casefold(): k for k in exterior}
+    body = exterior.get(keys.get("body"), [])
+    moved = 0
+    for side, sign in (("l", -1), ("r", 1)):
+        cover = keys.get(f"glass{side}hl")
+        if cover is None:
+            continue
+        low, high = (f(np.concatenate([d.positions for d in exterior[cover]]), axis=0) for f in (np.min, np.max))
+        taken = []
+        for i, d in enumerate(list(body)):
+            if not d.transparent or not d.source_material.casefold().startswith(("detail_glass", "lights_gl")):
+                continue
+            centre = d.positions[d.indices].mean(axis=1)
+            pick = (centre[:, 0] * sign > 0) & ((centre > low - 0.05) & (centre < high + 0.05)).all(axis=1)
+            if pick.any():
+                taken.append(replace(d, indices=d.indices[pick], name=d.name + fh4_model.INNER_LENS))
+                if mode == "joined":
+                    body[i] = replace(d, indices=d.indices[~pick])
+                moved += int(pick.sum())
+        if mode == "joined":
+            exterior[cover][:0] = taken
+        elif taken:
+            exterior[cover][:] = []
+    if mode == "joined":
+        body[:] = [d for d in body if len(d.indices)]
+    for key in [k for k, v in exterior.items() if not v]:
+        del exterior[key]
+    return moved
+
+
 DARK_PAINT = "body_dark"
 DARK_PAINT_MATERIAL = "wheelmaterials/paint_glossblack.materialbin"
 DARK_PAINT_LUMA = 40
@@ -2494,6 +2537,7 @@ COVER_HOUSING_REACH_M = 0.06
 # A cover lens this close over a housing layer is the same surface modelled twice (AST_DB7Zagato_03 p90 1.4 mm;
 # the FM3 Cayman cover red lens lies 2.9 mm and more over its housing).
 COINCIDENT_LENS_M = 0.0025
+COINCIDENT_LENS_COVERAGE = 0.95   # of the copy's view the housing's own layers must cover before the copy goes
 COVER_ISLAND_SHARE = 0.2
 # Head lamp covers: whole islands too, but only when half of one lies over the tinted lens (a third of the
 # Integra cover over its amber repeater stays); dropped triangle by triangle, POR_80_GT3RSR_07 headlight glass
@@ -2505,7 +2549,7 @@ LAMP_LAYER_GAP_M = 0.0003      # what a locally separated translucent layer clea
 LAMP_LAYER_EXTRA_M = 0.0005
 
 
-def lift_lamp_glass(parts, lift, report=None):
+def lift_lamp_glass(parts, lift, report=None, others=()):
     """Move the translucent layers of one lamp (its housing and cover models, `parts`: their draw lists) `lift` m
     out along their normals; with EXPANDED_GARAGE_LAMP_LAYER_SEPARATE=bounded, then separate the translucent triangle
     pairs that cross after the move and did not cross in the source, locally and by at most LAMP_LAYER_EXTRA_M.
@@ -2516,6 +2560,9 @@ def lift_lamp_glass(parts, lift, report=None):
     no limit: the Saab 99 Turbo head lamp glass left for Y -4015 m and took the collision hull with it, the NSX amber
     lens rose 35 mm out of its section (owner, review A P0). The plain lift is the default again; every result is
     checked island by island against the plain lift (fh4_geometry_guard) and a failing island goes back whole.
+    Where the plain lift tears a lens (copies of one position going different ways) or makes two layers cross, all
+    the lamp's layers of that LOD move by one vector instead (fh4_lamp_lift), as far as `others`, the draws around
+    the lamp, allow. EXPANDED_GARAGE_LAMP_LIFT_MODE=plain: along the normals as before.
     `report` (a list) receives what moved and what was reverted."""
     glass = [(p, i) for p, draws in enumerate(parts) for i, d in enumerate(draws) if d.transparent and len(d.positions)]
     if not glass:
@@ -2527,6 +2574,8 @@ def lift_lamp_glass(parts, lift, report=None):
     if os.environ.get("EXPANDED_GARAGE_LAMP_SEAM_LIFT") != "off":
         unit = seam_directions(flat, unit, source)
     plain = {k: source[k] + unit[k] * lift for k in glass}
+    if os.environ.get("EXPANDED_GARAGE_LAMP_LIFT_MODE") != "plain":
+        common_lamp_lift(parts, flat, source, plain, lift, others, report)
     moved = {k: plain[k].copy() for k in glass}
     if os.environ.get("EXPANDED_GARAGE_LAMP_LAYER_SEPARATE", "off") == "bounded":
         for lod in sorted({d.lod for d in flat.values()}):
@@ -2544,6 +2593,49 @@ def lift_lamp_glass(parts, lift, report=None):
                                "reasons": sorted(set(faults.values()))})
     for p, i in glass:
         parts[p][i] = replace(parts[p][i], positions=np.asarray(moved[p, i], dtype=np.float32))
+
+
+def common_lamp_lift(parts, flat, source, plain, lift, others, report):
+    """Replace `plain` in place, LOD by LOD, with one common offset where the lift along the normals tears a lens or
+    crosses two layers. The direction is the nearest LOD's, so the LODs stay in line."""
+    from . import fh4_lamp_lift, fh4_lamp_layers
+    direction = None
+    for lod in sorted({d.lod for d in flat.values()}):
+        keys = [k for k in sorted(flat) if flat[k].lod == lod and len(flat[k].indices)]
+        if not keys:
+            continue
+        tris = {k: flat[k].indices.reshape(-1, 3) for k in keys}
+        if direction is None:
+            offset = np.cumsum([0] + [len(source[k]) for k in keys])
+            direction = fh4_lamp_lift.outward(
+                np.concatenate([source[k] for k in keys]),
+                np.concatenate([flat[k].normals / (np.linalg.norm(flat[k].normals, axis=1, keepdims=True) + 1e-12)
+                                for k in keys]), np.concatenate([tris[k] + o for k, o in zip(keys, offset)]))
+        opened = fh4_lamp_lift.opened_seams(np.concatenate([source[k] for k in keys]),
+                                            np.concatenate([plain[k] for k in keys]))
+        fresh = 0
+        for n, a in enumerate(keys):
+            for b in keys[n + 1:]:
+                i, j = fh4_lamp_layers.crossings(plain[a][tris[a]], plain[b][tris[b]])
+                if len(i):
+                    fresh += int((~fh4_lamp_layers.paired_crossings(source[a][tris[a][i]],
+                                                                    source[b][tris[b][j]])).sum())
+        if opened <= fh4_lamp_lift.SEAM_GAP_M and not fresh:
+            continue
+        own = {id(d) for draws in parts for d in draws if d.transparent}
+        around = [d.positions[d.indices].astype(np.float64) for d in others
+                  if d.lod == lod and id(d) not in own and len(d.indices)]
+        glass = np.concatenate([source[k][tris[k]] for k in keys])
+        distance, costs = fh4_lamp_lift.common_offset(
+            glass, np.concatenate(around) if around else np.zeros((0, 3, 3)), direction, lift,
+            fh4_lamp_layers.paired_crossings)
+        for k in keys:
+            plain[k] = source[k] + direction * distance
+        if report is not None:
+            report.append({"lod": lod, "common_offset_mm": round(distance * 1000, 3),
+                           "direction": np.round(direction, 4).tolist(), "plain_opens_mm": round(opened * 1000, 3),
+                           "plain_crossings": fresh,
+                           "conflicts": {f"{s * 1000:g}": list(c) for s, c in costs.items()}})
 
 
 def seam_directions(flat, unit, source, precision=1e-5):
@@ -2787,6 +2879,16 @@ def uncovered_lamp_glass(draw, draws, reach=0.012, under=(), islands=False, near
         # at least COVER_ISLAND_SHARE of its area lies over the layers, else it stays whole.
         covered = cover_islands(draw, covered, COVER_ISLAND_SHARE if islands is True else float(islands))
         if not covered.any():
+            return draw
+    if lens_cover and os.environ.get("EXPANDED_GARAGE_COINCIDENT_LENS_COVERAGE") != "off":
+        # A cover's copy of a lens goes only if the housing's layers, as they will ship, cover the same view from
+        # straight ahead and 20 degrees to each side of it: a torn housing lens leaves the copy.
+        from .fh4_lamp_lift import covered_share, outward
+        gone = draw.indices[covered]
+        tris = draw.positions[gone].astype(np.float64)
+        samples = np.concatenate([tris.mean(axis=1), (tris * np.array([0.8, 0.1, 0.1])[None, :, None]).sum(axis=1)])
+        direction = outward(draw.positions.astype(np.float64), draw.normals.astype(np.float64), gone)
+        if covered_share(samples, direction, lens, 4 * reach) < COINCIDENT_LENS_COVERAGE:
             return draw
     keep = draw.indices[~covered]
     if not len(keep):
@@ -3135,12 +3237,18 @@ def covered_by(covers, draw, tol=WHEEL_COVER_PLANE_M):
 TURN_SIDE_X_M = 0.05   # |x| of a triangle centre below which a turn lamp is a centre lamp (function 70)
 
 
-def split_turn_lamps(grouped, source_game):
+def split_turn_lamps(grouped, source_game, report=None):
     """Amber turn-lamp draws that FH4 would light with function 70 (Null) split by side: triangles left of the
     centre line (-X) become `turn_light_left` (21), right ones `turn_light_right` (20), centre ones keep their
     technique. FM4 `turn_light` often covers both sides in one draw; FM2/FM3/FM4 indicator techniques and the
     FH1 `turn_light`/`slin*` all wrote 70, so signals could never light (owner, 2026-12-13: Extra Options port).
-    FH1 `indicator_left/right` keep their own 21/20. EXPANDED_GARAGE_TURN_SIDES=off: function 70 as before."""
+    FH1 `indicator_left/right` keep their own 21/20. EXPANDED_GARAGE_TURN_SIDES=off: function 70 as before.
+
+    These are explicit signals. A reflector behind an amber lens is an inferred one (amber_lens_reflectors): it is
+    the reflector the owner sees with the lamp off, and giving it the lamp material changed 96486 LOD0 triangles on
+    169 of 488 cars from the atlas reflector (m_002) to flat lamp metal, across the middle of a reflector. It keeps
+    its material, texture and label unless EXPANDED_GARAGE_TURN_INFERRED asks for the binding; `report` lists every
+    inferred section with what was done."""
     if os.environ.get("EXPANDED_GARAGE_TURN_SIDES") == "off":
         return 0
     from .fh4_material_contract import canonical
@@ -3150,6 +3258,7 @@ def split_turn_lamps(grouped, source_game):
     turn = {name for name, (function, colour) in functions.items()
             if function == 70 and colour == fh4_model.AMBER and name not in fh4_model.TURN_SIDES.values()}
     behind = amber_lens_reflectors(grouped) if source_game != "fh1" else {}
+    bind = os.environ.get("EXPANDED_GARAGE_TURN_INFERRED", "off") != "off"
     split = 0
     for kind in ("exterior", "cockpit"):
         for key, draws in grouped[kind].items():
@@ -3163,16 +3272,27 @@ def split_turn_lamps(grouped, source_game):
                 x = d.positions[d.indices].mean(axis=1)[:, 0]
                 chosen = np.ones(len(x), bool) if lit else under
                 sides = {"left": chosen & (x < -TURN_SIDE_X_M), "right": chosen & (x > TURN_SIDE_X_M)}
+                if not lit and report is not None:
+                    report.append({"kind": kind, "component": key, "lod": d.lod, "label": d.source_material,
+                                   "origin": "inferred", "bound": bind,
+                                   **{side: int(mask.sum()) for side, mask in sides.items()}})
+                if not lit and not bind:
+                    out.append(d)
+                    continue
                 centre = ~(sides["left"] | sides["right"])
-                # A reflector behind an amber lens becomes the turn lamp: the native lit reflector on the lamp atlas,
-                # its colour and light function set by fh4_model.lamp_parameters. The rest keeps the reflector.
+                # An inferred lamp goes on the textured lit surface that keeps its atlas at rest
+                # (fh4_source_atlas.textured_lamps), an explicit one keeps its technique's material.
                 lamp = d if lit else replace(d, target_material=fh4_model.LAMP_MATERIAL, transparent=False)
                 if centre.any():
                     out.append(replace(d, indices=d.indices[centre]))
                 for side, mask in sides.items():
                     if mask.any():
-                        out.append(replace(lamp, indices=lamp.indices[mask], source_material=fh4_model.TURN_SIDES[side],
-                                           name=d.name + "|" + side))
+                        label = fh4_model.TURN_SIDES[side]
+                        signal = fh4_model.Signal(side, fh4_model.LAMP_FUNCTIONS[label][0],
+                                                  "explicit" if lit else "inferred", d.source_material,
+                                                  d.target_material, d.transparent)
+                        out.append(replace(lamp, indices=lamp.indices[mask], source_material=label,
+                                           name=d.name + "|" + side, signal=signal))
                         split += int(mask.sum())
             draws[:] = out
     return split
@@ -3194,6 +3314,134 @@ def welded_sections(draw, step=1e-4):
     n, m = len(tri), int(vertex.max()) + 1
     graph = coo_matrix((np.ones(tri.size), (np.repeat(np.arange(n), 3), tri.ravel() + n)), shape=(n + m, n + m))
     return connected_components(graph, directed=False)[1][:n]
+
+
+def seen_through(points, lens, directions):
+    """Whether the line from each point along its own direction (the lens normal there) really meets the amber lens:
+    the nearest lens triangle may lie beside the reflector, not in front of it."""
+    from .fh4_lamp_lift import near_pairs, ray_offsets
+    i, j = near_pairs(np.repeat(points[:, None], 3, axis=1), lens, AMBER_LENS_REACH_M)
+    out = np.zeros(len(points), bool)
+    for k in np.unique(i):
+        offsets = ray_offsets(np.repeat(points[k][None], (i == k).sum(), axis=0), directions[k], lens[j[i == k]])
+        offsets = np.nan_to_num(offsets, nan=np.inf)
+        out[k] = ((offsets > -AMBER_LENS_DEPTH_M) & (offsets < AMBER_LENS_REACH_M)).any()
+    return out
+
+
+BODY_LAMP_STEPS_M = (0.0, 0.00025, 0.0005, 0.00075, 0.001)
+BODY_LAMP_MARGIN_M = 0.0001     # stays clear with this much more or less: the body packs to about 0.07 mm
+BODY_LAMP_REGION_M = 0.06       # around the amber lens: the layers of that lamp section
+
+
+def separate_body_lamp_layers(exterior, report=None):
+    """Amber lenses modelled in the body or a head lamp housing whose reflector pierces them or its textured half,
+    moved apart by the least that clears them.
+
+    CHE_Cobalt_05 (FM3) round outer section: the reflector crosses the textured reflector in 6 triangle pairs and the
+    amber lens in one more; CHE_CobaltSS_10 31 and 10. The seams showed as torn triangles round the section (owner).
+    Nine cars have the authored lens crossing. Per side and LOD, the lens moves out and whole connected reflector
+    sections of that lamp move in along the lens's mean normal, in steps of 0.25 mm up to 1 mm, the shortest pair
+    of moves with the fewest crossings that adds none with any layer around. EXPANDED_GARAGE_BODY_LAMP_LAYERS=off."""
+    if os.environ.get("EXPANDED_GARAGE_BODY_LAMP_LAYERS") == "off":
+        return
+    from .fh4_lamp_layers import AMBER, paired_crossings
+    from .fh4_lamp_lift import near_pairs, outward
+    for key, draws in exterior.items():
+        if not re.fullmatch(r"body|headlight[lr]?", key.casefold()):
+            continue
+        for lod in sorted({d.lod for d in draws}):
+            for sign in (-1, 1):
+                def rows(d):
+                    return d.positions[d.indices].astype(np.float64)
+                lens = {i: np.flatnonzero((rows(d).mean(axis=1)[:, 0] * sign > 0))
+                        for i, d in enumerate(draws) if d.lod == lod and d.source_material.casefold() == AMBER
+                        and len(d.indices)}
+                lens = {i: r for i, r in lens.items() if len(r)}
+                if not lens:
+                    continue
+                amber = np.concatenate([rows(draws[i])[r] for i, r in lens.items()])
+                low, high = amber.min(axis=(0, 1)) - BODY_LAMP_REGION_M, amber.max(axis=(0, 1)) + BODY_LAMP_REGION_M
+
+                def local(d):
+                    t = rows(d)
+                    return np.flatnonzero(((t.max(axis=1) >= low) & (t.min(axis=1) <= high)).all(axis=1))
+                plain, textured = {}, []
+                for i, d in enumerate(draws):
+                    if d.lod != lod or not len(d.indices):
+                        continue
+                    if d.source_material.casefold() == "reflector":
+                        # Whole sections lying in the region; one running out of it (a panel) stays.
+                        label = welded_sections(d, 1e-5)
+                        t = rows(d)
+                        inside = ((t.min(axis=1) >= low) & (t.max(axis=1) <= high)).all(axis=1)
+                        whole = [s for s in np.unique(label[inside]) if inside[label == s].all()]
+                        pick = np.flatnonzero(np.isin(label, whole))
+                        if len(pick):
+                            plain[i] = pick
+                    elif d.source_material.casefold() == "textured_reflector":
+                        textured.append(rows(d)[local(d)])
+                textured = np.concatenate(textured) if textured else np.zeros((0, 3, 3))
+                reflector = (np.concatenate([rows(draws[i])[r] for i, r in plain.items()]) if plain
+                             else np.zeros((0, 3, 3)))
+                others = []
+                for name, around in exterior.items():
+                    for i, d in enumerate(around):
+                        if d.lod != lod or not len(d.indices) or d.source_material.casefold() == "textured_reflector":
+                            continue
+                        t, keep = rows(d), local(d)
+                        if name == key and i in plain:
+                            keep = np.setdiff1d(keep, plain[i])
+                        if name == key and i in lens:
+                            keep = np.setdiff1d(keep, lens[i])
+                        others.append(t[keep])
+                others = np.concatenate(others) if others else np.zeros((0, 3, 3))
+                first = next(iter(lens))
+                direction = outward(draws[first].positions.astype(np.float64), draws[first].normals.astype(np.float64),
+                                    draws[first].indices[lens[first]])
+                reach = BODY_LAMP_STEPS_M[-1] * 2 + BODY_LAMP_MARGIN_M
+
+                def pairs(a, b):
+                    i, j = near_pairs(a, b, reach) if len(a) and len(b) else (np.zeros(0, int),) * 2
+                    return a[i], b[j]
+                layers = [(pairs(amber, textured), 1, 0), (pairs(amber, reflector), 1, 1),
+                          (pairs(reflector, textured), 0, -1)]
+                around = [(pairs(amber, others), 1, 0), (pairs(reflector, others), 0, -1)]
+
+                def crossed(group, out, inward):
+                    # The first layer moves by `out` (lens) or `inward` (reflector), relative to the second.
+                    return [int(paired_crossings(a + direction * (lens_part * out + back_part * inward), b).sum())
+                            for (a, b), lens_part, back_part in group]
+                before = crossed(layers, 0.0, 0.0)
+                beside = crossed(around, 0.0, 0.0)
+                if not sum(before):
+                    continue
+                best = None
+                for out in BODY_LAMP_STEPS_M:
+                    for inward in BODY_LAMP_STEPS_M if len(reflector) else (0.0,):
+                        worst = 0
+                        for m in ((0.0,) if not out and not inward else (-BODY_LAMP_MARGIN_M, 0.0, BODY_LAMP_MARGIN_M)):
+                            a, b = out + m if out else 0.0, inward + m if inward else 0.0
+                            if any(n > o for n, o in zip(crossed(around, a, b), beside)):
+                                worst = None
+                                break
+                            worst = max(worst, sum(crossed(layers, a, b)))
+                        if worst is not None and (best is None or (worst, out + inward) < best[:2]):
+                            best = (worst, out + inward, out, inward)
+                worst, _, out, inward = best
+                if worst >= sum(before):
+                    out = inward = 0.0
+                if report is not None:
+                    report.append({"component": key, "lod": lod, "side": "left" if sign < 0 else "right",
+                                   "crossings": before, "left_over": worst, "lens_out_mm": out * 1000,
+                                   "reflector_in_mm": inward * 1000})
+                for moves, distance in ((lens, out), (plain, -inward)):
+                    if not distance:
+                        continue
+                    for i, r in moves.items():
+                        position = draws[i].positions.astype(np.float64)
+                        position[np.unique(draws[i].indices[r])] += direction * distance
+                        draws[i] = replace(draws[i], positions=position.astype(np.float32))
 
 
 def whole_sections(grouped, picked):
@@ -3228,12 +3476,11 @@ def amber_lens_reflectors(grouped):
     triangles lie behind an FM `detail_glass_amber` lens of the same LOD. FM2/FM3/FM4 have no turn-lamp technique:
     the indicator is the reflector seen through an amber lens and never lit (115 FM4, 33 FM3, 35 FM2 cars). Native
     FH4 indicators are lit reflectors with light function 21/20.
-    EXPANDED_GARAGE_TURN_INFERRED: strict (default) whole mirrored sections only (whole_sections); off: none, the
-    reflectors keep their material; triangles: every triangle that passes, as before fixes16."""
+    Only whole mirrored sections (whole_sections) seen through the lens (seen_through) count.
+    EXPANDED_GARAGE_TURN_INFERRED: off (default) they are found and reported, and the reflectors keep their material
+    (split_turn_lamps); strict: they light; triangles: every triangle that passes, as before fixes16."""
     from scipy.spatial import cKDTree
-    mode = os.environ.get("EXPANDED_GARAGE_TURN_INFERRED", "strict")
-    if mode == "off":
-        return {}
+    mode = os.environ.get("EXPANDED_GARAGE_TURN_INFERRED", "off")
     lenses = {}
     for kind in ("exterior", "cockpit"):
         for draws in grouped[kind].values():
@@ -3259,6 +3506,8 @@ def amber_lens_reflectors(grouped):
                     dist, near = tree.query(mid)
                     depth = np.einsum("nc,nc->n", mid - centres[near], normals[near])
                     hit = (dist < AMBER_LENS_REACH_M) & (depth < AMBER_LENS_DEPTH_M)
+                    if mode != "triangles" and hit.any():
+                        hit[hit] = seen_through(mid[hit], tris, normals[near[hit]])
                     if hit.any():
                         out[(kind, key, i)] = hit
     return out if mode == "triangles" else whole_sections(grouped, out)

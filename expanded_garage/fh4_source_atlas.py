@@ -1336,8 +1336,11 @@ def textured_lamps(root, ir, alias, grouped, car_parameters, library):
         chosen = {}
         for index, draw in enumerate(draws):
             label = canonical(draw.source_material)
-            if (draw.transparent or draw.target_material.lower() != fh4_model.LAMP_MATERIAL
-                    or fh4_model.LAMP_FUNCTIONS.get(label, (None,))[0] not in LAMP_DETAIL_FUNCTIONS
+            # An inferred turn lamp (functions 20/21, front or rear) is a reflector that lights: the atlas it shows
+            # with the lamp off stays its base, however even, and only the lit image is its function's.
+            inferred = getattr(draw.signal, "origin", None) == "inferred"
+            if draw.transparent or draw.target_material.lower() != fh4_model.LAMP_MATERIAL or not inferred and (
+                    fh4_model.LAMP_FUNCTIONS.get(label, (None,))[0] not in LAMP_DETAIL_FUNCTIONS
                     or float(draw.positions[:, 2].mean()) >= 0):
                 continue
             chosen.setdefault((draw.source_material, draw.lod > 0), []).append(index)
@@ -1350,7 +1353,8 @@ def textured_lamps(root, ir, alias, grouped, car_parameters, library):
             report["draws"].append(entry)
             lamp = (car_parameters.get((canonical(label) + FAR, fh4_model.LAMP_MATERIAL)) if far else None) or (
                 car_parameters.get((canonical(label), fh4_model.LAMP_MATERIAL)))
-            if spread < LAMP_DETAIL_SPREAD or lamp is None:
+            resting = all(getattr(draws[i].signal, "origin", None) == "inferred" for i in indices)
+            if (spread < LAMP_DETAIL_SPREAD and not resting) or lamp is None:
                 entry["textured"] = False
                 continue
             if far not in surfaces:
