@@ -69,6 +69,48 @@ def mesh_name(draw):
     return f"{stem}_LODS0" if draw.lod == 0 else f"{stem}_LOD{draw.lod}"
 
 
+# FH4 draws both blur meshes from one picture of the spinning wheel seen from outside (specificuse/wheel_blur and
+# wheel_blurlip sample the same `wheelblur` array at TEXCOORD0); no car archive carries it. Every native blur mesh
+# maps it flat: U = 0.5 - s*Z, V = 0.5 - s*Y with s = 3.0-3.6, mostly 0.5/0.14: the lip on the picture's edge
+# (61 stock wheels, residual under 0.001, the same on every LOD).
+BLUR_SCALE = 0.5 / RIM_RADIUS
+BLUR_SCALE_SPREAD = 0.05      # how far the source's own flat blur UV may put the lip off the picture's edge
+
+
+def source_blur_scale(draws):
+    """UV per normalised metre of the source's flat blur_rim mapping, or None. The FM picture sits in the wheel
+    atlas: blur_rim is flat there, blur_lip is not. Half of the vertices around a robust fit decide; a mapping that
+    is not isotropic or not centred is refused."""
+    best = None
+    for draw in draws:
+        if BLUR_NAMES.get(draw.source_material.casefold()) != "blurRim" or len(draw.positions) < 12:
+            continue
+        a = np.c_[draw.positions[:, 1:3].astype(np.float64), np.ones(len(draw.positions))]
+        uv = draw.uv0.astype(np.float64)
+        keep = np.ones(len(a), bool)
+        for _ in range(8):
+            fit = np.linalg.lstsq(a[keep], uv[keep], rcond=None)[0]
+            error = np.linalg.norm(a @ fit - uv, axis=1)
+            now = error <= max(3 * np.median(error), 1e-4)
+            if np.array_equal(now, keep):
+                break
+            keep = now
+        if np.linalg.matrix_rank(a[keep], tol=1e-4) < 3 or keep.mean() < 0.5 or error[keep].max() > 0.005:
+            continue
+        values = np.linalg.svd(fit[:2])[1]
+        if values[1] < 0.98 * values[0] or np.abs(fit[2] - 0.5).max() > 0.02:
+            continue
+        score = (draw.lod, -int(keep.sum()))
+        if best is None or score < best[0]:
+            best = score, float(values.mean())
+    return best and best[1]
+
+
+def blur_uv(positions, scale):
+    return np.column_stack([0.5 - scale * positions[:, 2].astype(np.float64),
+                            0.5 - scale * positions[:, 1].astype(np.float64)]).astype(np.float32)
+
+
 def rim_only(draw, limit):
     if is_tyre(draw):
         return None
@@ -117,6 +159,14 @@ def normalise(draws, mount_x=None):
         # The width morph must undo this vertex's own stretch (fh4_model.wheel_morph).
         result.append(replace(draw, name=mesh_name(draw), positions=positions, normals=normals.astype(np.float32),
                               origin={**(draw.origin or {}), "barrel_scale": barrel_scale}))
+    # The blur meshes' UV0 is the native flat projection about the axis, one scale for lip, rim and every LOD; from
+    # the source atlas the lip sampled a spoke sector and the rim an off-centre disc (owner: teeth and jumps at
+    # speed). UV2 and every other mesh stay. EXPANDED_GARAGE_WHEEL_BLUR_UV=source: as before.
+    measured = source_blur_scale(result)
+    scale = measured if measured and abs(measured * RIM_RADIUS / 0.5 - 1) <= BLUR_SCALE_SPREAD else BLUR_SCALE
+    if os.environ.get("EXPANDED_GARAGE_WHEEL_BLUR_UV") != "source":
+        result = [replace(d, uv0=blur_uv(d.positions, scale)) if d.source_material.casefold() in BLUR_NAMES else d
+                  for d in result]
     spindle = float(-outer)
     if mount_x is not None and outer < mount_x < inner:
         spindle = float(mount_x - outer)
@@ -129,7 +179,7 @@ def normalise(draws, mount_x=None):
     receipt = {"rim_radius_m": min(radius.values()), "lod_rim_radius_m": {str(k): v for k, v in sorted(radius.items())},
                "rim_width_m": width, "spindle_x": spindle, "outer_face_m": outer,
                "removed_tyre_triangles": int(sum(len(d.indices) for d in draws) - sum(len(d.indices) for d in kept)),
-               "barrel_scale": barrel_scale,
+               "barrel_scale": barrel_scale, "blur_uv_scale": scale, "source_blur_uv_scale": measured,
                "frame": "native normalised wheel: rim lip radius 0.14 on every LOD, outer face X=0 (metric to 0.1 m), inner edge X=1"}
     return result, bones, receipt
 

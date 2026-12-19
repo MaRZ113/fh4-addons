@@ -1826,7 +1826,10 @@ def make_models(root, ir, identity, library):
     aliases = identity["media_name"].lower()
     from . import fh4_running_ao
     running_mode = os.environ.get("EXPANDED_GARAGE_RUNNING_AO")
-    running_ao = running_mode != "off" and (running_mode == "on" or smooth)
+    # A wheel without its own AO map gets the geometric profile whatever the body's AO mode is (all 81 FM2 cars, the
+    # M20b pilot included, and FM3/FM4 wheels shipped with UV2 at one point and no map).
+    # EXPANDED_GARAGE_RUNNING_AO=off: none; =smooth: wheels only with EXTERIOR_AO=smooth, as before.
+    running_ao = running_mode != "off" and (running_mode != "smooth" or smooth)
     # A lamp pair dropped as unauthored (fh4_vehicle_systems.hardpoints) is refilled from the centres of its
     # exterior lamps when those are mirror images (FH1 FOR_F350SuperDuty_08's taillightR is a centre lamp).
     for pair in (((0, "headlightL"), (1, "headlightR")), ((2, "taillightL"), (3, "taillightR"))):
@@ -1963,7 +1966,8 @@ def make_models(root, ir, identity, library):
                     unturned_right = (kind == "brake" and key[-2:].upper().startswith("R")
                                       and os.environ.get("EXPANDED_GARAGE_BRAKE_TURN") == "off")
                     if not unturned_right:
-                        draws, ao_paths[kind,key] = fh4_running_ao.part(aliases,key,role,draws,ao_payloads)
+                        draws, ao_paths[kind,key] = fh4_running_ao.part(
+                            aliases,key,role,draws,ao_payloads,native_level=role == "wheel" and not smooth)
             if kind == "brake" and role == "rotor" and os.environ.get("EXPANDED_GARAGE_ROTOR_HEAT") != "off":
                 from .fh4_rotor import thermal_faces
                 draws = thermal_faces(draws, key[-2:].upper(), rows, subset_draw)

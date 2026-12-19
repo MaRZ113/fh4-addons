@@ -90,6 +90,8 @@ class PartAoTests(unittest.TestCase):
 
     def test_running_ao_preserves_native_uvs_and_leaves_decals_out(self):
         rim = replace(quad((0,0,0), .25, 0, -1.), source_material="rim")
+        # A face with some depth: one point of UV2 for a whole draw is no unwrap (fh4_running_ao.mapped_uv).
+        rim = replace(rim, positions=rim.positions + np.arange(len(rim.positions))[:, None] * [.01, 0, 0])
         decal = replace(rim, source_material="badge", transparent=True)
         resources = {}
         draws, path = fh4_running_ao.part("example", "wheelLF", "wheel", [rim,decal], resources)

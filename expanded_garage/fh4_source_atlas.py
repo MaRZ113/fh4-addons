@@ -275,10 +275,12 @@ class Textures:
             self.decoded[key] = paint_varying(self, suffix)
         return self.decoded[key]
 
-    def swatch(self, suffix, role, scale=1.0, livery=False, base=None):
+    def swatch(self, suffix, role, scale=1.0, livery=False, base=None, used=None):
         """Game path of the swatchbin for `suffix`: role 'diff' (opaque RGB, times `scale` in linear light),
-        'opac' (alpha as grey) or 'rimpaint' (rim_paint_layer against the sRGB rim level `base`)."""
-        key = (suffix, role, scale, livery, base)
+        'opac' (alpha as grey) or 'rimpaint' (rim_paint_layer against the sRGB rim level `base`).
+        `used`: (rim label, rim_texels) of the rim a layer lies on; its label names the file, as two rims of one
+        wheel share the atlas."""
+        key = (suffix, role, scale, livery, base, used and used[0])
         if key in self.paths:
             return self.paths[key]
         pixels = self.pixels(suffix)
@@ -316,9 +318,9 @@ class Textures:
         elif role == "edge":
             image[..., :3] = badge_edge(pixels[..., 3])[..., None]
         elif role == "rimlayer":
-            image[..., :3] = rim_paint_layer(pixels, base, scale)[..., :3]
+            image[..., :3] = rim_paint_layer(pixels, base, scale, used and used[1])[..., :3]
         elif role == "rimlayeralpha":
-            image[..., :3] = rim_paint_layer(pixels, base, scale)[..., 3:4]
+            image[..., :3] = rim_paint_layer(pixels, base, scale, used and used[1])[..., 3:4]
         elif scale != 1.0:
             linear = (pixels[..., :3].astype(np.float32) / 255) ** 2.2 * scale
             image[..., :3] = np.round(255 * np.clip(linear, 0, 1) ** (1 / 2.2)).astype(np.uint8)
@@ -329,6 +331,8 @@ class Textures:
             stem += f"_x{int(round(scale * 100)):03d}"
         if base is not None:
             stem += f"_b{int(round(base)):03d}"
+        if used is not None and used[0] != "rim":
+            stem += "_" + used[0]
         folder = FOLDER
         if livery:
             # Native race liveries: Textures/Livery/Swatches/<car>_Livery_00N_DIFF (PEU_207Super2000_07, KOE_CCGT_08,
@@ -737,7 +741,37 @@ def cap_disc(mask):
             and solidity(mask) > 0.85)
 
 
-def rim_logo_blobs(pixels, base):
+RIM_BASE_CHROMA = 40.0      # a rim this coloured over its used texels is painted that colour (gold, yellow, bronze)
+RIM_BASE_SHARE = 0.5        # a patch holding this share of the rim's own surface is the rim, not a logo on it
+
+
+def rim_texels(draws, shape):
+    """Area of the draws' surface (normalised to 1) on every texel of an atlas of `shape`. By area, not by triangle: a
+    round cap emblem is a dense fan on a hand's width, the spokes a few long triangles (ALF_8CSpider_10)."""
+    height, width = shape[:2]
+    out = np.zeros((height, width), np.float64)
+    for d in draws:
+        tris = d.positions[d.indices].astype(np.float64)
+        area = np.linalg.norm(np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]), axis=1)
+        uv = _lamp_uv(d) % 1                                       # every triangle once per sample, sample by sample
+        np.add.at(out, (np.clip((uv[:, 1] * height).astype(int), 0, height - 1),
+                        np.clip((uv[:, 0] * width).astype(int), 0, width - 1)), np.tile(area, len(uv) // len(area)))
+    return out / max(out.sum(), 1e-12)
+
+
+def rim_base_colour(pixels, used):
+    """sRGB (0..255) of the rim's own paint: the fullest 24-level colour bin of its surface (rim_texels), averaged."""
+    where = used > 0
+    if not where.any():
+        return None
+    rgb, weight = pixels[where][:, :3].astype(np.float64), used[where]
+    bins = (rgb // 24).astype(np.int64)
+    code = bins[:, 0] * 121 + bins[:, 1] * 11 + bins[:, 2]
+    best = code == np.bincount(code, weights=weight).argmax()
+    return np.average(rgb[best], axis=0, weights=weight[best]).astype(np.float32)
+
+
+def rim_logo_blobs(pixels, base, used=None):
     """(alpha 0..1, RGB) of the rim logos as whole emblems with their own texel colours (rim-ab-05). A logo is a
     compact patch of fine detail: texels off their 3-texel neighbourhood or coloured, closed by 7 texels, holes
     filled, opened by 5 so 1-4 texel shading lines (NSX spoke highlights) and smooth baked gradients (the X6 M spoke
@@ -745,12 +779,23 @@ def rim_logo_blobs(pixels, base):
     4-texel ring outside the patch) and the colour is un-blended from that rim, so multi-coloured emblems (BMW
     roundel, Alfa badge, M stripes, the carbon VOLK cap) keep every colour. Light uncoloured texels reachable from
     outside the patch without crossing dark or coloured ones (the white sticker rim round VOLK/RAYS) stay paint;
-    enclosed ones (BMW letters and quarters) stay logo."""
+    enclosed ones (BMW letters and quarters) stay logo.
+
+    `used` (rim_texels): the rim's surface on the atlas. Colour is judged against their paint: on a gold rim every texel is
+    coloured, the closed patch was the whole atlas, and the layer covered the rim solid, AO and player paint with it
+    (SUB_ImprezaTommyKairaM20b_98 alpha 1 everywhere; 16 coloured rims of the fleet over 78 %). A patch without a ring of
+    rim around it, or holding most of the rim's surface, is the rim."""
     from PIL import Image, ImageFilter
     from scipy import ndimage
     rgb = pixels[..., :3].astype(np.float32)
-    chroma = rgb.max(-1) - rgb.min(-1)
     lum = rgb @ np.array([0.299, 0.587, 0.114], np.float32)
+    paint = rim_base_colour(pixels, used) if used is not None and used.any() else None
+    if paint is not None and paint.max() - paint.min() > RIM_BASE_CHROMA:
+        # What differs from the paint's own hue at this brightness: its baked shading runs along paint * k.
+        tint = rgb - paint * (lum / max(float(paint @ np.array([0.299, 0.587, 0.114])), 1.0))[..., None]
+        chroma = tint.max(-1) - tint.min(-1)
+    else:
+        chroma = rgb.max(-1) - rgb.min(-1)
     blur = np.stack([ndimage.uniform_filter(rgb[..., c], 3) for c in range(3)], -1)
     detail = (np.linalg.norm(rgb - blur, axis=-1) > 18) | (chroma > 50)
 
@@ -761,9 +806,23 @@ def rim_logo_blobs(pixels, base):
     patch = morph(morph(patch, 5, ImageFilter.MinFilter), 5, ImageFilter.MaxFilter)
     alpha = np.zeros(lum.shape, np.float32)
     colour = rgb.copy()
+    def is_rim(mine):
+        ring = ndimage.binary_dilation(mine, iterations=4) & ~mine
+        return not ring.any() or used[mine].sum() > RIM_BASE_SHARE
     labels, count = ndimage.label(patch)
-    for i in range(1, count + 1):
-        mine = labels == i
+    pieces = [labels == i for i in range(1, count + 1)]
+    if used is not None:
+        for whole in [m for m in pieces if is_rim(m)]:
+            # The emblems inside a patch that is the rim: strong detail only, closed by 3 texels, no holes filled
+            # across the rim's own openings.
+            pieces = [m for m in pieces if m is not whole]
+            strict = whole & ((np.linalg.norm(rgb - blur, axis=-1) > 36) | (chroma > 50))
+            strict = morph(morph(strict, 3, ImageFilter.MaxFilter), 3, ImageFilter.MinFilter)
+            strict = morph(morph(strict, 5, ImageFilter.MinFilter), 5, ImageFilter.MaxFilter) & whole
+            patch = (patch & ~whole) | strict
+            inner, found = ndimage.label(strict)
+            pieces += [m for m in (inner == i for i in range(1, found + 1)) if not is_rim(m)]
+    for mine in pieces:
         # Thinner than ~10 texels everywhere: a shading band (highlight beside its shadow), not an emblem.
         if mine.sum() < 60 or ndimage.distance_transform_edt(mine).max() < 5:
             continue
@@ -802,7 +861,7 @@ def rim_logo_blobs(pixels, base):
     return alpha, colour
 
 
-def rim_paint_layer(pixels, base, scale):
+def rim_paint_layer(pixels, base, scale, used=None):
     """RGBA layer over the rim paint (carpaint_standard livery blend: paint x (1 - alpha) + layer). Shading:
     black with alpha 1 - texel/rim level in linear light, so any paint (the FM4 stock colour or the player's)
     is darkened as the FM4 atlas darkens the rim; texels at or above the level leave the paint. Logos
@@ -821,8 +880,10 @@ def rim_paint_layer(pixels, base, scale):
     out = np.zeros(pixels.shape[:2] + (4,), np.uint8)
     if os.environ.get("EXPANDED_GARAGE_RIM_LOGO_LINES", "off") == "off":
         # Soft-edged logos (rim_logo_cover): premultiplied over black shading, alpha = logo + shade outside it.
-        logos = rim_logo_cover if os.environ.get("EXPANDED_GARAGE_RIM_LOGO", "blobs") == "ab04" else rim_logo_blobs
-        cover, logo_rgb = logos(pixels, base)
+        if os.environ.get("EXPANDED_GARAGE_RIM_LOGO", "blobs") == "ab04":
+            cover, logo_rgb = rim_logo_cover(pixels, base)
+        else:
+            cover, logo_rgb = rim_logo_blobs(pixels, base, used)
         colour = srgb_to_linear(logo_rgb / 255) * scale
         out[..., :3] = np.round(255 * np.clip(colour * cover[..., None], 0, 1) ** (1 / 2.2))
         out[..., 3] = np.round(255 * (cover + (1 - cover) * shade))
@@ -948,8 +1009,14 @@ def parameters(root, ir, alias, library, grouped):
                 continue
             rim_scale = wheel_scales.get(rim, 1.0)
             level = float(median @ np.array([0.299, 0.587, 0.114]) * 255)
-            diffuse = textures.swatch(suffix, "rimlayer", rim_scale, base=level)
-            opacity = textures.swatch(suffix, "rimlayeralpha", rim_scale, base=level)
+            used = None
+            if os.environ.get("EXPANDED_GARAGE_RIM_LOGO_BASE") != "off":
+                own = [d for draws in grouped.get("wheel", {}).values() for d in draws
+                       if d.source_material.casefold() == rim and len(d.indices)]
+                own = [d for d in own if (d.lod > 0) == far] or own
+                used = rim, rim_texels(own, pixels.shape)
+            diffuse = textures.swatch(suffix, "rimlayer", rim_scale, base=level, used=used)
+            opacity = textures.swatch(suffix, "rimlayeralpha", rim_scale, base=level, used=used)
             out[key] = badge_parameters(library, diffuse, opacity, RIM_LAYER_GLOSS)
             continue
         if source == "wheel" and name in RIM_AB:

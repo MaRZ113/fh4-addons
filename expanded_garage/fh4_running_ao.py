@@ -50,9 +50,23 @@ def coordinates(kind, material, positions, normals):
     return np.column_stack(((LOW+(HIGH-LOW)*u)/SIZE,v))
 
 
-def part(alias, key, kind, draws, payloads):
-    """Fill only unbound generated geometry; exclude blur meshes, tyres, and decals."""
-    if any(d.uv2 is not None for d in draws):
+def mapped_uv(draw):
+    """Whether the draw's UV2 is a real unwrap: present, finite, and not one point for every vertex."""
+    if draw.uv2 is None or not len(draw.uv2):
+        return False
+    uv = np.asarray(draw.uv2, np.float64)
+    return bool(np.isfinite(uv).all() and np.ptp(uv, axis=0).max() > 1e-4)
+
+
+def part(alias, key, kind, draws, payloads, native_level=False):
+    """Fill only unbound generated geometry; exclude blur meshes, tyres, and decals. The caller asks only for models
+    without a map; a real UV2 on a surface that would take the profile means another unwrap owns the model, an empty
+    or constant one, or one on a blur mesh or a layer, does not.
+
+    native_level: deep faces as bright as on native wheels. Area medians of 44 stock wheel maps (of 255): front faces
+    50-120, sides 50-105, barrel 40-80; the profile reads 117 at the front and 13-30 in the barrel, which would darken
+    FM atlases with their own baked shading twice."""
+    if any(mapped_uv(d) for d in draws if d.source_material.casefold() in LABELS[kind] and not d.transparent):
         return draws,''
     selected = [d.source_material.casefold() in LABELS[kind] and not d.transparent
                 and not d.name.casefold().startswith('blur') for d in draws]
@@ -62,5 +76,9 @@ def part(alias, key, kind, draws, payloads):
               for d,use in zip(draws,selected,strict=True)]
     leaf = f'running_{key.casefold()}_ao'
     member = fh4.AO_FOLDER+leaf+'.swatchbin'
-    payloads[member] = fh4_part_ao.texture(leaf,image_for(kind))
+    image = image_for(kind)
+    if native_level:
+        image = np.rint(45+.6*image).astype('u1')
+        image[:2,:2] = 255
+    payloads[member] = fh4_part_ao.texture(leaf,image)
     return mapped,fh4.virtual(alias,member)
