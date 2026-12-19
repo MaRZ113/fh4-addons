@@ -42,6 +42,6 @@ with the reason in `motion.unbound_needles`. `EXPANDED_GARAGE_NEEDLE_PARTIAL=off
 | --- | --- |
 | `EXPANDED_GARAGE_GAUGE_BAKE=speed:90,boost:120` | needle angle in the mesh, marker cube on the tip, static clip |
 | `EXPANDED_GARAGE_GAUGE_GRAPH=popup` | the popup gauge graph in place of the boost one |
-| `EXPANDED_GARAGE_GAUGE_INPUT_SWAP=speed,boost` | swaps two graph inputs; clips, tracks and bones stay |
+| `EXPANDED_GARAGE_GAUGE_INPUT_SWAP=speed,tach` | swaps two graph inputs; clips, tracks and bones stay (boost has a signed range the speed node cannot hold) |
 | `EXPANDED_GARAGE_BODY_LENS_MODEL=joined` / `uncovered` | body lens drawn in the cover's model / cover glass off |
 | `EXPANDED_GARAGE_DIAG_FRAME=quadrants` | window frame in four colours, different ones for the cabin copy |

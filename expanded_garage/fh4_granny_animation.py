@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 import json
 import math
+import os
 from pathlib import Path
 import struct
 import zlib
@@ -476,6 +477,10 @@ def verify_gauge_graph(blob, assets, rig, bound_names):
                 raise ValueError("GSF aero brake condition is not the neutral one")
             variable.update(range(compare["operation"], compare["operation"] + 4))
             variable.update(range(compare["reference"], compare["reference"] + 4))
+    swap = [x for x in os.environ.get("EXPANDED_GARAGE_GAUGE_INPUT_SWAP", "").split(",") if x]
+    if swap and not record.get("conditions"):
+        data = bytearray(data)
+        swap_inputs(data, *swap)
     if any(x != y for i, (x, y) in enumerate(zip(blob, data)) if i not in variable):
         raise ValueError("GSF differs from the native gauge graph template outside its gauge numbers")
     used = set()
