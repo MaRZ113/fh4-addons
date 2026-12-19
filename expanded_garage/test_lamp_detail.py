@@ -30,6 +30,7 @@ class Atlas:
         pixels[honeycomb, 0] = 40
         pixels[..., 3] = 90
         self.atlas = pixels
+        self.payloads = {}
 
     def pixels(self, suffix):
         return self.atlas
@@ -79,6 +80,50 @@ class TexturedLampTest(unittest.TestCase):
         grouped, (entries, payloads, report) = self.run_pilot(draws, shader="diffuse")
         version, block = entries["exterior", "trunk"][("tail_light_lod0", fh4_source_atlas.LAMP_DIFFUSE_MATERIAL)]
         self.assertIn(b"_lights_lit_ff0200_", block)
+
+    def test_front_cover_keeps_rear_payloads_and_skips_internal_glass(self):
+        from dataclasses import replace
+        clear = "exterior_glass/gls_clear.materialbin"
+        draw = quad("detail_glass_clear", 2., 0., transparent=True)
+        front = replace(draw, target_material=clear, indices=np.tile(draw.indices, (8, 1)))
+        rear = replace(front, positions=-front.positions)
+        flat = replace(front, uv0=np.full_like(front.uv0, 0.75))
+
+        def build(mode):
+            grouped = {"exterior": {"glassLHL": [front], "glassLTL": [rear],
+                                    "headlightL": [front], "glassRHL": [flat]}}
+            with mock.patch.object(fh4_source_atlas, "Textures", Atlas), mock.patch.dict(
+                    os.environ, {"EXPANDED_GARAGE_FRONT_DETAIL": mode, "EXPANDED_GARAGE_LAMP_DETAIL": "on"}):
+                entries, payloads, _ = fh4_source_atlas.textured_lenses(None, None, "EG_TEST_Lamp_00",
+                                                                        grouped, LIBRARY)
+            return entries, payloads
+
+        old, original = build("off")
+        new, combined = build("on")
+        key = ("exterior", "glasslhl")
+        self.assertEqual(set(new) - set(old), {key})
+        self.assertEqual(old["exterior", "glassltl"], new["exterior", "glassltl"])
+        for path, data in original.items():
+            self.assertEqual(data, combined[path])
+        block = next(iter(new[key].values()))[1]
+        self.assertIn(b"_lights_lens_front_opacity_", block)
+        self.assertIn(b"_lights_black_", block)
+        profile = fh4_source_atlas.front_transmission(np.array([[[0., 0., 0.], [1., 1., 1.]]]),
+                                                      np.array([[0, 0, 0], [255, 255, 255]]))
+        np.testing.assert_allclose(profile.ravel(), [.62, .98])
+
+    def test_special_rim_uses_its_own_uv_island(self):
+        from dataclasses import replace
+        member = "wheelmaterials/metalicpaint_lightgrey.materialbin"
+        draw = replace(quad("rim_bump_metal", 0., 0.), target_material=member)
+        grouped = {"wheel": {"wheel": [draw]}}
+        with mock.patch.object(fh4_source_atlas, "Textures", Atlas):
+            out, _, _ = fh4_source_atlas.parameters(None, {"vehicle": {"source_game": "fm4"}},
+                                                    "EG_TEST_Lamp_00", LIBRARY, grouped)
+        version, block = out["rim_bump_metal", member]
+        rgb = fh4_mtpr.values(block, version)[0xc0cb2820]
+        self.assertGreater(rgb[0], 0)
+        self.assertEqual(tuple(rgb[1:]), (0., 0., 1.))
 
     def test_patterned_lenses_take_their_texels_as_transmission(self):
         # NSX '02: the grid under the lens UVs; flat lenses keep gls_colored and their single tint.

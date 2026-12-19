@@ -945,6 +945,8 @@ def rim_paint_colour(pixels, grouped, name, far, scale):
 def wheel_paint_scales(root, ir):
     import re
     scales = dict(WHEEL_PAINT_SCALE)
+    # Tire/Normal.xml, rim_bump_metal. Local wheel settings still win.
+    scales["rim_bump_metal"] = 0.5
     for member in ir.get("raw_members", ()):
         name = member["name"].casefold()
         if name.startswith("media/wheels/") and name.endswith("/shadersettings.xml"):
@@ -1031,9 +1033,17 @@ def parameters(root, ir, alias, library, grouped):
             opacity = textures.swatch(suffix, "rimlayeralpha", rim_scale, base=level, used=used)
             out[key] = badge_parameters(library, diffuse, opacity, RIM_LAYER_GLOSS)
             continue
-        if source == "wheel" and name in RIM_AB:
+        if (source == "wheel" and name == "rim_bump_metal"
+                and os.environ.get("EXPANDED_GARAGE_BUMP_PAINT") != "off"
+                and RIM_AB.get("rim", (None, None)) == (library_member, "colour")):
+            # The contract aliases this technique to rim. Keep its own UV island
+            # for colour extraction rather than pooling it with the spokes.
+            paint_name = "rim"
+        else:
+            paint_name = name
+        if source == "wheel" and paint_name in RIM_AB:
             # A/B: no MatI parameters (native) or only the FM4 base colour.
-            if RIM_AB[name][1] == "none":
+            if RIM_AB[paint_name][1] == "none":
                 continue
             from .fh4 import library_mtpr
             body, version = library_mtpr(library, member)
@@ -1526,6 +1536,16 @@ def textured_lamps(root, ir, alias, grouped, car_parameters, library):
     return out, payloads, report
 
 
+def front_transmission(linear, samples):
+    """Bound clear cover contrast without inheriting atlas alpha or bulb tint."""
+    luminance = linear @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    reference = (samples.astype(np.float32) / 255) ** 2.2
+    low, high = np.percentile(reference @ np.array([0.2126, 0.7152, 0.0722]), [10, 90])
+    # Avoid stretching compression noise or making dark ribs opaque.
+    value = np.clip((luminance - low) / max(high - low, 0.18), 0, 1)
+    return (0.62 + 0.36 * value)[..., None]
+
+
 def textured_lenses(root, ir, alias, grouped, library):
     """Lamp lenses whose own atlas texels carry a pattern, on native lit glass with that pattern as their
     transmission colour (LENS_DETAIL_MATERIAL), in place of one tint (gls_colored, lens_tints) or none (gls_clear).
@@ -1534,7 +1554,7 @@ def textured_lenses(root, ir, alias, grouped, library):
     trunk lenses carry a regular grid there that our single averaged tint dropped (owner, lamp02). Per texel the
     linear atlas colour is scaled as lens_tints scales the mean (red: the mean's peak to LENS_TINT_PEAK), clear
     lenses to CLEAR_LENS_PEAK at the P90 texel, so the mean transmission stays where it was. LOD0 and LOD1-5
-    sample their own atlases (separate swatches and MatIs). Rear lamps only (mean z < 0); pilots and switches as
+    sample their own atlases (separate swatches and MatIs). Rear lamps and selected clear headlamp covers. Pilots and switches as
     textured_lamps;
     EXPANDED_GARAGE_LENS_DETAIL=off keeps the flat lenses.
     Returns ({(kind, component): {(label, member): (version, MTPR)}}, {member: swatchbin}, report)."""
@@ -1562,19 +1582,27 @@ def textured_lenses(root, ir, alias, grouped, library):
         for index, draw in enumerate(draws):
             label = draw.source_material.casefold()
             # Every FM lens technique samples the lamp atlas (detail_glass_clear included, which atlas_source leaves
-            # to the untinted gls_clear); rear lamps only, as textured_lamps.
+            # to the untinted gls_clear). Avoid stacked internal glass and tinted signals.
+            front = float(draw.positions[:, 2].mean()) >= 0
+            if front and (os.environ.get("EXPANDED_GARAGE_FRONT_DETAIL") == "off"
+                          or component.casefold() not in {"glasslhl", "glassrhl", "lexanlhl", "lexanrhl"}
+                          or label != "detail_glass_clear"
+                          or draw.target_material.lower() != flat[1]):
+                continue
             if (not draw.transparent or draw.target_material.lower() not in flat
                     or not (label.startswith("detail_glass_")
-                            or atlas_source(label, "exterior", component) == "lights")
-                    or float(draw.positions[:, 2].mean()) >= 0):
+                            or atlas_source(label, "exterior", component) == "lights")):
                 continue
-            chosen.setdefault((draw.source_material, draw.lod > 0), []).append(index)
-        for (label, far), indices in sorted(chosen.items()):
+            chosen.setdefault((draw.source_material, draw.lod > 0, front), []).append(index)
+        for (label, far, front), indices in sorted(chosen.items()):
             texels = np.concatenate([_lamp_texels(draws[i], atlases[far]) for i in indices]).astype(np.float64)
             spread = float(texels.std(axis=0).max())
             entry = {"component": component, "label": label, "far": far, "spread": round(spread, 2),
                      "triangles": int(sum(len(draws[i].indices) for i in indices)), "textured": False}
             report["lenses"].append(entry)
+            entry["front"] = front
+            if front and (entry["triangles"] < 16 or spread < 24):
+                continue
             if spread >= LENS_DETAIL_SPREAD:
                 groups.append((component, draws, label, far, indices, texels, entry))
     # One scale per lens technique and atlas, as FM3/FM4 give one GlassColor per technique: every part with the
@@ -1582,7 +1610,8 @@ def textured_lenses(root, ir, alias, grouped, library):
     pooled = {}
     for component, draws, label, far, indices, texels, entry in groups:
         clear = draws[indices[0]].target_material.lower().endswith("gls_clear.materialbin")
-        pooled.setdefault((canonical_role(label), far, clear), []).append(texels)
+        if not entry["front"]:
+            pooled.setdefault((canonical_role(label), far, clear), []).append(texels)
     scales = {}
     means = {}
     for (role, far, clear), parts in pooled.items():
@@ -1592,9 +1621,14 @@ def textured_lenses(root, ir, alias, grouped, library):
                              lens_peak(role) / max(float(linear.mean(axis=0).max()), 1e-3))
     for component, draws, label, far, indices, texels, entry in groups:
         pixels = atlases[far]
-        scale = scales[canonical_role(label), far]
-        entry["scale"] = round(scale, 3)
-        role = f"lens_{canonical_role(label)}" + ("_lod15" if far else "")
+        front = entry["front"]
+        if front:
+            role = "lens_front_" + component.casefold()
+        else:
+            scale = scales[canonical_role(label), far]
+            entry["scale"] = round(scale, 3)
+            role = f"lens_{canonical_role(label)}"
+        role += "_lod15" if far else ""
         if role not in swatches:
             rgba = pixels.copy()
             linear = (rgba[..., :3].astype(np.float32) / 255) ** 2.2
@@ -1605,7 +1639,9 @@ def textured_lenses(root, ir, alias, grouped, library):
                 # lenses passed white light (owner, 2026-12-13). EXPANDED_GARAGE_LENS_DETAIL_HUE=texel: as before.
                 mean = np.asarray(means[canonical_role(label), far], np.float32)
                 linear = mean * (linear.max(axis=-1, keepdims=True) / max(float(mean.max()), 1e-3))
-            if scale > 1:
+            if front:
+                linear = front_transmission(linear, texels)
+            elif scale > 1:
                 # A dark lens is lifted by its mean x (scale - 1), not multiplied: x5.6 on the Golf GTI '06
                 # spoiler stop lens (photo texture with LED dots and block noise) magnified the noise (owner, optics03).
                 linear = linear + np.asarray(means[canonical_role(label), far], np.float32) * (scale - 1)
@@ -1620,12 +1656,14 @@ def textured_lenses(root, ir, alias, grouped, library):
         if "black" not in swatches:
             member, swatches["black"] = lamp_glow_path(alias, "black")
             payloads[member] = swatch_bc7(Path(member).stem, 8, 8, bytes([0, 0, 0, 255] * 64))
-            level = round(LENS_OPACITY_LEVEL ** (1 / 2.2) * 255)          # sRGB swatch, sampled linear
-            member, swatches["opacity"] = lamp_glow_path(alias, "lens_opacity")
+        opacity = "front_opacity" if front else "opacity"
+        if opacity not in swatches:
+            level = round((0.08 if front else LENS_OPACITY_LEVEL) ** (1 / 2.2) * 255)
+            member, swatches[opacity] = lamp_glow_path(alias, "lens_" + opacity)
             payloads[member] = swatch_bc7(Path(member).stem, 8, 8, bytes([level, level, level, 255] * 64))
         block = fh4_mtpr.patch(template, {LENS_GLOW_COLOUR: (0.0, 0.0, 0.0, 1.0)}, version)
         block = fh4_mtpr.set_textures(block, {LENS_TEXTURE: swatches[role], LENS_GLOW_TEXTURE: swatches["black"],
-                                              LENS_OPACITY: swatches["opacity"],
+                                              LENS_OPACITY: swatches[opacity],
                                               LENS_DETAIL_OPACITY: swatches["black"], LENS_NORMAL: FLAT_NORMAL},
                                      version)
         name = label + FAR if far else label
