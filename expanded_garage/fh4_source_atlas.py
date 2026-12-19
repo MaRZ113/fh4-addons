@@ -742,6 +742,7 @@ def cap_disc(mask):
 
 
 RIM_BASE_CHROMA = 40.0      # a rim this coloured over its used texels is painted that colour (gold, yellow, bronze)
+RIM_SOLID_COVER = 0.6       # a logo layer over this share of the rim's surface took the rim for a logo
 RIM_BASE_SHARE = 0.5        # a patch holding this share of the rim's own surface is the rim, not a logo on it
 
 
@@ -765,6 +766,11 @@ def rim_base_colour(pixels, used):
     if not where.any():
         return None
     rgb, weight = pixels[where][:, :3].astype(np.float64), used[where]
+    # Baked shading spreads one paint over several bins: a rim mostly coloured is judged by its coloured surface
+    # (POR_23_911GT3RSR_04: gold spokes in four bins, the grey hub in one).
+    coloured = rgb.max(axis=1) - rgb.min(axis=1) > RIM_BASE_CHROMA
+    if weight[coloured].sum() > weight.sum() / 2:
+        rgb, weight = rgb[coloured], weight[coloured]
     bins = (rgb // 24).astype(np.int64)
     code = bins[:, 0] * 121 + bins[:, 1] * 11 + bins[:, 2]
     best = code == np.bincount(code, weights=weight).argmax()
@@ -785,6 +791,12 @@ def rim_logo_blobs(pixels, base, used=None):
     coloured, the closed patch was the whole atlas, and the layer covered the rim solid, AO and player paint with it
     (SUB_ImprezaTommyKairaM20b_98 alpha 1 everywhere; 16 coloured rims of the fleet over 78 %). A patch without a ring of
     rim around it, or holding most of the rim's surface, is the rim."""
+    if used is not None:
+        # The plain mask is right wherever it leaves the rim to the paint; second-guessing it there broke the BBS
+        # lettering of POR_80_GT3RSR_07 and MIT_LancerEvoIXGT_06.
+        plain = rim_logo_blobs(pixels, base)
+        if not used.any() or (plain[0] * used).sum() <= RIM_SOLID_COVER * used.sum():
+            return plain
     from PIL import Image, ImageFilter
     from scipy import ndimage
     rgb = pixels[..., :3].astype(np.float32)
